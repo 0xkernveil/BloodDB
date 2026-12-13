@@ -1,0 +1,102 @@
+{
+  "lifecycle_history_and_restore": [
+    {"ok": true, "exit_code": 0, "result": {"id": "task-42", "rev": 1, "op": "put"}},
+    {"ok": true, "exit_code": 0, "result": {"id": "task-99", "rev": 2, "op": "put"}},
+    {"ok": true, "exit_code": 0, "result": {"id": "task-42", "rev": 3, "op": "put"}},
+    {"ok": true, "exit_code": 0, "result": {"id": "task-42", "rev": 3, "doc": {"status": "completed", "priority": 2}}},
+    {"ok": true, "exit_code": 0, "result": {"id": "task-42", "rev": 1, "requested_rev": 1, "doc": {"status": "pending", "priority": 2}}},
+    {"ok": true, "exit_code": 0, "result": {"id": "task-42", "rev": 1, "requested_rev": 2, "doc": {"status": "pending", "priority": 2}}},
+    {"ok": true, "exit_code": 0, "result": {"id": "task-42", "rev": 3, "requested_rev": 3, "doc": {"status": "completed", "priority": 2}}},
+    {
+      "ok": true,
+      "exit_code": 0,
+      "result": {
+        "id": "task-42",
+        "revisions": [
+          {"rev": 1, "op": "put", "doc": {"status": "pending", "priority": 2}},
+          {"rev": 3, "op": "put", "doc": {"status": "completed", "priority": 2}}
+        ]
+      }
+    },
+    {"ok": true, "exit_code": 0, "result": {"id": "task-42", "rev": 4, "restored_from_rev": 1, "op": "restore"}},
+    {"ok": true, "exit_code": 0, "result": {"id": "task-42", "rev": 4, "doc": {"status": "pending", "priority": 2}}},
+    {"ok": true, "exit_code": 0, "result": {"id": "task-42", "rev": 3, "requested_rev": 3, "doc": {"status": "completed", "priority": 2}}},
+    {
+      "ok": true,
+      "exit_code": 0,
+      "result": {
+        "id": "task-42",
+        "revisions": [
+          {"rev": 1, "op": "put", "doc": {"status": "pending", "priority": 2}},
+          {"rev": 3, "op": "put", "doc": {"status": "completed", "priority": 2}},
+          {"rev": 4, "op": "put", "doc": {"status": "pending", "priority": 2}}
+        ]
+      }
+    }
+  ],
+  "tombstone_delete_and_revival": [
+    {"ok": false, "exit_code": 3, "error_code": "ERR_NOT_FOUND"},
+    {"ok": true, "exit_code": 0, "result": {"id": "doc-a", "rev": 1, "op": "put"}},
+    {"ok": true, "exit_code": 0, "result": {"id": "doc-a", "rev": 2, "op": "delete"}},
+    {"ok": false, "exit_code": 3, "error_code": "ERR_NOT_FOUND"},
+    {"ok": false, "exit_code": 3, "error_code": "ERR_NOT_FOUND"},
+    {"ok": true, "exit_code": 0, "result": {"id": "doc-a", "rev": 1, "requested_rev": 1, "doc": {"v": 1}}},
+    {"ok": false, "exit_code": 3, "error_code": "ERR_NOT_FOUND"},
+    {"ok": false, "exit_code": 3, "error_code": "ERR_NOT_FOUND"},
+    {"ok": true, "exit_code": 0, "result": {"id": "doc-a", "rev": 3, "restored_from_rev": 1, "op": "restore"}},
+    {"ok": true, "exit_code": 0, "result": {"id": "doc-a", "rev": 3, "doc": {"v": 1}}},
+    {
+      "ok": true,
+      "exit_code": 0,
+      "result": {
+        "id": "doc-a",
+        "revisions": [
+          {"rev": 1, "op": "put", "doc": {"v": 1}},
+          {"rev": 2, "op": "delete", "doc": null},
+          {"rev": 3, "op": "put", "doc": {"v": 1}}
+        ]
+      }
+    },
+    {
+      "ok": true,
+      "exit_code": 0,
+      "result": {
+        "lines": [
+          {"id": "doc-a", "rev": 3, "doc": {"v": 1}}
+        ]
+      }
+    },
+    {
+      "ok": true,
+      "exit_code": 0,
+      "result": {
+        "lines": [
+          {"id": "doc-a", "rev": 1, "op": "put", "doc": {"v": 1}},
+          {"id": "doc-a", "rev": 2, "op": "delete", "doc": null},
+          {"id": "doc-a", "rev": 3, "op": "put", "doc": {"v": 1}}
+        ]
+      }
+    }
+  ],
+  "import_reimport_and_validation_errors": [
+    {"ok": true, "exit_code": 0, "result": {"imported": 3, "latest_rev": 3}},
+    {"ok": true, "exit_code": 0, "result": {"id": "b", "rev": 3, "doc": {"id": "b", "step": 2}}},
+    {"ok": true, "exit_code": 0, "result": {"id": "b", "rev": 1, "requested_rev": 1, "doc": {"id": "b", "step": 1}}},
+    {
+      "ok": true,
+      "exit_code": 0,
+      "result": {
+        "lines": [
+          {"id": "a", "rev": 2, "doc": {"id": "a", "step": 1}},
+          {"id": "b", "rev": 3, "doc": {"id": "b", "step": 2}}
+        ]
+      }
+    },
+    {"ok": false, "exit_code": 3, "error_code": "ERR_NOT_FOUND"},
+    {"ok": false, "exit_code": 3, "error_code": "ERR_REV_OUT_OF_RANGE"},
+    {"ok": false, "exit_code": 2, "error_code": "ERR_INVALID_ARG"},
+    {"ok": false, "exit_code": 2, "error_code": "ERR_INVALID_ID"},
+    {"ok": false, "exit_code": 2, "error_code": "ERR_INVALID_JSON"},
+    {"ok": false, "exit_code": 2, "error_code": "ERR_DUPLICATE_KEY"}
+  ]
+}

@@ -1,0 +1,33 @@
+# Python & tests
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Generated benchmark datasets and scratch databases (never commit large datasets)
+benchmarks/data/
+benchmarks/tmp/
+*.bdb
+*.bdb-*
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Build artifacts (future Blood compiler outputs)
+build/
+target/
+dist/
+*.o
+*.a
+*.wasm
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/

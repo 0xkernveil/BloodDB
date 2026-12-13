@@ -1,0 +1,60 @@
+[
+  {
+    "name": "lifecycle_history_and_restore",
+    "steps": [
+      {"op": "put", "id": "task-42", "doc": {"status": "pending", "priority": 2}},
+      {"op": "put", "id": "task-99", "doc": {"status": "open", "priority": 1}},
+      {"op": "put", "id": "task-42", "doc": {"status": "completed", "priority": 2}},
+      {"op": "get", "id": "task-42"},
+      {"op": "get", "id": "task-42", "rev": 1},
+      {"op": "get", "id": "task-42", "rev": 2},
+      {"op": "get", "id": "task-42", "rev": 3},
+      {"op": "history", "id": "task-42"},
+      {"op": "restore", "id": "task-42", "rev": 1},
+      {"op": "get", "id": "task-42"},
+      {"op": "get", "id": "task-42", "rev": 3},
+      {"op": "history", "id": "task-42"}
+    ]
+  },
+  {
+    "name": "tombstone_delete_and_revival",
+    "steps": [
+      {"op": "delete", "id": "missing"},
+      {"op": "put", "id": "doc-a", "doc": {"v": 1}},
+      {"op": "delete", "id": "doc-a"},
+      {"op": "get", "id": "doc-a"},
+      {"op": "delete", "id": "doc-a"},
+      {"op": "get", "id": "doc-a", "rev": 1},
+      {"op": "get", "id": "doc-a", "rev": 2},
+      {"op": "restore", "id": "doc-a", "rev": 2},
+      {"op": "restore", "id": "doc-a", "rev": 1},
+      {"op": "get", "id": "doc-a"},
+      {"op": "history", "id": "doc-a"},
+      {"op": "export", "all_revisions": false},
+      {"op": "export", "all_revisions": true}
+    ]
+  },
+  {
+    "name": "import_reimport_and_validation_errors",
+    "steps": [
+      {
+        "op": "import",
+        "id_field": "id",
+        "lines": [
+          "{\"id\":\"b\",\"step\":1}",
+          "{\"id\":\"a\",\"step\":1}",
+          "{\"id\":\"b\",\"step\":2}"
+        ]
+      },
+      {"op": "get", "id": "b"},
+      {"op": "get", "id": "b", "rev": 1},
+      {"op": "export", "all_revisions": false},
+      {"op": "get", "id": "a", "rev": 1},
+      {"op": "get", "id": "a", "rev": 99},
+      {"op": "get", "id": "a", "rev": 0},
+      {"op": "put", "id": "", "doc": {"x": 1}},
+      {"op": "put", "id": "bad-json", "doc": "[1,2,3]"},
+      {"op": "put", "id": "dup-key", "doc": "{\"k\":1,\"k\":2}"}
+    ]
+  }
+]

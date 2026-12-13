@@ -1,0 +1,10 @@
+engine,schema_mode,sync_mode,b1_median_s,b1_docs_per_s,b1_mb_per_s,b2_median_s,b3_p50_us,b3_p95_us,b3_p99_us,b6_reopen_ms,disk_bytes
+jsonl_python_unindexed,unindexed_flat,OS_BUFFERED,0.1806,553747.2,215.1,0.2152,27036.0,27914.0,,,40731753
+sqlite_text,current_only,NORMAL,0.3464,288663.9,112.13,0.1366,3.88,4.92,5.79,5.728,46960640
+sqlite_jsonb,current_only,NORMAL,0.3848,259880.8,100.95,0.0999,4.25,5.37,6.25,5.34,43114496
+sqlite_text,versioned,OFF,0.4611,216887.1,84.25,0.1377,4.08,5.13,6.0,7.153,97001472
+sqlite_jsonb,versioned,OFF,0.539,185530.6,72.07,0.1006,4.25,5.37,6.29,6.552,88690688
+sqlite_text,versioned,NORMAL,0.5471,182795.5,71.01,0.1384,4.0,5.12,6.08,7.325,97001472
+sqlite_jsonb,versioned,NORMAL,0.6126,163244.8,63.41,0.1008,4.29,5.42,6.42,6.702,88690688
+sqlite_text,versioned,FULL,0.5422,184440.7,71.65,0.1376,4.04,5.0,6.21,7.423,97001472
+sqlite_jsonb,versioned,FULL,0.6163,162246.6,63.02,0.1002,4.33,5.42,6.42,6.894,88690688

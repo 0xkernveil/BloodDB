@@ -1,0 +1,5 @@
+{"id":"task-1","status":"open","priority":1,"tags":["init"],"meta":{"owner":"alice"}}
+{"id":"task-2","status":"pending","priority":2,"tags":["backend","storage"],"meta":{"owner":"bob"}}
+{"id":"task-3","status":"done","priority":3,"tags":[],"meta":{"owner":"carol"}}
+{"id":"task-1","status":"in_progress","priority":1,"tags":["init","active"],"meta":{"owner":"alice"}}
+{"id":"task-4","status":"open","priority":5,"tags":["docs"],"meta":{"owner":"dave"}}

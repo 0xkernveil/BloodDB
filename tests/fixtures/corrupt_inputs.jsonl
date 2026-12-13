@@ -1,0 +1,8 @@
+not valid json at all
+[1, 2, 3]
+"just a string"
+{"id":"","status":"empty id must fail"}
+{"status":"missing id field"}
+{"id":"dup-1","a":1,"a":2}
+{"id":"nan-1","x":NaN}
+{"id":"bad\nid","x":1}

@@ -1,0 +1,567 @@
+{
+  "profile": "standard",
+  "seed": 42,
+  "iterations": 5,
+  "environment": {
+    "timestamp_utc": "2026-12-13T09:10:05.204465+00:00",
+    "os": "Darwin 26.6.2 (arm64)",
+    "cpu": "Apple M4",
+    "ram_gib": 16.0,
+    "python_version": "3.14.5",
+    "sqlite_version": "3.53.1",
+    "cache_state": "warm_repeated_after_warmup",
+    "notes": "Fanless MacBook Air M4 thermal throttling possible on sustained runs; SQLite FULL uses F_FULLFSYNC on macOS."
+  },
+  "datasets": {
+    "documents": {
+      "profile": "standard_100k",
+      "kind": "documents",
+      "seed": 42,
+      "num_docs": 100000,
+      "nested_ratio": 0.5,
+      "files": {
+        "docs.jsonl": {
+          "bytes": 40731753,
+          "sha256": "da6188c2a29275e438de9322416f3a903c1c1f2e06bde9baf8792ee3f9a243ae"
+        },
+        "lookups.json": {
+          "count": 1000,
+          "bytes": 16401,
+          "sha256": "7a2859f6f823f4f44a079b1945250963805cc86fcc2382deae7029edb9a68898"
+        }
+      },
+      "payload_size_sample": {
+        "count": 5000,
+        "min_bytes": 82,
+        "p50_bytes": 96,
+        "p95_bytes": 731,
+        "max_bytes": 739,
+        "mean_bytes": 401.6
+      }
+    },
+    "history": {
+      "profile": "history_10k_x10",
+      "kind": "history",
+      "seed": 42,
+      "unique_ids": 10000,
+      "versions_per_id": 10,
+      "total_ops": 100000,
+      "puts": 95559,
+      "tombstones": 4441,
+      "files": {
+        "mutations.jsonl": {
+          "bytes": 87305582,
+          "sha256": "2e20ae3e257f5d62ad58816d27cfd94fa7d5af0ee568844f1641e93156138211"
+        },
+        "history_queries.json": {
+          "bytes": 49929,
+          "sha256": "eadc926d99ab96e65c86b76950b62701523c822aad89136a0b4c00615d9a3967"
+        }
+      },
+      "op_size_sample": {
+        "count": 5000,
+        "min_bytes": 33,
+        "p50_bytes": 767,
+        "p95_bytes": 1363,
+        "max_bytes": 1374,
+        "mean_bytes": 876.66
+      }
+    }
+  },
+  "parity_verified": {
+    "b2_scan_project_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+    "b3_point_lookup_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+    "b4_history_sha256": "aa13321e4689063905b3349183e90da1d8ef4efbd30d8caa131b55d8ebffaa3a",
+    "b4_get_rev_sha256": "a0c8d45c35ef8ac27ab53aca652e6ef745a4358e383746a6b50bd472f93ff3f2"
+  },
+  "jsonl_reference": {
+    "engine": "jsonl_python_unindexed",
+    "schema_mode": "unindexed_flat",
+    "sync_mode": "OS_BUFFERED",
+    "b1_import_s": {
+      "median": 0.1806,
+      "min": 0.1772,
+      "max": 0.1821,
+      "runs": 5
+    },
+    "b1_mb_per_s_median": 215.1,
+    "b1_docs_per_s_median": 553747.2,
+    "b2_scan_s": {
+      "median": 0.2152,
+      "min": 0.2138,
+      "max": 0.2202,
+      "runs": 5
+    },
+    "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+    "b3_lookup_p50_us": 27036.0,
+    "b3_lookup_p95_us": 27914.0,
+    "disk_bytes": 40731753,
+    "note": "No primary index or history; demonstrates architectural value, not language speed."
+  },
+  "documents_baselines": [
+    {
+      "engine": "sqlite_text",
+      "schema_mode": "current_only",
+      "sync_mode": "NORMAL",
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.3464,
+        "min": 0.3415,
+        "max": 0.3861,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 288663.9,
+      "b1_mb_per_s_median": 112.13,
+      "b2_scan_s": {
+        "median": 0.1366,
+        "min": 0.1348,
+        "max": 0.138,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 284.28,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 3.88,
+      "b3_p95_us_median": 4.92,
+      "b3_p99_us_median": 5.79,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_reopen_ms_median": 5.728,
+      "disk_bytes": 46960640,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "current_only",
+      "sync_mode": "NORMAL",
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.3848,
+        "min": 0.3815,
+        "max": 0.3889,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 259880.8,
+      "b1_mb_per_s_median": 100.95,
+      "b2_scan_s": {
+        "median": 0.0999,
+        "min": 0.0983,
+        "max": 0.101,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 388.84,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.25,
+      "b3_p95_us_median": 5.37,
+      "b3_p99_us_median": 6.25,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_reopen_ms_median": 5.34,
+      "disk_bytes": 43114496,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_text",
+      "schema_mode": "versioned",
+      "sync_mode": "OFF",
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.4611,
+        "min": 0.458,
+        "max": 0.4824,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 216887.1,
+      "b1_mb_per_s_median": 84.25,
+      "b2_scan_s": {
+        "median": 0.1377,
+        "min": 0.1364,
+        "max": 0.1413,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 282.19,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.08,
+      "b3_p95_us_median": 5.13,
+      "b3_p99_us_median": 6.0,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_reopen_ms_median": 7.153,
+      "disk_bytes": 97001472,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "versioned",
+      "sync_mode": "OFF",
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.539,
+        "min": 0.5356,
+        "max": 0.5496,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 185530.6,
+      "b1_mb_per_s_median": 72.07,
+      "b2_scan_s": {
+        "median": 0.1006,
+        "min": 0.0992,
+        "max": 0.1015,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 386.15,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.25,
+      "b3_p95_us_median": 5.37,
+      "b3_p99_us_median": 6.29,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_reopen_ms_median": 6.552,
+      "disk_bytes": 88690688,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_text",
+      "schema_mode": "versioned",
+      "sync_mode": "NORMAL",
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.5471,
+        "min": 0.5389,
+        "max": 0.601,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 182795.5,
+      "b1_mb_per_s_median": 71.01,
+      "b2_scan_s": {
+        "median": 0.1384,
+        "min": 0.1371,
+        "max": 0.1385,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 280.62,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.0,
+      "b3_p95_us_median": 5.12,
+      "b3_p99_us_median": 6.08,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_reopen_ms_median": 7.325,
+      "disk_bytes": 97001472,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "versioned",
+      "sync_mode": "NORMAL",
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.6126,
+        "min": 0.6,
+        "max": 0.6625,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 163244.8,
+      "b1_mb_per_s_median": 63.41,
+      "b2_scan_s": {
+        "median": 0.1008,
+        "min": 0.0998,
+        "max": 0.1023,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 385.48,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.29,
+      "b3_p95_us_median": 5.42,
+      "b3_p99_us_median": 6.42,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_reopen_ms_median": 6.702,
+      "disk_bytes": 88690688,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_text",
+      "schema_mode": "versioned",
+      "sync_mode": "FULL",
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.5422,
+        "min": 0.5327,
+        "max": 0.5449,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 184440.7,
+      "b1_mb_per_s_median": 71.65,
+      "b2_scan_s": {
+        "median": 0.1376,
+        "min": 0.1358,
+        "max": 0.1394,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 282.29,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.04,
+      "b3_p95_us_median": 5.0,
+      "b3_p99_us_median": 6.21,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_reopen_ms_median": 7.423,
+      "disk_bytes": 97001472,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "versioned",
+      "sync_mode": "FULL",
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.6163,
+        "min": 0.6064,
+        "max": 0.6422,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 162246.6,
+      "b1_mb_per_s_median": 63.02,
+      "b2_scan_s": {
+        "median": 0.1002,
+        "min": 0.0995,
+        "max": 0.1013,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 387.54,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.33,
+      "b3_p95_us_median": 5.42,
+      "b3_p99_us_median": 6.42,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_reopen_ms_median": 6.894,
+      "disk_bytes": 88690688,
+      "peak_rss_mib": 51.92
+    }
+  ],
+  "history_baselines": [
+    {
+      "engine": "sqlite_text",
+      "sync_mode": "OFF",
+      "mutations": 100000,
+      "write_elapsed_s": {
+        "median": 2.3982,
+        "min": 2.3626,
+        "max": 2.4993,
+        "runs": 5
+      },
+      "mutations_per_s_median": 41697.4,
+      "history_p50_us": 15.29,
+      "history_p95_us": 16.33,
+      "history_p99_us": 18.42,
+      "get_rev_p50_us": 3.75,
+      "get_rev_p95_us": 4.08,
+      "get_rev_p99_us": 4.71,
+      "disk_bytes": 129025152,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_text",
+      "sync_mode": "NORMAL",
+      "mutations": 100000,
+      "write_elapsed_s": {
+        "median": 4.4837,
+        "min": 4.3811,
+        "max": 4.6118,
+        "runs": 5
+      },
+      "mutations_per_s_median": 22302.8,
+      "history_p50_us": 15.17,
+      "history_p95_us": 16.33,
+      "history_p99_us": 18.5,
+      "get_rev_p50_us": 3.71,
+      "get_rev_p95_us": 4.04,
+      "get_rev_p99_us": 4.58,
+      "disk_bytes": 129025152,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_text",
+      "sync_mode": "FULL",
+      "mutations": 100000,
+      "write_elapsed_s": {
+        "median": 7.0136,
+        "min": 4.669,
+        "max": 7.2218,
+        "runs": 5
+      },
+      "mutations_per_s_median": 14257.9,
+      "history_p50_us": 15.08,
+      "history_p95_us": 16.25,
+      "history_p99_us": 18.67,
+      "get_rev_p50_us": 3.67,
+      "get_rev_p95_us": 4.08,
+      "get_rev_p99_us": 4.62,
+      "disk_bytes": 129025152,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "OFF",
+      "mutations": 100000,
+      "write_elapsed_s": {
+        "median": 2.4918,
+        "min": 2.4775,
+        "max": 2.5172,
+        "runs": 5
+      },
+      "mutations_per_s_median": 40131.3,
+      "history_p50_us": 19.67,
+      "history_p95_us": 20.96,
+      "history_p99_us": 23.33,
+      "get_rev_p50_us": 4.17,
+      "get_rev_p95_us": 4.54,
+      "get_rev_p99_us": 5.21,
+      "disk_bytes": 121338800,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "NORMAL",
+      "mutations": 100000,
+      "write_elapsed_s": {
+        "median": 5.542,
+        "min": 4.4403,
+        "max": 7.0163,
+        "runs": 5
+      },
+      "mutations_per_s_median": 18044.0,
+      "history_p50_us": 19.46,
+      "history_p95_us": 20.88,
+      "history_p99_us": 23.08,
+      "get_rev_p50_us": 4.13,
+      "get_rev_p95_us": 4.54,
+      "get_rev_p99_us": 5.25,
+      "disk_bytes": 121338800,
+      "peak_rss_mib": 51.92
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "FULL",
+      "mutations": 100000,
+      "write_elapsed_s": {
+        "median": 7.0416,
+        "min": 5.4587,
+        "max": 8.0026,
+        "runs": 5
+      },
+      "mutations_per_s_median": 14201.3,
+      "history_p50_us": 19.71,
+      "history_p95_us": 21.12,
+      "history_p99_us": 23.42,
+      "get_rev_p50_us": 4.25,
+      "get_rev_p95_us": 4.62,
+      "get_rev_p99_us": 5.37,
+      "disk_bytes": 121338800,
+      "peak_rss_mib": 51.92
+    }
+  ],
+  "batch_scaling_b5": [
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "OFF",
+      "batch_size": 1,
+      "docs": 2000,
+      "docs_per_s_median": 70755.2,
+      "ms_per_commit_median": 0.014,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "OFF",
+      "batch_size": 100,
+      "docs": 10000,
+      "docs_per_s_median": 263448.5,
+      "ms_per_commit_median": 0.38,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "OFF",
+      "batch_size": 1000,
+      "docs": 10000,
+      "docs_per_s_median": 275503.6,
+      "ms_per_commit_median": 3.63,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "OFF",
+      "batch_size": 10000,
+      "docs": 10000,
+      "docs_per_s_median": 236504.9,
+      "ms_per_commit_median": 42.282,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "NORMAL",
+      "batch_size": 1,
+      "docs": 2000,
+      "docs_per_s_median": 46166.9,
+      "ms_per_commit_median": 0.022,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "NORMAL",
+      "batch_size": 100,
+      "docs": 10000,
+      "docs_per_s_median": 196107.8,
+      "ms_per_commit_median": 0.51,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "NORMAL",
+      "batch_size": 1000,
+      "docs": 10000,
+      "docs_per_s_median": 221387.1,
+      "ms_per_commit_median": 4.517,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "NORMAL",
+      "batch_size": 10000,
+      "docs": 10000,
+      "docs_per_s_median": 176927.2,
+      "ms_per_commit_median": 56.52,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "FULL",
+      "batch_size": 1,
+      "docs": 200,
+      "docs_per_s_median": 9940.0,
+      "ms_per_commit_median": 0.101,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "FULL",
+      "batch_size": 100,
+      "docs": 10000,
+      "docs_per_s_median": 126206.7,
+      "ms_per_commit_median": 0.792,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "FULL",
+      "batch_size": 1000,
+      "docs": 10000,
+      "docs_per_s_median": 169201.5,
+      "ms_per_commit_median": 5.91,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "sync_mode": "FULL",
+      "batch_size": 10000,
+      "docs": 10000,
+      "docs_per_s_median": 151887.9,
+      "ms_per_commit_median": 65.838,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    }
+  ]
+}
