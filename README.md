@@ -93,10 +93,12 @@ blooddb/
 │   ├── durability.md           # Buffered vs durable modes & torn-tail recovery
 │   ├── security-model.md       # Threat model, refinement targets & non-claims
 │   ├── benchmark-methodology.md# Honest B1-B8 comparison protocol
-│   └── decisions/              # ADRs (001-004)
+│   ├── query-engine.md         # Runtime vs zero-DOM fast path vs compile-time specialization
+│   ├── roadmap-and-open-questions.md # Post-MVP roadmap (CAS, snapshots, branches, merge) & open Qs
+│   └── decisions/              # ADRs (001-005)
 ├── research/
-│   ├── competitors.md          # Verified competitor matrix (checked 2026-12-13)
-│   └── blood-capabilities.md   # Stage B compiler capability spike template
+│   ├── competitors.md          # Verified 12-system competitor matrix (checked 2026-12-13)
+│   └── blood-capabilities.md   # Stage B 20-capability compiler audit runbook (P0/P1/P2)
 ├── reference/
 │   ├── model.py                # Minimal in-memory Python behavioral oracle
 │   └── conformance.py          # Language-agnostic conformance & diff runner
@@ -145,5 +147,6 @@ python3 benchmarks/run_baselines.py --profile standard
 
 ## License & Affiliation
 
-- **License:** Pending owner confirmation prior to public release (candidate: MIT or dual MIT/Apache-2.0).
+- **License:** [MIT](LICENSE)
+- **Name:** `BloodDB` (locked by owner; standalone local repository, not yet published publicly).
 - **Affiliation:** Independent personal research project. Not officially affiliated with Anomaly / OpenCode or the Blood language team.

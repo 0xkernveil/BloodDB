@@ -38,7 +38,7 @@ Every record starts at `record_offset >= 64` (aligned or packed; v0 uses exact p
 | Rel. Offset | Size | Type | Field | Description |
 |---:|---:|---|---|---|
 | `0` | 4 | `[u8; 4]` | `frame_magic` | `0x52 0x45 0x43 0x31` (`"REC1"`). Distinguishes record start from zero-filled/garbage trailing bytes. |
-| `4` | 1 | `u8` | `record_type` | `1 = PUT`, `2 = TOMBSTONE`. Any other value → `ERR_CORRUPT`. |
+| `4` | 1 | `u8` | `record_type` | `1 = PUT`, `2 = TOMBSTONE` (P0). Reserved for P1: `3 = PUT_REF` (optional zero-copy / CAS payload reference), `4 = SNAPSHOT` (O(1) named read-only revision marker). Unrecognized types in P0 → `ERR_CORRUPT` / `ERR_UNSUPPORTED_VERSION`. |
 | `5` | 1 | `u8` | `record_flags` | `0` in v0. Non-zero → `ERR_UNSUPPORTED_VERSION`. |
 | `6` | 2 | `u16` | `reserved` | Must be `0`. |
 | `8` | 8 | `u64` | `revision` | Global monotonic 1-based revision number (`1, 2, ...`). |

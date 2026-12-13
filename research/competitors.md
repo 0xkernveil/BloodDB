@@ -1,8 +1,8 @@
-# Competitive Landscape & Name Availability Audit
+# Competitive Landscape & Name Availability Audit (13 Systems)
 
 **Verified date:** 2026-12-13  
-**Scope:** Primary-source verification of direct and adjacent local JSON/versioned/embedded storage engines, plus availability check for the working name `blooddb`.  
-**Rule:** Never claim wins against tools running different durability, history, or query semantics.
+**Scope:** Primary-source verification of 13 direct and adjacent embedded, JSON, KV, and versioned database systems, plus locked name (`BloodDB`) and license (`MIT`) status.  
+**Rule:** Never claim wins against tools running different durability, history, or query semantics. Document where competitors already excel rather than hand-waving them away.
 
 ---
 
@@ -14,79 +14,66 @@ Verified on **2026-12-13** via `https://blood-lang.org/`, `https://blood-lang.or
 |---|---|
 | Official website | `https://blood-lang.org/` |
 | Official repository | `https://github.com/anomalyco/blood` (1,257 stars, default branch `main`) |
-| Repository license | `MIT` (`LICENSE` file present) |
+| Repository license | `MIT` |
 | Repository contents | `.github`, `LICENSE`, `README.md`, `SECURITY.md` only (commit `16bcbee`, `2026-12-12T01:27:03Z`: *"Initial public placeholder for Blood"*) |
 | Published releases | None (`[]`) |
-| Compiler & stdlib status | **Not yet published.** Official site & README state *"compiler and docs next week"* (target orientation ~2026-12-14, not contractually guaranteed). |
-| Live binary tools | 5 CLI binaries (`bgrep`, `bfd`, `bdu`, `bjq` v0.1.1, `bawk`) distributed via Homebrew tap `anomalyco/tap/blood-tools` and install scripts. |
-| Author claims (unverified until Stage B) | Native & WASM compilation, zero `unsafe`, no GC, refinement types eliminating proven redundant bounds/overflow checks, typed effects (`needs { Fs, Clock, ... }` / `fails`) with static-dispatch in-memory test handlers (`MemFs`, `FixedClock`), value semantics, incremental per-function caching. |
-
-> **Important methodological note:** `bjq` v0.1.1 benchmarks (13–30× faster than `jq 1.8.2` on 22.7 MB warm NDJSON on M5 Max) measure pure streaming JSON query/reformat with a zero-DOM byte-scanner fast path (`std.json` + raw key scan). They are **not** database storage benchmarks and cannot be extrapolated to durable storage or random point lookups.
+| Compiler & stdlib status | **Not yet published.** Official site states *"compiler and docs next week"* (target orientation ~2026-12-14, unguaranteed). |
+| Live binary tools | 5 CLI binaries (`bgrep`, `bfd`, `bdu`, `bjq` v0.1.1, `bawk`) via Homebrew tap `anomalyco/tap/blood-tools`. |
+| Unverified author claims (to test in Stage B) | Native & WASM compilation, zero `unsafe`, no GC, refinement types, typed effects (`needs` / `fails` with in-memory static-dispatch test handlers), metaprogramming, zero-cost worktrees, semantic merging, SQLite-stored content-addressable compiler IR. |
 
 ---
 
-## 2. Verified Competitor Matrix (6 Systems)
+## 2. Verified Competitor Matrix (13 Systems)
 
-All GitHub metadata and versions below were queried live on **2026-12-13**.
+All GitHub metadata and versions below were queried live via GitHub API on **2026-12-13**.
 
-| System | Category / Language | Latest Release & Activity (as of 2026-12-13) | License | Storage Model | Built-in Document History & Restore | Durability & Concurrency | Runtime / Binary Footprint | Primary Strength & Where BloodDB Differs |
-|---|---|---|---|---|---|---|---|---|
-| **Plain JSONL + `jq` / `bjq`** | Flat file + CLI filter (C / Blood) | `jq 1.7.1` (local macOS), `bjq 0.1.1` (2026-12) | MIT | Append-only newline-delimited text file | None built-in (manual conventions) | OS buffered writes; no torn-tail framing or checksums | Single small CLI (`~1–2 MB`) | Zero setup and universal interoperability, but O(N) scan for every point lookup and no revision/restore semantics. Comparison shows **architecture value**, not language speed. |
-| **SQLite (TEXT & JSONB)** | Embedded relational DB (C) | `3.53.1` (Python 3.14.5 local), CLI `3.51.0` | Public Domain | B-tree pages + WAL journal; binary `JSONB` format avoids reparsing | Not built-in: requires user-managed schema (`docs` + `doc_history(id, rev, payload)` + triggers/indexes) | Battle-tested ACID; WAL + `NORMAL` or `FULL` (`F_FULLFSYNC` on macOS); multi-reader | Tiny C library embedded everywhere | Gold standard for reliability, SQL, and ecosystem. BloodDB must **not** pretend to replace SQLite; its niche is out-of-the-box revisioned JSON UX, single-command history/restore, and testing whether an append-only Blood engine beats dual-table SQLite on write/history/open workloads at matched durability. |
-| **SirixDB** (`sirixdb/sirix`) | Embedded bitemporal JSON/XML DB (Java) | `sirix-1.0.0-beta7` (2026-07-15), 1,223 stars, active (`pushed_at: 2026-12-13`) | BSD-3-Clause | Log-structured, copy-on-write page-level structural sharing (never overwrites) | **Direct functional benchmark:** full immutable revision snapshots, bitemporal queries, structural diffs, time-travel | Transactional commits, checksums, crash-safe log-structured pages | Heavyweight JVM runtime + Gradle/Java ecosystem | Closest functional match on immutable JSON versioning. BloodDB differentiates via **tiny standalone native CLI binary (no JVM)**, millisecond CLI startup, simple single-file `.bdb` workflow, and transparent format/effect-tested codec. |
-| **opslog** (`backloghq/opslog`) | Embedded event-sourced document store (TypeScript / Node.js) | `v0.8.1` (2026-04-11), 0 stars, early indie project | MIT | Directory of JSONL op logs + periodic full-state JSONL snapshots (`manifest.json`, `ops/`, `snapshots/`) | Append-only op log, `undo()`, audit trail, snapshot replay (no native `get --rev` / single-binary CLI focus) | Single-writer + per-agent multi-writer op logs; Node.js FS semantics | Requires Node.js runtime; zero native deps | Good architectural reference for simple append-only local document logs, but bound to Node.js/TS runtime and multi-file directory layout. BloodDB targets native compiled speed, single-file binary framing with checksums, and first-class CLI workflows. |
-| **redb** (`cberner/redb`) | Embedded KV store (Rust) | `v5.0.1` (2026-12-02), 5,135 stars, active (`pushed_at: 2026-12-11`) | Apache-2.0 OR MIT | Copy-on-write B+trees in a single file | None built-in (application must layer revision keys, JSON parsing, tombstones, CLI) | Full ACID, MVCC concurrent readers + writer, crash-safe by default, savepoints | Rust library crate (compiled into host app) | Strong pure-Rust baseline for safe embedded storage engineering. Not a JSON document store or CLI out of the box; useful as an architectural/performance reference for durable single-file KV operations. |
-| **DuckDB** (`duckdb/duckdb`) | Embedded analytical OLAP DB (C++) | `v2.0.1` (2026-11-20), 43,958 stars, active (`pushed_at: 2026-12-11`) | MIT | Columnar vector storage + direct JSON/Parquet readers | None built-in for document-level OLTP revision chains | ACID for analytical tables; optimized for bulk scans/aggregations | Medium native binary / library (~30–60 MB) | Unbeatable for analytical SQL over huge JSON/Parquet files. **Not** an OLTP point-lookup or versioned document store; compare only on B2 analytical scan/projection if installed. |
+### A. Versioned & Branching Databases (Direct Functional Orientation)
 
----
+| System | Language & License | Latest Release & Activity (2026-12-13) | Storage & Versioning Architecture | Branching & Deduplication | Query / Model | Trade-offs vs. BloodDB |
+|---|---|---|---|---|---|---|
+| **SirixDB** (`sirixdb/sirix`) | Java · BSD-3-Clause | `sirix-1.0.0-beta7` (2026-07), 1,223 ★, active (`2026-12-13`) | Log-structured CoW page-level structural sharing; immutable revision snapshots; never overwrites | Full bitemporal history, structural diffs, page-level sharing | JSON & XML + XQuery/JSONiq | Closest functional rival for immutable JSON history. Heavy **JVM runtime** & Gradle footprint; BloodDB targets a tiny standalone native CLI with millisecond startup and minimal operational complexity. |
+| **Dolt** (`dolthub/dolt`) | Go · Apache-2.0 | `v2.8.3` (2026-12-11), 25,118 ★, very active | Content-addressed **Prolly trees** (chunked Merkle B-trees) | Full Git-for-SQL: branches, commits, 3-way row/cell merges, remotes, chunk dedup | Relational SQL (MySQL-compatible) | Proven production answer to *"Git for relational tables"*. Heavy Go binary + SQL server/table schema overhead. BloodDB does **not** compete on SQL; it targets schema-free local JSON documents with minimal footprint. |
+| **TerminusDB** (`terminusdb/terminusdb`) | Prolog + Rust · Apache-2.0 | `v12.0.9` (2026-10-28), 3,503 ★, active (`2026-12-11`) | Immutable succinct layers (Rust `terminus-store`), delta-encoded graph/JSON layers | Full Git-like branches, diffs, structural merges, time-travel | JSON documents + Knowledge Graph + Datalog/WOQL | **Strongest existing rival to JSON branching + semantic merge.** Server/Prolog runtime complexity is high; BloodDB differentiates via zero-server single-file CLI simplicity and fast append-only ingest rather than trying to out-graph TerminusDB in MVP. |
+| **opslog** (`backloghq/opslog`) | TypeScript · MIT | `v0.8.1` (2026-04-11), 0 ★, early indie | Multi-file directory of JSONL op logs + periodic full-state snapshots | Undo/audit trail; no branching or dedup | JS/TS object store | Good reference for minimal event-sourced local docs, but bound to Node.js runtime and multi-file directory layout. |
 
-## 3. Recommended Positioning Niche for BloodDB
+### B. General-Purpose Embedded SQL & Document Databases
 
-Versioning JSON documents is **not** a novel idea — SirixDB already solves full bitemporal structural-sharing versioning on the JVM, and SQLite JSONB can emulate history with two tables.
+| System | Language & License | Latest Release & Activity (2026-12-13) | Storage & Durability | Versioning / Branching / Dedup | Query / Indexing | Trade-offs vs. BloodDB |
+|---|---|---|---|---|---|---|
+| **SQLite (TEXT & JSONB)** | C · Public Domain | `3.53.1` local (CLI `3.51.0`) | Single-file B-tree + WAL; battle-tested ACID (`NORMAL` / `FULL` with `F_FULLFSYNC` on macOS) | **None built-in** (manual dual-table `docs_current` + `doc_history`) | Full SQL, JSONB, expression indexes | Gold standard for reliability and SQL. Our measured M4 baselines prove dual-table versioned SQLite pays **2.2–2.4× disk overhead** and drops to **14.2k–41.7k mutations/s** on interleaved B4 updates (`history_10k_x10`). |
+| **DuckDB** (`duckdb/duckdb`) | C++ · MIT | `v2.0.1` (2026-11-20), 43,958 ★, very active | Columnar vector storage + direct JSON/Parquet readers; OLAP ACID | None for document-level OLTP revision chains | Analytical SQL, vectorized scans | Unbeatable for OLAP scans/aggregations over huge JSON/Parquet; poor fit for OLTP single-doc updates and per-ID revision history. |
+| **LiteDB** (`mbdavid/LiteDB`) | C# / .NET · MIT | `v5.0.21` (2024-07, active push `2026-12-13`), 9,498 ★ | Single-file BSON document store (page-based B-tree) | None built-in | BSON queries, indexes, LINQ | Direct single-file local JSON/BSON UX cousin, but locked to `.NET` runtime and lacks native document versioning. |
 
-BloodDB's defensible niche — one that stays useful **even if you remove the words "written in Blood"** — is the intersection of four traits none of the above combines in one package:
+### C. Embedded Key-Value Storage Engines & Flat Files (Architectural Benchmarks)
 
-1. **Single tiny native CLI binary (~2–5 MB target, zero JVM/Node/Python runtime)** with fast cold CLI startup.
-2. **One local `.bdb` file with native, zero-schema document versioning** (`put`, `get`, `get --rev`, `history`, `delete`, `restore`, JSONL `import`/`export`).
-3. **Strict, inspectable append-only binary format with per-record checksums and honest torn-tail recovery**, designed for local developer tools, workflow state, and small-to-medium structured corpora.
-4. **Verifiable engineering story in Blood (contingent on Stage B):** zero `unsafe` in core codec/storage, compile-time bounds/refinement checks where supported, and deterministic typed-effect fault-injection testing (`MemFs` / `EIO` / short writes) without slow disk flakiness.
-
-### Honest Go/Kill Criterion for Positioning
-- If BloodDB is merely slower than dual-table SQLite JSONB on every workload *and* cannot demonstrate stronger compile-time or fault-injection guarantees, it should be published honestly as an **experimental Blood systems study**, not hyped as a SQLite replacement.
-- The strongest realistic differentiation targets for G3 are:
-  1. **Zero-schema versioned ergonomics** (1 command vs managing dual SQLite tables/triggers),
-  2. **Bulk versioned ingestion & history-chain retrieval** on append-only workloads (matched durability),
-  3. **Tiny native binary + deterministic effect-injected crash/corruption test suite** (zero `unsafe`).
-
----
-
-## 4. Working Name & Registry Availability Check (`blooddb`)
-
-Checked read-only on **2026-12-13** (no names reserved or registered):
-
-| Registry / Platform | Query | Status (2026-12-13) | Notes |
-|---|---|---|---|
-| GitHub (`0xkernveil/blooddb`) | `repos/0xkernveil/blooddb` | **AVAILABLE (404)** | Owner's namespace is free. |
-| GitHub Global (`blooddb in:name`) | `search/repositories?q=blooddb+in:name` | **17 low-activity repos** | Mostly 0-star student blood-bank/donor SQL homework (`Blood Donor Database`, `BloodDB`) and 1-star empty TS repo `blood-tools/blooddb`. No active competing database engine. |
-| npm | `registry.npmjs.org/blooddb` | **AVAILABLE (404)** | Free. |
-| PyPI | `pypi.org/pypi/blooddb/json` | **AVAILABLE (404)** | Free. |
-| crates.io | `crates.io/api/v1/crates/blooddb` | **AVAILABLE (404)** | Free. |
-| Homebrew Core | `formulae.brew.sh/api/formula/blooddb.json` | **AVAILABLE (404)** | Free. |
-
-### Open Brand / Trademark Questions (Owner Decision Required Before G4)
-1. **Affiliation disclaimer:** Using `BloodDB` clearly signals the Blood ecosystem, so README/docs must prominently state *"Not officially affiliated with Anomaly or the Blood language team."*
-2. **Trademark check:** No formal USPTO/EUIPO trademark search has been performed; before commercializing or registering packages, consider whether to keep `BloodDB` (strong immediate discoverability in the Blood launch wave) or pick a neutral product brand if Anomaly publishes trademark guidelines alongside the compiler.
-3. **License choice:** `anomalyco/blood` is **MIT**. Recommended options for BloodDB: **MIT** (simplest ecosystem match) or **dual MIT / Apache-2.0** (like `redb`). Needs owner sign-off prior to G4.
+| System | Language & License | Latest Release & Activity (2026-12-13) | Storage Engine | Durability & Concurrency | Trade-offs & Lessons for BloodDB |
+|---|---|---|---|---|---|
+| **LMDB** (`LMDB/lmdb`) | C · OpenLDAP | Active mirror (`2026-10-20`), 3,069 ★ | Memory-mapped CoW B+tree (zero-copy reads) | ACID, single-writer, multi-reader | Extreme warm read speed, but requires upfront max map size, has cross-platform `mmap` I/O-error/SIGBUS hazards, and offers raw KV bytes only (no JSON/versioning). |
+| **RocksDB** (`facebook/rocksdb`) | C++ · Apache-2.0 / GPL-2.0 | `v11.14.0` (2026-12-02), 32,468 ★ | LSM-tree (memtables + WAL + SSTable compaction) | Tunable WAL sync; high write throughput | Heavyweight C++ library with multi-file directory, compaction tuning, and write amplification complexity. Raw KV only. |
+| **redb** (`cberner/redb`) | Rust · Apache-2.0 OR MIT | `v5.0.1` (2026-12-02), 5,135 ★ | Single-file CoW B+tree in pure Rust | Full ACID, MVCC, crash-safe, savepoints | Best-in-class pure-Rust safe KV baseline. Library-only (no CLI, no JSON validation, no native revision chains). |
+| **Fjall** (`fjall-rs/fjall`) | Rust · Apache-2.0 | `3.1.13` (2026-10-25), 2,479 ★ | Pure-Rust LSM-tree (multi-file partition storage) | ACID keyspaces, WAL, snapshots | Modern Rust LSM-tree alternative to RocksDB; multi-file directory, KV-only (no JSON/document history). |
+| **sled** (`spacejam/sled`) | Rust · Apache-2.0 | `v0.34.7` (2021-09-12; slow rewrite), 9,282 ★ | Lock-free pagecache + log-structured B-tree | Beta / long-stalled pre-1.0 | **Critical cautionary tale:** Over-ambitious lock-free storage abstractions delayed stability for years. Directly motivates BloodDB's simple, verifiable append-only v0 architecture! |
+| **Plain JSONL + `jq` / `bjq`** | C / Blood · MIT | `jq 1.7.1`, `bjq 0.1.1` | Flat append-only text file | OS buffered; no framing/checksums | Universal simplicity, zero indexing (`27 ms` p50 linear scan on 100k docs vs `4 µs` indexed SQLite). |
 
 ---
 
-## 5. Sources Verified (2026-12-13)
+## 3. Critical Architectural Takeaways from the 13-System Audit
 
-1. Blood official site — `https://blood-lang.org/` (fetched 2026-12-13)
-2. Blood GitHub repository — `https://github.com/anomalyco/blood` (queried via GitHub API 2026-12-13, commit `16bcbee`)
-3. bjq official page & benchmarks — `https://blood-lang.org/bjq` (fetched 2026-12-13)
-4. SQLite JSONB, WAL & PRAGMA docs — `https://www.sqlite.org/jsonb.html`, `https://www.sqlite.org/wal.html`, `https://www.sqlite.org/pragma.html` (verified locally with SQLite 3.53.1)
-5. SirixDB — `https://github.com/sirixdb/sirix` (queried 2026-12-13, `sirix-1.0.0-beta7`, BSD-3-Clause)
-6. opslog — `https://github.com/backloghq/opslog` (queried 2026-12-13, `v0.8.1`, MIT)
-7. redb — `https://github.com/cberner/redb` (queried 2026-12-13, `v5.0.1`, Apache-2.0/MIT)
-8. DuckDB — `https://github.com/duckdb/duckdb` (queried 2026-12-13, `v2.0.1`, MIT)
+1. **Versioning & branching are NOT novel on their own:** Dolt (SQL), SirixDB (JSON/XML on JVM), and TerminusDB (JSON/Graph on Prolog+Rust) already implement full versioning, structural sharing, and branching.
+2. **Where a real, unserved gap exists:** Nobody combines:
+   - **One tiny standalone native CLI binary (~2–5 MB, zero JVM/Node/.NET/Prolog runtime)**,
+   - **One local `.bdb` file** with out-of-the-box JSON validation, `put/get/history/get --rev/delete/restore`, and **O(1) named snapshots** (P1),
+   - **High-throughput append-only versioned mutation ingestion** + **~2× smaller disk footprint than dual-table versioned SQLite**, AND
+   - **Zero-`unsafe` core + deterministic typed-effect fault-injection testing at every persistence boundary** (if Stage B verifies Blood's `Fs` effect handlers).
+3. **What we explicitly reject for MVP based on competitor lessons:**
+   - Do **not** build a Prolly-tree/Merkle-DAG branching engine (Dolt/TerminusDB territory) in P0 — see `sled` cautionary tale on premature complexity.
+   - Do **not** depend on `mmap` in P0 — see LMDB's SIGBUS/safety trade-offs and Blood's zero-`unsafe` goal.
+
+---
+
+## 4. Locked Project Identity & Name Availability (Checked 2026-12-13)
+
+- **Locked Name:** `BloodDB` (with explicit non-affiliation disclaimer: *"Not officially affiliated with Anomaly or the Blood language team"*).
+- **Locked License:** `MIT` ([`LICENSE`](../LICENSE)).
+- **Publication Status:** Strictly local until owner approves public release (Gate G4).
+- **Availability Check (read-only 2026-12-13, nothing reserved):** `0xkernveil/blooddb` (404), npm (404), PyPI (404), crates.io (404), Homebrew Core (404). Global GitHub search returned 17 low-activity 0–1 ★ repos (mostly student blood-bank homework); no competing database engine.

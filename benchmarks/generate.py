@@ -244,6 +244,80 @@ def generate_history_profile(
     return manifest
 
 
+def generate_repetitive_profile(
+    profile_name: str,
+    *,
+    num_docs: int,
+    unique_payload_templates: int,
+    seed: int,
+) -> dict[str, Any]:
+    """Generate a highly repetitive corpus to measure CAS whole-doc dedup honestly."""
+    out_dir = DATA_DIR / profile_name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    docs_path = out_dir / "docs.jsonl"
+    manifest_path = out_dir / "manifest.json"
+
+    rng = random.Random(seed)
+    # Build deterministic payload templates (excluding id)
+    templates: list[dict[str, Any]] = []
+    for t in range(unique_payload_templates):
+        tpl = _make_nested_doc(rng, f"tpl-{t:05d}", rev_hint=t)
+        tpl.pop("id", None)
+        templates.append(tpl)
+
+    seen_payload_hashes: set[str] = set()
+    total_payload_bytes = 0
+    unique_payload_bytes = 0
+    sample_sizes: list[int] = []
+    sample_stride = max(1, num_docs // 5000)
+
+    with docs_path.open("w", encoding="utf-8", newline="\n") as f:
+        for i in range(num_docs):
+            doc_id = f"cfg-{i % max(1, num_docs // 10):06d}"
+            # 70% reuse one of the small template pool, 30% unique payload
+            if rng.random() < 0.70:
+                body = templates[rng.randrange(unique_payload_templates)]
+            else:
+                body = _make_nested_doc(rng, doc_id, rev_hint=i)
+                body.pop("id", None)
+            payload_bytes = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            ph = hashlib.sha256(payload_bytes).hexdigest()
+            total_payload_bytes += len(payload_bytes)
+            if ph not in seen_payload_hashes:
+                seen_payload_hashes.add(ph)
+                unique_payload_bytes += len(payload_bytes)
+
+            full_doc = {"id": doc_id, **body}
+            line = json.dumps(full_doc, separators=(",", ":"), ensure_ascii=False)
+            f.write(line)
+            f.write("\n")
+            if i % sample_stride == 0:
+                sample_sizes.append(len(line.encode("utf-8")))
+
+    dedup_savings_pct = round(
+        (1.0 - (unique_payload_bytes / max(1, total_payload_bytes))) * 100.0, 2
+    )
+    manifest = {
+        "profile": profile_name,
+        "kind": "repetitive_dedup_eval",
+        "seed": seed,
+        "num_docs": num_docs,
+        "unique_payloads": len(seen_payload_hashes),
+        "total_payload_bytes": total_payload_bytes,
+        "unique_payload_bytes": unique_payload_bytes,
+        "theoretical_whole_doc_dedup_savings_pct": dedup_savings_pct,
+        "files": {
+            "docs.jsonl": {
+                "bytes": docs_path.stat().st_size,
+                "sha256": _sha256_file(docs_path),
+            }
+        },
+        "payload_size_sample": _size_stats(sample_sizes),
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifest
+
+
 PROFILES = {
     "smoke": lambda seed: {
         "docs": generate_documents_profile("smoke_docs", num_docs=1_000, seed=seed, lookup_count=500),
@@ -251,6 +325,9 @@ PROFILES = {
     },
     "standard_100k": lambda seed: generate_documents_profile(
         "standard_100k", num_docs=100_000, seed=seed, lookup_count=1_000
+    ),
+    "repetitive_100k": lambda seed: generate_repetitive_profile(
+        "repetitive_100k", num_docs=100_000, unique_payload_templates=500, seed=seed
     ),
     "history_10k_x10": lambda seed: generate_history_profile(
         "history_10k_x10", unique_ids=10_000, versions_per_id=10, seed=seed, query_count=1_000
