@@ -3,14 +3,14 @@
   "seed": 42,
   "iterations": 5,
   "environment": {
-    "timestamp_utc": "2026-12-13T09:10:05.204465+00:00",
+    "timestamp_utc": "2026-12-13T11:23:40.290530+00:00",
     "os": "Darwin 26.6.2 (arm64)",
     "cpu": "Apple M4",
     "ram_gib": 16.0,
     "python_version": "3.14.5",
     "sqlite_version": "3.53.1",
-    "cache_state": "warm_repeated_after_warmup",
-    "notes": "Fanless MacBook Air M4 thermal throttling possible on sustained runs; SQLite FULL uses F_FULLFSYNC on macOS."
+    "cache_state": "warm_repeated_after_warmup_isolated_subprocess",
+    "notes": "Each SQLite configuration runs in an isolated child process for genuine peak RSS. FULL uses PRAGMA synchronous=FULL (fullfsync=OFF); FULL_FULLFSYNC adds PRAGMA fullfsync=ON (true macOS F_FULLFSYNC). Python loop + json.loads overhead is included in SQLite timings; native SQLite C/CLI comparison is required at G3."
   },
   "datasets": {
     "documents": {
@@ -71,31 +71,32 @@
   "parity_verified": {
     "b2_scan_project_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
     "b3_point_lookup_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
-    "b4_history_sha256": "aa13321e4689063905b3349183e90da1d8ef4efbd30d8caa131b55d8ebffaa3a",
-    "b4_get_rev_sha256": "a0c8d45c35ef8ac27ab53aca652e6ef745a4358e383746a6b50bd472f93ff3f2"
+    "b4_full_history_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+    "b4_full_get_rev_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f"
   },
   "jsonl_reference": {
     "engine": "jsonl_python_unindexed",
     "schema_mode": "unindexed_flat",
     "sync_mode": "OS_BUFFERED",
     "b1_import_s": {
-      "median": 0.1806,
-      "min": 0.1772,
-      "max": 0.1821,
+      "median": 0.1791,
+      "min": 0.1769,
+      "max": 0.1798,
       "runs": 5
     },
-    "b1_mb_per_s_median": 215.1,
-    "b1_docs_per_s_median": 553747.2,
+    "b1_mb_per_s_median": 216.92,
+    "b1_docs_per_s_median": 558438.4,
     "b2_scan_s": {
-      "median": 0.2152,
-      "min": 0.2138,
-      "max": 0.2202,
+      "median": 0.2165,
+      "min": 0.2118,
+      "max": 0.2216,
       "runs": 5
     },
     "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
-    "b3_lookup_p50_us": 27036.0,
-    "b3_lookup_p95_us": 27914.0,
-    "disk_bytes": 40731753,
+    "b3_lookup_p50_us": 26271.0,
+    "b3_lookup_p95_us": 27251.0,
+    "b3_sample_queries": 10,
+    "disk_bytes_closed": 40731753,
     "note": "No primary index or history; demonstrates architectural value, not language speed."
   },
   "documents_baselines": [
@@ -103,464 +104,942 @@
       "engine": "sqlite_text",
       "schema_mode": "current_only",
       "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1000,
       "b1_import_s": {
-        "median": 0.3464,
-        "min": 0.3415,
-        "max": 0.3861,
+        "median": 0.3455,
+        "min": 0.3416,
+        "max": 0.4107,
         "runs": 5
       },
-      "b1_docs_per_s_median": 288663.9,
-      "b1_mb_per_s_median": 112.13,
+      "b1_docs_per_s_median": 289394.0,
+      "b1_mb_per_s_median": 112.41,
       "b2_scan_s": {
-        "median": 0.1366,
-        "min": 0.1348,
-        "max": 0.138,
+        "median": 0.136,
+        "min": 0.1356,
+        "max": 0.1373,
         "runs": 5
       },
-      "b2_mb_per_s_median": 284.28,
+      "b2_mb_per_s_median": 285.57,
       "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
       "b3_p50_us_median": 3.88,
       "b3_p95_us_median": 4.92,
-      "b3_p99_us_median": 5.79,
+      "b3_p99_us_median": 5.75,
       "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
-      "b6_reopen_ms_median": 5.728,
-      "disk_bytes": 46960640,
-      "peak_rss_mib": 51.92
+      "b6_pure_open_ms_median": 0.272,
+      "disk_bytes_active": 49385840,
+      "disk_bytes_closed": 46960640,
+      "peak_rss_mib": 30.22
     },
     {
       "engine": "sqlite_jsonb",
       "schema_mode": "current_only",
       "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1000,
       "b1_import_s": {
-        "median": 0.3848,
-        "min": 0.3815,
-        "max": 0.3889,
+        "median": 0.3784,
+        "min": 0.3747,
+        "max": 0.3827,
         "runs": 5
       },
-      "b1_docs_per_s_median": 259880.8,
-      "b1_mb_per_s_median": 100.95,
+      "b1_docs_per_s_median": 264291.8,
+      "b1_mb_per_s_median": 102.66,
       "b2_scan_s": {
-        "median": 0.0999,
-        "min": 0.0983,
-        "max": 0.101,
+        "median": 0.0995,
+        "min": 0.098,
+        "max": 0.1003,
         "runs": 5
       },
-      "b2_mb_per_s_median": 388.84,
+      "b2_mb_per_s_median": 390.37,
       "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
-      "b3_p50_us_median": 4.25,
-      "b3_p95_us_median": 5.37,
-      "b3_p99_us_median": 6.25,
+      "b3_p50_us_median": 4.17,
+      "b3_p95_us_median": 5.25,
+      "b3_p99_us_median": 6.12,
       "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
-      "b6_reopen_ms_median": 5.34,
-      "disk_bytes": 43114496,
-      "peak_rss_mib": 51.92
+      "b6_pure_open_ms_median": 0.267,
+      "disk_bytes_active": 47158504,
+      "disk_bytes_closed": 43114496,
+      "peak_rss_mib": 30.45
     },
     {
       "engine": "sqlite_text",
-      "schema_mode": "versioned",
+      "schema_mode": "history_only",
       "sync_mode": "OFF",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 0,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1000,
       "b1_import_s": {
-        "median": 0.4611,
-        "min": 0.458,
-        "max": 0.4824,
+        "median": 0.3155,
+        "min": 0.3136,
+        "max": 0.3177,
         "runs": 5
       },
-      "b1_docs_per_s_median": 216887.1,
-      "b1_mb_per_s_median": 84.25,
+      "b1_docs_per_s_median": 316953.9,
+      "b1_mb_per_s_median": 123.12,
       "b2_scan_s": {
-        "median": 0.1377,
-        "min": 0.1364,
-        "max": 0.1413,
+        "median": 0.1605,
+        "min": 0.1599,
+        "max": 0.1624,
         "runs": 5
       },
-      "b2_mb_per_s_median": 282.19,
+      "b2_mb_per_s_median": 241.96,
       "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
-      "b3_p50_us_median": 4.08,
-      "b3_p95_us_median": 5.13,
-      "b3_p99_us_median": 6.0,
+      "b3_p50_us_median": 3.88,
+      "b3_p95_us_median": 4.54,
+      "b3_p99_us_median": 5.13,
       "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
-      "b6_reopen_ms_median": 7.153,
-      "disk_bytes": 97001472,
-      "peak_rss_mib": 51.92
+      "b6_pure_open_ms_median": 0.279,
+      "disk_bytes_active": 52220824,
+      "disk_bytes_closed": 49790976,
+      "peak_rss_mib": 32.33
     },
     {
       "engine": "sqlite_jsonb",
-      "schema_mode": "versioned",
+      "schema_mode": "history_only",
       "sync_mode": "OFF",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 0,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1000,
       "b1_import_s": {
-        "median": 0.539,
-        "min": 0.5356,
-        "max": 0.5496,
+        "median": 0.361,
+        "min": 0.356,
+        "max": 0.3712,
         "runs": 5
       },
-      "b1_docs_per_s_median": 185530.6,
-      "b1_mb_per_s_median": 72.07,
+      "b1_docs_per_s_median": 276996.7,
+      "b1_mb_per_s_median": 107.6,
+      "b2_scan_s": {
+        "median": 0.1264,
+        "min": 0.1249,
+        "max": 0.1288,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 307.25,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.21,
+      "b3_p95_us_median": 5.04,
+      "b3_p99_us_median": 5.88,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_pure_open_ms_median": 0.28,
+      "disk_bytes_active": 49596200,
+      "disk_bytes_closed": 45477888,
+      "peak_rss_mib": 32.28
+    },
+    {
+      "engine": "sqlite_text",
+      "schema_mode": "history_only",
+      "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.3459,
+        "min": 0.3444,
+        "max": 0.3495,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 289084.9,
+      "b1_mb_per_s_median": 112.29,
+      "b2_scan_s": {
+        "median": 0.1622,
+        "min": 0.1617,
+        "max": 0.1646,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 239.55,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 3.92,
+      "b3_p95_us_median": 4.58,
+      "b3_p99_us_median": 5.29,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_pure_open_ms_median": 0.253,
+      "disk_bytes_active": 52220824,
+      "disk_bytes_closed": 49790976,
+      "peak_rss_mib": 32.36
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
+      "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.4061,
+        "min": 0.3873,
+        "max": 0.4111,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 246254.0,
+      "b1_mb_per_s_median": 95.66,
+      "b2_scan_s": {
+        "median": 0.1278,
+        "min": 0.1265,
+        "max": 0.1289,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 304.02,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.21,
+      "b3_p95_us_median": 5.0,
+      "b3_p99_us_median": 5.79,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_pure_open_ms_median": 0.251,
+      "disk_bytes_active": 49596200,
+      "disk_bytes_closed": 45477888,
+      "peak_rss_mib": 32.44
+    },
+    {
+      "engine": "sqlite_text",
+      "schema_mode": "history_only",
+      "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.3498,
+        "min": 0.3454,
+        "max": 0.3523,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 285865.8,
+      "b1_mb_per_s_median": 111.04,
+      "b2_scan_s": {
+        "median": 0.1655,
+        "min": 0.1615,
+        "max": 0.1693,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 234.68,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 3.96,
+      "b3_p95_us_median": 4.58,
+      "b3_p99_us_median": 5.29,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_pure_open_ms_median": 0.26,
+      "disk_bytes_active": 52220824,
+      "disk_bytes_closed": 49790976,
+      "peak_rss_mib": 32.3
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
+      "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.3882,
+        "min": 0.3856,
+        "max": 0.4044,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 257609.5,
+      "b1_mb_per_s_median": 100.07,
+      "b2_scan_s": {
+        "median": 0.1257,
+        "min": 0.124,
+        "max": 0.1271,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 309.12,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.25,
+      "b3_p95_us_median": 5.13,
+      "b3_p99_us_median": 6.04,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_pure_open_ms_median": 0.263,
+      "disk_bytes_active": 49596200,
+      "disk_bytes_closed": 45477888,
+      "peak_rss_mib": 32.39
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
+      "sync_mode": "FULL_FULLFSYNC",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.868,
+        "min": 0.865,
+        "max": 0.8818,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 115208.7,
+      "b1_mb_per_s_median": 44.75,
+      "b2_scan_s": {
+        "median": 0.1282,
+        "min": 0.1271,
+        "max": 0.1289,
+        "runs": 5
+      },
+      "b2_mb_per_s_median": 302.95,
+      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
+      "b3_p50_us_median": 4.12,
+      "b3_p95_us_median": 4.96,
+      "b3_p99_us_median": 5.83,
+      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
+      "b6_pure_open_ms_median": 0.307,
+      "disk_bytes_active": 49596200,
+      "disk_bytes_closed": 45477888,
+      "peak_rss_mib": 32.52
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "dual_table",
+      "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 1000,
+      "b1_import_s": {
+        "median": 0.6199,
+        "min": 0.61,
+        "max": 0.6285,
+        "runs": 5
+      },
+      "b1_docs_per_s_median": 161324.1,
+      "b1_mb_per_s_median": 62.67,
       "b2_scan_s": {
         "median": 0.1006,
-        "min": 0.0992,
-        "max": 0.1015,
+        "min": 0.0996,
+        "max": 0.1014,
         "runs": 5
       },
-      "b2_mb_per_s_median": 386.15,
+      "b2_mb_per_s_median": 386.11,
       "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
-      "b3_p50_us_median": 4.25,
-      "b3_p95_us_median": 5.37,
-      "b3_p99_us_median": 6.29,
-      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
-      "b6_reopen_ms_median": 6.552,
-      "disk_bytes": 88690688,
-      "peak_rss_mib": 51.92
-    },
-    {
-      "engine": "sqlite_text",
-      "schema_mode": "versioned",
-      "sync_mode": "NORMAL",
-      "batch_size": 1000,
-      "b1_import_s": {
-        "median": 0.5471,
-        "min": 0.5389,
-        "max": 0.601,
-        "runs": 5
-      },
-      "b1_docs_per_s_median": 182795.5,
-      "b1_mb_per_s_median": 71.01,
-      "b2_scan_s": {
-        "median": 0.1384,
-        "min": 0.1371,
-        "max": 0.1385,
-        "runs": 5
-      },
-      "b2_mb_per_s_median": 280.62,
-      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
-      "b3_p50_us_median": 4.0,
-      "b3_p95_us_median": 5.12,
-      "b3_p99_us_median": 6.08,
-      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
-      "b6_reopen_ms_median": 7.325,
-      "disk_bytes": 97001472,
-      "peak_rss_mib": 51.92
-    },
-    {
-      "engine": "sqlite_jsonb",
-      "schema_mode": "versioned",
-      "sync_mode": "NORMAL",
-      "batch_size": 1000,
-      "b1_import_s": {
-        "median": 0.6126,
-        "min": 0.6,
-        "max": 0.6625,
-        "runs": 5
-      },
-      "b1_docs_per_s_median": 163244.8,
-      "b1_mb_per_s_median": 63.41,
-      "b2_scan_s": {
-        "median": 0.1008,
-        "min": 0.0998,
-        "max": 0.1023,
-        "runs": 5
-      },
-      "b2_mb_per_s_median": 385.48,
-      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
-      "b3_p50_us_median": 4.29,
-      "b3_p95_us_median": 5.42,
-      "b3_p99_us_median": 6.42,
-      "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
-      "b6_reopen_ms_median": 6.702,
-      "disk_bytes": 88690688,
-      "peak_rss_mib": 51.92
-    },
-    {
-      "engine": "sqlite_text",
-      "schema_mode": "versioned",
-      "sync_mode": "FULL",
-      "batch_size": 1000,
-      "b1_import_s": {
-        "median": 0.5422,
-        "min": 0.5327,
-        "max": 0.5449,
-        "runs": 5
-      },
-      "b1_docs_per_s_median": 184440.7,
-      "b1_mb_per_s_median": 71.65,
-      "b2_scan_s": {
-        "median": 0.1376,
-        "min": 0.1358,
-        "max": 0.1394,
-        "runs": 5
-      },
-      "b2_mb_per_s_median": 282.29,
-      "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
-      "b3_p50_us_median": 4.04,
-      "b3_p95_us_median": 5.0,
+      "b3_p50_us_median": 4.21,
+      "b3_p95_us_median": 5.33,
       "b3_p99_us_median": 6.21,
       "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
-      "b6_reopen_ms_median": 7.423,
-      "disk_bytes": 97001472,
-      "peak_rss_mib": 51.92
+      "b6_pure_open_ms_median": 0.259,
+      "disk_bytes_active": 93692208,
+      "disk_bytes_closed": 88690688,
+      "peak_rss_mib": 30.33
     },
     {
       "engine": "sqlite_jsonb",
-      "schema_mode": "versioned",
+      "schema_mode": "dual_table",
       "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1000,
       "b1_import_s": {
-        "median": 0.6163,
-        "min": 0.6064,
-        "max": 0.6422,
+        "median": 0.6298,
+        "min": 0.6266,
+        "max": 0.6358,
         "runs": 5
       },
-      "b1_docs_per_s_median": 162246.6,
-      "b1_mb_per_s_median": 63.02,
+      "b1_docs_per_s_median": 158774.5,
+      "b1_mb_per_s_median": 61.68,
       "b2_scan_s": {
-        "median": 0.1002,
-        "min": 0.0995,
+        "median": 0.1003,
+        "min": 0.0997,
         "max": 0.1013,
         "runs": 5
       },
-      "b2_mb_per_s_median": 387.54,
+      "b2_mb_per_s_median": 387.39,
       "b2_output_sha256": "4ac47e72c76a94844206a9176122c7ad4bb9dba1f04c0c72541eb32679711a5b",
-      "b3_p50_us_median": 4.33,
-      "b3_p95_us_median": 5.42,
-      "b3_p99_us_median": 6.42,
+      "b3_p50_us_median": 4.25,
+      "b3_p95_us_median": 5.38,
+      "b3_p99_us_median": 6.33,
       "b3_output_sha256": "82ed4efa628c718d395907298dbb88fa2697b08b85a4fc25c9a80581f6edc3df",
-      "b6_reopen_ms_median": 6.894,
-      "disk_bytes": 88690688,
-      "peak_rss_mib": 51.92
+      "b6_pure_open_ms_median": 0.283,
+      "disk_bytes_active": 93692208,
+      "disk_bytes_closed": 88690688,
+      "peak_rss_mib": 30.5
     }
   ],
   "history_baselines": [
     {
       "engine": "sqlite_text",
+      "schema_mode": "history_only",
       "sync_mode": "OFF",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 0,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "mutations": 100000,
       "write_elapsed_s": {
-        "median": 2.3982,
-        "min": 2.3626,
-        "max": 2.4993,
+        "median": 1.0149,
+        "min": 1.0132,
+        "max": 1.0192,
         "runs": 5
       },
-      "mutations_per_s_median": 41697.4,
-      "history_p50_us": 15.29,
-      "history_p95_us": 16.33,
-      "history_p99_us": 18.42,
-      "get_rev_p50_us": 3.75,
-      "get_rev_p95_us": 4.08,
-      "get_rev_p99_us": 4.71,
-      "disk_bytes": 129025152,
-      "peak_rss_mib": 51.92
+      "mutations_per_s_median": 98533.6,
+      "history_p50_us": 16.29,
+      "history_p95_us": 17.63,
+      "history_p99_us": 20.04,
+      "history_output_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+      "get_rev_p50_us": 3.92,
+      "get_rev_p95_us": 4.37,
+      "get_rev_p99_us": 5.04,
+      "get_rev_output_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f",
+      "disk_bytes_active": 106606456,
+      "disk_bytes_closed": 100274176,
+      "peak_rss_mib": 30.7
     },
     {
       "engine": "sqlite_text",
+      "schema_mode": "history_only",
       "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "mutations": 100000,
       "write_elapsed_s": {
-        "median": 4.4837,
-        "min": 4.3811,
-        "max": 4.6118,
+        "median": 1.3363,
+        "min": 1.3173,
+        "max": 1.3384,
         "runs": 5
       },
-      "mutations_per_s_median": 22302.8,
-      "history_p50_us": 15.17,
-      "history_p95_us": 16.33,
-      "history_p99_us": 18.5,
-      "get_rev_p50_us": 3.71,
-      "get_rev_p95_us": 4.04,
-      "get_rev_p99_us": 4.58,
-      "disk_bytes": 129025152,
-      "peak_rss_mib": 51.92
+      "mutations_per_s_median": 74834.6,
+      "history_p50_us": 16.17,
+      "history_p95_us": 17.29,
+      "history_p99_us": 19.08,
+      "history_output_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+      "get_rev_p50_us": 3.96,
+      "get_rev_p95_us": 4.38,
+      "get_rev_p99_us": 5.08,
+      "get_rev_output_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f",
+      "disk_bytes_active": 106606456,
+      "disk_bytes_closed": 100274176,
+      "peak_rss_mib": 30.62
     },
     {
       "engine": "sqlite_text",
+      "schema_mode": "history_only",
       "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "mutations": 100000,
       "write_elapsed_s": {
-        "median": 7.0136,
-        "min": 4.669,
-        "max": 7.2218,
+        "median": 1.3289,
+        "min": 1.3193,
+        "max": 1.3342,
         "runs": 5
       },
-      "mutations_per_s_median": 14257.9,
-      "history_p50_us": 15.08,
-      "history_p95_us": 16.25,
-      "history_p99_us": 18.67,
-      "get_rev_p50_us": 3.67,
-      "get_rev_p95_us": 4.08,
-      "get_rev_p99_us": 4.62,
-      "disk_bytes": 129025152,
-      "peak_rss_mib": 51.92
+      "mutations_per_s_median": 75250.0,
+      "history_p50_us": 16.04,
+      "history_p95_us": 17.21,
+      "history_p99_us": 18.75,
+      "history_output_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+      "get_rev_p50_us": 3.92,
+      "get_rev_p95_us": 4.33,
+      "get_rev_p99_us": 5.0,
+      "get_rev_output_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f",
+      "disk_bytes_active": 106606456,
+      "disk_bytes_closed": 100274176,
+      "peak_rss_mib": 30.69
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "OFF",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 0,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "mutations": 100000,
       "write_elapsed_s": {
-        "median": 2.4918,
-        "min": 2.4775,
-        "max": 2.5172,
+        "median": 1.0728,
+        "min": 1.0633,
+        "max": 1.0786,
         "runs": 5
       },
-      "mutations_per_s_median": 40131.3,
-      "history_p50_us": 19.67,
-      "history_p95_us": 20.96,
-      "history_p99_us": 23.33,
-      "get_rev_p50_us": 4.17,
-      "get_rev_p95_us": 4.54,
-      "get_rev_p99_us": 5.21,
-      "disk_bytes": 121338800,
-      "peak_rss_mib": 51.92
+      "mutations_per_s_median": 93209.8,
+      "history_p50_us": 21.5,
+      "history_p95_us": 22.96,
+      "history_p99_us": 25.42,
+      "history_output_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+      "get_rev_p50_us": 4.54,
+      "get_rev_p95_us": 5.0,
+      "get_rev_p99_us": 5.67,
+      "get_rev_output_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f",
+      "disk_bytes_active": 98847840,
+      "disk_bytes_closed": 93581312,
+      "peak_rss_mib": 30.69
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "mutations": 100000,
       "write_elapsed_s": {
-        "median": 5.542,
-        "min": 4.4403,
-        "max": 7.0163,
+        "median": 1.3668,
+        "min": 1.3628,
+        "max": 1.3894,
         "runs": 5
       },
-      "mutations_per_s_median": 18044.0,
-      "history_p50_us": 19.46,
-      "history_p95_us": 20.88,
-      "history_p99_us": 23.08,
-      "get_rev_p50_us": 4.13,
-      "get_rev_p95_us": 4.54,
-      "get_rev_p99_us": 5.25,
-      "disk_bytes": 121338800,
-      "peak_rss_mib": 51.92
+      "mutations_per_s_median": 73162.1,
+      "history_p50_us": 21.04,
+      "history_p95_us": 22.62,
+      "history_p99_us": 24.71,
+      "history_output_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+      "get_rev_p50_us": 4.46,
+      "get_rev_p95_us": 4.92,
+      "get_rev_p99_us": 5.46,
+      "get_rev_output_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f",
+      "disk_bytes_active": 98847840,
+      "disk_bytes_closed": 93581312,
+      "peak_rss_mib": 30.69
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "mutations": 100000,
       "write_elapsed_s": {
-        "median": 7.0416,
-        "min": 5.4587,
-        "max": 8.0026,
+        "median": 1.3885,
+        "min": 1.3806,
+        "max": 1.3934,
         "runs": 5
       },
-      "mutations_per_s_median": 14201.3,
-      "history_p50_us": 19.71,
-      "history_p95_us": 21.12,
-      "history_p99_us": 23.42,
-      "get_rev_p50_us": 4.25,
-      "get_rev_p95_us": 4.62,
-      "get_rev_p99_us": 5.37,
-      "disk_bytes": 121338800,
-      "peak_rss_mib": 51.92
+      "mutations_per_s_median": 72020.6,
+      "history_p50_us": 21.25,
+      "history_p95_us": 23.08,
+      "history_p99_us": 25.42,
+      "history_output_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+      "get_rev_p50_us": 4.46,
+      "get_rev_p95_us": 4.92,
+      "get_rev_p99_us": 5.46,
+      "get_rev_output_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f",
+      "disk_bytes_active": 98847840,
+      "disk_bytes_closed": 93581312,
+      "peak_rss_mib": 30.81
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
+      "sync_mode": "FULL_FULLFSYNC",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      "mutations": 100000,
+      "write_elapsed_s": {
+        "median": 2.0461,
+        "min": 1.9881,
+        "max": 2.073,
+        "runs": 5
+      },
+      "mutations_per_s_median": 48873.6,
+      "history_p50_us": 21.58,
+      "history_p95_us": 23.04,
+      "history_p99_us": 24.92,
+      "history_output_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+      "get_rev_p50_us": 4.58,
+      "get_rev_p95_us": 5.04,
+      "get_rev_p99_us": 5.5,
+      "get_rev_output_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f",
+      "disk_bytes_active": 98847840,
+      "disk_bytes_closed": 93581312,
+      "peak_rss_mib": 30.78
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "dual_table",
+      "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
+      "mutations": 100000,
+      "write_elapsed_s": {
+        "median": 4.4799,
+        "min": 4.3986,
+        "max": 4.6361,
+        "runs": 5
+      },
+      "mutations_per_s_median": 22322.1,
+      "history_p50_us": 21.38,
+      "history_p95_us": 22.58,
+      "history_p99_us": 24.92,
+      "history_output_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+      "get_rev_p50_us": 4.54,
+      "get_rev_p95_us": 5.0,
+      "get_rev_p99_us": 5.5,
+      "get_rev_output_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f",
+      "disk_bytes_active": 121338800,
+      "disk_bytes_closed": 111656960,
+      "peak_rss_mib": 30.62
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "dual_table",
+      "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
+      "mutations": 100000,
+      "write_elapsed_s": {
+        "median": 4.458,
+        "min": 4.4198,
+        "max": 7.4742,
+        "runs": 5
+      },
+      "mutations_per_s_median": 22431.4,
+      "history_p50_us": 20.87,
+      "history_p95_us": 22.79,
+      "history_p99_us": 25.38,
+      "history_output_sha256": "76d3d8e38649167f25d2a09f7062957517ce63cc034eeb1e122822b5dae4c574",
+      "get_rev_p50_us": 4.42,
+      "get_rev_p95_us": 4.83,
+      "get_rev_p99_us": 5.62,
+      "get_rev_output_sha256": "89b425c27cfc4d648b10ea801023fa5ff650b8b92870587b15ba3af883effa8f",
+      "disk_bytes_active": 121338800,
+      "disk_bytes_closed": 111656960,
+      "peak_rss_mib": 30.88
     }
   ],
   "batch_scaling_b5": [
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "OFF",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 0,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1,
       "docs": 2000,
-      "docs_per_s_median": 70755.2,
-      "ms_per_commit_median": 0.014,
+      "docs_per_s_median": 110486.8,
+      "ms_per_commit_median": 0.009,
+      "peak_rss_mib": 30.36,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "OFF",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 0,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 100,
       "docs": 10000,
-      "docs_per_s_median": 263448.5,
-      "ms_per_commit_median": 0.38,
+      "docs_per_s_median": 512359.6,
+      "ms_per_commit_median": 0.195,
+      "peak_rss_mib": 36.25,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "OFF",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 0,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1000,
       "docs": 10000,
-      "docs_per_s_median": 275503.6,
-      "ms_per_commit_median": 3.63,
+      "docs_per_s_median": 517463.3,
+      "ms_per_commit_median": 1.933,
+      "peak_rss_mib": 36.36,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "OFF",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 0,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 10000,
       "docs": 10000,
-      "docs_per_s_median": 236504.9,
-      "ms_per_commit_median": 42.282,
+      "docs_per_s_median": 515713.1,
+      "ms_per_commit_median": 19.391,
+      "peak_rss_mib": 36.34,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1,
       "docs": 2000,
-      "docs_per_s_median": 46166.9,
-      "ms_per_commit_median": 0.022,
+      "docs_per_s_median": 79045.1,
+      "ms_per_commit_median": 0.013,
+      "peak_rss_mib": 30.03,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 100,
       "docs": 10000,
-      "docs_per_s_median": 196107.8,
-      "ms_per_commit_median": 0.51,
+      "docs_per_s_median": 464927.1,
+      "ms_per_commit_median": 0.215,
+      "peak_rss_mib": 36.36,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1000,
       "docs": 10000,
-      "docs_per_s_median": 221387.1,
-      "ms_per_commit_median": 4.517,
+      "docs_per_s_median": 478026.7,
+      "ms_per_commit_median": 2.092,
+      "peak_rss_mib": 36.17,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "NORMAL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 1,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 10000,
       "docs": 10000,
-      "docs_per_s_median": 176927.2,
-      "ms_per_commit_median": 56.52,
+      "docs_per_s_median": 139616.6,
+      "ms_per_commit_median": 71.625,
+      "peak_rss_mib": 36.36,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1,
       "docs": 200,
-      "docs_per_s_median": 9940.0,
-      "ms_per_commit_median": 0.101,
+      "docs_per_s_median": 6507.3,
+      "ms_per_commit_median": 0.154,
+      "peak_rss_mib": 27.92,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 100,
       "docs": 10000,
-      "docs_per_s_median": 126206.7,
-      "ms_per_commit_median": 0.792,
+      "docs_per_s_median": 369407.0,
+      "ms_per_commit_median": 0.271,
+      "peak_rss_mib": 36.33,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 1000,
       "docs": 10000,
-      "docs_per_s_median": 169201.5,
-      "ms_per_commit_median": 5.91,
+      "docs_per_s_median": 425666.3,
+      "ms_per_commit_median": 2.349,
+      "peak_rss_mib": 36.23,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     },
     {
       "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
       "sync_mode": "FULL",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 0,
+        "checkpoint_fullfsync": 0
+      },
       "batch_size": 10000,
       "docs": 10000,
-      "docs_per_s_median": 151887.9,
-      "ms_per_commit_median": 65.838,
+      "docs_per_s_median": 298603.3,
+      "ms_per_commit_median": 33.489,
+      "peak_rss_mib": 36.39,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
+      "sync_mode": "FULL_FULLFSYNC",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 1,
+      "docs": 50,
+      "docs_per_s_median": 248.8,
+      "ms_per_commit_median": 4.019,
+      "peak_rss_mib": 27.89,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
+      "sync_mode": "FULL_FULLFSYNC",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 100,
+      "docs": 10000,
+      "docs_per_s_median": 23589.1,
+      "ms_per_commit_median": 4.239,
+      "peak_rss_mib": 36.41,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
+      "sync_mode": "FULL_FULLFSYNC",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 1000,
+      "docs": 10000,
+      "docs_per_s_median": 124969.7,
+      "ms_per_commit_median": 8.002,
+      "peak_rss_mib": 36.28,
+      "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
+    },
+    {
+      "engine": "sqlite_jsonb",
+      "schema_mode": "history_only",
+      "sync_mode": "FULL_FULLFSYNC",
+      "pragmas": {
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      "batch_size": 10000,
+      "docs": 10000,
+      "docs_per_s_median": 207928.3,
+      "ms_per_commit_median": 48.094,
+      "peak_rss_mib": 36.38,
       "atomicity_note": "multi-record SQLite transaction (not equivalent to P0 single-record commit when batch_size > 1)"
     }
   ]

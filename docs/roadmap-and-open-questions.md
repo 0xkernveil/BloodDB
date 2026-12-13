@@ -27,13 +27,15 @@
 6. Owner review & Gate G4 public alpha decision (`0xkernveil/blooddb`, MIT license).
 
 ### P1 — Practical Differentiation Extensions (Post-Alpha)
-- **O(1) Named Read-Only Snapshots** (`snapshot create <name>`, `snapshot list`, `get --snapshot <name>`) — leverages ADR-002 global monotonic revisions directly (~64B record, independent of DB size).
-- **Zero-copy `restore` & Opt-In Whole-Document Dedup (`PUT_REF`)** — benchmarked honestly on `repetitive_100k` vs `standard_100k`.
-- **Persisted Index Checkpoint** — eliminates O(log size) reopen scan on 1M+ doc databases.
-- **Basic Secondary Scalar Index** (`index create --field X`, `find --field X --eq Y`) + zero-DOM byte-scanner projection fast path.
-- **Explicit `verify` & safe `repair` (with automatic backup)** + P1 atomic multi-record batch commit protocol.
+- **Persisted Index Checkpoint** (bound to `database_uuid` + `valid_end_offset` + checksum) with explicit **fast-open** vs full **`verify`** modes — top P1 priority to solve single-invocation CLI `O(S)` open scaling.
+- **O(1) Named Read-Only Snapshots** (`snapshot create/list`, `get --snapshot <name>`) — O(1) append on open handle once snapshot semantics are locked (`ADR-005`).
+- **Lossless History Transfer (`dump` / `load`)** — dedicated history-preserving backup/migration format, strictly separated from `export` / `import` (which cannot preserve tombstones or revisions).
+- **Direct `PUT_REF` Optimization for `restore` (Optional)** — single-hop direct reference to an earlier full `PUT` frame (no chained refs), evaluated only after P0 profiling.
+- **Basic Secondary Scalar Index** (`index create --field X`, `find --field X --eq Y`) + differential-tested zero-DOM byte-scanner projection fast path + streaming bounded `history --limit`.
+- **In-Place `repair` (with automatic backup)** + P1 atomic multi-record batch commit protocol.
 
 ### P2 — Research Horizon (Strictly Post-MVP, Evidence-Gated)
+- Universal content-addressable deduplication (only if real representative corpora prove net savings after CPU/RAM overhead; naive `id`-bearing whole-doc dedup yielded `0.44%` on `repetitive_100k`).
 - Compile-time query & codec specialization via Blood metaprogramming (embedded Blood library API).
 - Lightweight writable branches (`branch`, `use`, `diff`) using immutable revision DAG + overlay index.
 - Deterministic three-way semantic JSON merging with explicit conflict reporting.
@@ -61,5 +63,5 @@
 3. **Q3 (Stage B `C10`):** What is the actual per-entry memory footprint of Blood's stdlib `HashMap<String, IndexEntry>` at 100k and 1M keys?
 4. **Q4 (Stage B `C12`):** Does Blood's `std.json` reject duplicate JSON keys and bound nesting depth natively, or must BloodDB wrap it with a custom byte-level validator?
 5. **Q5 (Stage C G3):** On Apple M4, what exact speedup does append-only BloodDB achieve over dual-table versioned SQLite (`14.2k–41.7k mutations/s`, `84.6–123.1 MiB` disk) on `standard_100k` and `history_10k_x10` at matched durability?
-6. **Q6 (P1 Dedup):** On `repetitive_100k`, does opt-in whole-document `PUT_REF` actually hit 30–70% disk savings without degrading throughput below acceptable limits?
-7. **Q7 (Post-Release Migration):** When format evolves from `v0` (`format_version = 1`) to `v1` (`PUT_REF`, `SNAPSHOT`), ensure clean forward/backward format-version gating (`ERR_UNSUPPORTED_VERSION`) and lossless `blooddb export --all-revisions | blooddb import` migration path.
+6. **Q6 (P1 Checkpoint vs Verify):** On 1, 10, 100, and 1,000 MiB `.bdb` files, what is the exact single-invocation CLI `get` / `put` latency with full open scan vs persisted checkpoint?
+7. **Q7 (Post-Release Migration):** When format evolves from `v0` (`format_version = 1`) to `v1`, enforce strict `ERR_UNSUPPORTED_VERSION` gating and provide lossless history migration via dedicated P1 **`blooddb dump` / `blooddb load`** (NOT `export --all-revisions | import`, which treats metadata envelopes as user documents and converts tombstones into live records!).

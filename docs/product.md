@@ -25,21 +25,22 @@ Primary user: an individual developer who already stores structured JSON/JSONL d
 
 ### P0 — Minimum Vertical Slice (First Public Alpha Target)
 - Single-file local database (`init`, open existing file).
-- Document model: non-empty UTF-8 string ID + valid JSON **object** payload; storage metadata separated cleanly from user JSON.
-- Operations: `put`, `get`, `get --rev`, `history`, `delete` (tombstone), `restore`, `import` (JSONL), `export` (JSONL).
-- Append-only binary log with monotonic 1-based global revisions and per-record checksum.
-- Derived primary index (`doc_id -> {latest_rev, offset, deleted}`) rebuilt from the log on open, with open time and RSS measured.
-- Strict format/bounds validation and explicit torn-tail detection on open.
+- Document model: non-empty UTF-8 string ID + valid UTF-8 JSON **object** payload; storage metadata separated cleanly from user JSON; verbatim raw payload preservation.
+- Operations: `put` (inline JSON, `--stdin`, or `--file`), `get`, `get --rev`, `history`, `delete` (tombstone), `restore`, `import` (JSONL), `export` (JSONL), streaming `batch` mode (single open handle), and safe non-destructive `recover <src> --output <dst>` for torn tails.
+- Append-only binary log with monotonic 1-based global revisions, header-protected `header_crc32c`, and full-frame `frame_crc32c`.
+- Derived primary index (`doc_id -> {latest_rev, offset, deleted}`) rebuilt from the log on open, with end-to-end CLI latency, open time, and isolated peak RSS measured.
+- Conservative format/bounds validation (`TORN_TAIL` strictly for physically incomplete trailing frames; bad CRC on complete frame is always `ERR_CORRUPT`).
 - Single local file, single writer process; honest `buffered` vs `durable` modes (contingent on Stage B verification).
-- Deterministic CLI (JSON/JSONL stdout, diagnostics on stderr, stable exit codes), conformance tests, fault-injection tests, and reproducible benchmarks.
+- Deterministic CLI (JSON/JSONL stdout, diagnostics on stderr, stable exit codes), conformance tests, `FaultFs` DST tests, and reproducible benchmarks.
 
 ### P1 — Post-P0 Extensions (Only After P0 Is Solid & Verified)
-- Explicit atomic batch commit (using commit marker protocol, separate from simple streaming import).
-- Persisted derived index / checkpoint file to accelerate open time on large corpora.
+- Persisted derived index checkpoint (bound to `database_uuid` + checksum) with separate fast-open vs full `verify` modes.
+- O(1) read-only named snapshots (`snapshot create/list`, `get --snapshot <name>`).
+- Lossless history transfer (`dump` / `load`) distinct from `export` / `import`.
+- Explicit atomic batch commit (using commit marker protocol) and in-place `repair` (with automatic backup).
 - Single secondary index on a declared scalar JSON field for exact-match current-state lookup (`index create --field X`, `find --field X --eq Y`).
-- Explicit `verify` and safe `repair` (with backup) commands for torn tails.
-- Optional timestamp queries if Blood exposes a verified monotonic/wall clock API (revision number remains authoritative order).
-- Large-scale (1 GB / 10 GB) benchmark runs.
+- Optional timestamp queries if Blood exposes a verified clock API (revision remains authoritative order).
+- Large-scale (1 GB / 10 GB) and native SQLite C/CLI benchmark runs.
 
 ### Explicit Non-Goals (Out of Scope for Alpha)
 - SQL engine, joins, ad-hoc query planner, aggregations.

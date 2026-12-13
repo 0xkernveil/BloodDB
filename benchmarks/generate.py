@@ -265,9 +265,12 @@ def generate_repetitive_profile(
         tpl.pop("id", None)
         templates.append(tpl)
 
-    seen_payload_hashes: set[str] = set()
-    total_payload_bytes = 0
-    unique_payload_bytes = 0
+    seen_body_hashes: set[str] = set()
+    seen_full_hashes: set[str] = set()
+    total_body_bytes = 0
+    unique_body_bytes = 0
+    total_full_bytes = 0
+    unique_full_bytes = 0
     sample_sizes: list[int] = []
     sample_stride = max(1, num_docs // 5000)
 
@@ -280,32 +283,43 @@ def generate_repetitive_profile(
             else:
                 body = _make_nested_doc(rng, doc_id, rev_hint=i)
                 body.pop("id", None)
-            payload_bytes = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-            ph = hashlib.sha256(payload_bytes).hexdigest()
-            total_payload_bytes += len(payload_bytes)
-            if ph not in seen_payload_hashes:
-                seen_payload_hashes.add(ph)
-                unique_payload_bytes += len(payload_bytes)
+            body_bytes = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            bh = hashlib.sha256(body_bytes).hexdigest()
+            total_body_bytes += len(body_bytes)
+            if bh not in seen_body_hashes:
+                seen_body_hashes.add(bh)
+                unique_body_bytes += len(body_bytes)
 
             full_doc = {"id": doc_id, **body}
             line = json.dumps(full_doc, separators=(",", ":"), ensure_ascii=False)
+            full_bytes = line.encode("utf-8")
+            fh = hashlib.sha256(full_bytes).hexdigest()
+            total_full_bytes += len(full_bytes)
+            if fh not in seen_full_hashes:
+                seen_full_hashes.add(fh)
+                unique_full_bytes += len(full_bytes)
+
             f.write(line)
             f.write("\n")
             if i % sample_stride == 0:
-                sample_sizes.append(len(line.encode("utf-8")))
+                sample_sizes.append(len(full_bytes))
 
-    dedup_savings_pct = round(
-        (1.0 - (unique_payload_bytes / max(1, total_payload_bytes))) * 100.0, 2
+    body_savings_pct = round(
+        (1.0 - (unique_body_bytes / max(1, total_body_bytes))) * 100.0, 2
+    )
+    full_savings_pct = round(
+        (1.0 - (unique_full_bytes / max(1, total_full_bytes))) * 100.0, 2
     )
     manifest = {
         "profile": profile_name,
         "kind": "repetitive_dedup_eval",
         "seed": seed,
         "num_docs": num_docs,
-        "unique_payloads": len(seen_payload_hashes),
-        "total_payload_bytes": total_payload_bytes,
-        "unique_payload_bytes": unique_payload_bytes,
-        "theoretical_whole_doc_dedup_savings_pct": dedup_savings_pct,
+        "unique_full_docs_with_id": len(seen_full_hashes),
+        "theoretical_full_doc_dedup_savings_pct": full_savings_pct,
+        "unique_bodies_without_id": len(seen_body_hashes),
+        "theoretical_body_only_dedup_savings_pct": body_savings_pct,
+        "note": "BloodDB import stores full JSON including id; full_doc_dedup_savings_pct reflects true whole-doc CAS ceiling.",
         "files": {
             "docs.jsonl": {
                 "bytes": docs_path.stat().st_size,

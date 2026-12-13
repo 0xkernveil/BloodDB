@@ -40,7 +40,7 @@ All GitHub metadata and versions below were queried live via GitHub API on **202
 
 | System | Language & License | Latest Release & Activity (2026-12-13) | Storage & Durability | Versioning / Branching / Dedup | Query / Indexing | Trade-offs vs. BloodDB |
 |---|---|---|---|---|---|---|
-| **SQLite (TEXT & JSONB)** | C · Public Domain | `3.53.1` local (CLI `3.51.0`) | Single-file B-tree + WAL; battle-tested ACID (`NORMAL` / `FULL` with `F_FULLFSYNC` on macOS) | **None built-in** (manual dual-table `docs_current` + `doc_history`) | Full SQL, JSONB, expression indexes | Gold standard for reliability and SQL. Our measured M4 baselines prove dual-table versioned SQLite pays **2.2–2.4× disk overhead** and drops to **14.2k–41.7k mutations/s** on interleaved B4 updates (`history_10k_x10`). |
+| **SQLite (TEXT & JSONB)** | C · Public Domain | `3.53.1` local (CLI `3.51.0`) | Single-file B-tree + WAL; battle-tested ACID (`NORMAL`, `FULL`, and macOS `PRAGMA fullfsync=ON` for true `F_FULLFSYNC`) | **None built-in** (user designs either single-table `doc_history` or dual-table `docs_current` + `doc_history`) | Full SQL, JSONB, expression indexes | Gold standard for reliability and SQL. Note critical audit finding: a compact **single-table SQLite JSONB `history_only`** schema uses comparable disk space to BloodDB (`~43.4 MiB` vs `~43.7 MiB` on `standard_100k`, `~89.3 MiB` vs `~84.4 MiB` on `history_10k_x10`)! BloodDB must compete on **zero-schema versioned CLI ergonomics, sequential B4 mutation speed (benchmarked against native SQLite C/CLI as well as Python), and verifiable Blood safety/DST** — NOT a strawman 2× disk claim. |
 | **DuckDB** (`duckdb/duckdb`) | C++ · MIT | `v2.0.1` (2026-11-20), 43,958 ★, very active | Columnar vector storage + direct JSON/Parquet readers; OLAP ACID | None for document-level OLTP revision chains | Analytical SQL, vectorized scans | Unbeatable for OLAP scans/aggregations over huge JSON/Parquet; poor fit for OLTP single-doc updates and per-ID revision history. |
 | **LiteDB** (`mbdavid/LiteDB`) | C# / .NET · MIT | `v5.0.21` (2024-07, active push `2026-12-13`), 9,498 ★ | Single-file BSON document store (page-based B-tree) | None built-in | BSON queries, indexes, LINQ | Direct single-file local JSON/BSON UX cousin, but locked to `.NET` runtime and lacks native document versioning. |
 
@@ -60,11 +60,12 @@ All GitHub metadata and versions below were queried live via GitHub API on **202
 ## 3. Critical Architectural Takeaways from the 13-System Audit
 
 1. **Versioning & branching are NOT novel on their own:** Dolt (SQL), SirixDB (JSON/XML on JVM), and TerminusDB (JSON/Graph on Prolog+Rust) already implement full versioning, structural sharing, and branching.
-2. **Where a real, unserved gap exists:** Nobody combines:
-   - **One tiny standalone native CLI binary (~2–5 MB, zero JVM/Node/.NET/Prolog runtime)**,
-   - **One local `.bdb` file** with out-of-the-box JSON validation, `put/get/history/get --rev/delete/restore`, and **O(1) named snapshots** (P1),
-   - **High-throughput append-only versioned mutation ingestion** + **~2× smaller disk footprint than dual-table versioned SQLite**, AND
-   - **Zero-`unsafe` core + deterministic typed-effect fault-injection testing at every persistence boundary** (if Stage B verifies Blood's `Fs` effect handlers).
+2. **Where a real, unserved gap exists:** A developer who wants local versioned JSON documents via CLI without designing SQL tables, indexes, and revision triggers — backed by:
+   - **One standalone native CLI binary** (zero JVM/Node/.NET/Prolog runtime),
+   - **One local `.bdb` file** with out-of-the-box JSON validation, `put/get/history/get --rev/delete/restore`, `batch` mode, and safe `recover --output`,
+   - **Zero-`unsafe` core + deterministic `FaultFs` crash testing at every persistence boundary** (if Stage B verifies Blood's `Fs` effect handlers),
+   - **Honest competitive guardrails:** Do NOT claim 2× disk savings or speed wins before measuring against single-table SQLite JSONB (both Python and native C/CLI) AND measuring real single-invocation CLI open-time latency (`O(S)`).
+   - **Strongest real rival:** Even more than raw SQLite, a thin CLI wrapper over single-table SQLite JSONB offers similar UX with instant B-tree open times — making BloodDB's P0 `batch` mode and P1 persisted checkpoint essential for real-world utility.
 3. **What we explicitly reject for MVP based on competitor lessons:**
    - Do **not** build a Prolly-tree/Merkle-DAG branching engine (Dolt/TerminusDB territory) in P0 — see `sled` cautionary tale on premature complexity.
    - Do **not** depend on `mmap` in P0 — see LMDB's SIGBUS/safety trade-offs and Blood's zero-`unsafe` goal.

@@ -51,17 +51,17 @@ All datasets are synthetic, deterministic (`--seed 42`), and accompanied by a `m
 | **B3** | Random Point Lookups (1,000 queries, seeded) | 80% existing IDs + 20% missing IDs; steady-state in-process & CLI invocation reported separately | p50, p95, p99 latency (µs/ms), queries/s |
 | **B4** | Versioned Updates, History & Time-Travel | Applying update stream with full history, then 1,000 `history(id)` and 1,000 `get(id, rev)` queries | Update docs/s, history p50/p95/p99, historical `get --rev` p50/p95/p99, disk overhead ratio |
 | **B5** | Batch Write Scaling (`1 / 100 / 1000 / 10000`) | Throughput vs commit granularity under `buffered` (`synchronous=OFF`), `NORMAL`, and `FULL` (`F_FULLFSYNC`) | docs/s, ms/batch, explicit atomicity label |
-| **B6** | Open, Index Rebuild & Footprint | Reopening existing DB, rebuilding derived index, measuring memory and total disk footprint (`.bdb` vs `.sqlite` + `-wal` + `-shm`) | Open time (ms), peak RSS (MiB), total disk bytes |
-| **B7** | Crash / Torn-Tail Recovery (Stage C) | Truncating final record mid-write & process kill in temp dir; verifying valid prefix count and error reporting | Recovered rev count, zero silent corruption |
+| **B6** | Open, Index Rebuild & Footprint | Pure DB open latency (separated from `COUNT(*)`), end-to-end CLI invocation latency (`start -> open -> get/put -> exit` on 1, 10, 100, 1000 MiB DBs), isolated per-process peak RSS (MiB), and both active & post-close total disk bytes (`.bdb` vs `.sqlite` + `-wal` + `-shm`) | Pure open ms, CLI e2e ms, isolated peak RSS (MiB), active & closed disk bytes |
+| **B7** | Crash / Torn-Tail Recovery (Stage C) | Truncating final record mid-write, `FaultFs` boundary sweep (F1–F12), & `SIGKILL` in temp dir; verifying `recover --output` preserves exact durable prefix | Recovered rev count, zero silent corruption |
 | **B8** | Secondary Index Exact Lookup (P1 Optional) | Exact-match `find --field status --eq completed` vs indexed SQLite `json_extract` | Build time, p50/p95/p99 latency |
 
 ---
 
-## 4. SQLite Baseline Schema & Pragmas (Verified Apples-to-Apples)
+## 4. SQLite Baseline Schemas & Pragmas (Hardened Apples-to-Apples)
 
-Our SQLite baseline (`benchmarks/baselines/sqlite_baseline.py`, running on SQLite **3.53.1** with native `JSONB`) implements two explicit variants, each tested under `TEXT` and `JSONB` payload storage:
+Our SQLite baseline (`benchmarks/baselines/sqlite_baseline.py`, running on SQLite **3.53.1** with native `JSONB`) executes **each configuration in an isolated child process** (ensuring genuine per-engine peak RSS) and implements **three explicit schemas**, each tested under `TEXT` and `JSONB`:
 
-1. **Current-state table (`docs_current`)** — for comparing non-versioned import/lookup:
+1. **Current-state only (`current_only`)** — non-versioned baseline:
    ```sql
    CREATE TABLE docs_current (
      id TEXT PRIMARY KEY,
@@ -69,15 +69,8 @@ Our SQLite baseline (`benchmarks/baselines/sqlite_baseline.py`, running on SQLit
      doc TEXT NOT NULL -- or BLOB storing jsonb(?)
    ) WITHOUT ROWID;
    ```
-2. **Versioned history schema (`docs_current` + `doc_history`)** — exact semantic match for BloodDB (`put`, `get`, `get --rev`, `history`, `delete`, `restore`):
+2. **Single-table compact versioned (`history_only`)** — compact competitive schema without duplicating payloads:
    ```sql
-   CREATE TABLE docs_current (
-     id TEXT PRIMARY KEY,
-     latest_rev INTEGER NOT NULL,
-     deleted INTEGER NOT NULL,
-     doc TEXT -- or BLOB (jsonb), NULL when tombstoned
-   ) WITHOUT ROWID;
-
    CREATE TABLE doc_history (
      rev INTEGER PRIMARY KEY,
      id TEXT NOT NULL,
@@ -86,5 +79,17 @@ Our SQLite baseline (`benchmarks/baselines/sqlite_baseline.py`, running on SQLit
    );
    CREATE INDEX idx_doc_history_id_rev ON doc_history (id, rev);
    ```
+3. **Dual-table materialized versioned (`dual_table`)** — fast current-state lookup + full history table (`docs_current` + `doc_history`).
 
-All SQLite runs use `PRAGMA journal_mode = WAL;` and prepared parameterized statements, with `PRAGMA synchronous` explicitly recorded as `OFF` (buffered ceiling), `NORMAL`, or `FULL` (`F_FULLFSYNC` on macOS).
+### Explicit SQLite Durability Modes (Reading Back Actual PRAGMAs)
+Every run records actual read-back values of `journal_mode`, `synchronous`, `fullfsync`, and `checkpoint_fullfsync`:
+- `OFF`: `PRAGMA synchronous = OFF;` (buffered OS-cache ceiling)
+- `NORMAL`: `PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;`
+- `FULL`: `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = OFF;` (WAL sync per commit via POSIX `fsync`)
+- `FULL_FULLFSYNC`: `PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;` (true macOS `F_FULLFSYNC` physical write-cache barrier!)
+
+### Post-Release G3 Native Comparison Requirement
+Because Python loop + `json.loads` overhead accounts for ~25–36% of SQLite `OFF` runtime, Gate G3 requires **three** comparison layers before claiming any storage-engine speedup:
+1. Native SQLite C API (prepared statements) vs BloodDB internal/batch API.
+2. End-to-end SQLite CLI process vs BloodDB CLI process (including open time on 1/10/100/1000 MiB DBs).
+3. Real-world Python/shell automation workloads.

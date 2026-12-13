@@ -24,7 +24,28 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from reference.model import BloodDBError, BloodDBOracle, canonical_json  # noqa: E402
+from reference.model import (  # noqa: E402
+    BloodDBError,
+    BloodDBOracle,
+    canonical_json,
+    split_jsonl_strict,
+)
+
+
+def _strict_loads(text: str) -> Any:
+    """Parse CLI JSON output strictly, rejecting duplicate keys and NaN/Infinity."""
+    def _no_dups(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError(f"Duplicate key in CLI output: {k!r}")
+            out[k] = v
+        return out
+
+    def _no_const(tok: str) -> Any:
+        raise ValueError(f"Non-standard JSON constant in CLI output: {tok}")
+
+    return json.loads(text, object_pairs_hook=_no_dups, parse_constant=_no_const)
 
 
 class TargetAdapter:
@@ -57,12 +78,19 @@ class OracleAdapter(TargetAdapter):
                 lines = self.db.export_jsonl(
                     all_revisions=step.get("all_revisions", False)
                 )
-                res = {"lines": [json.loads(line) for line in lines]}
+                res = {"lines": [_strict_loads(line) for line in lines]}
             else:
                 raise ValueError(f"Unknown scenario op: {op}")
             return {"ok": True, "exit_code": 0, "result": res}
         except BloodDBError as exc:
-            return {"ok": False, "exit_code": exc.exit_code, "error_code": exc.code}
+            out: dict[str, Any] = {
+                "ok": False,
+                "exit_code": exc.exit_code,
+                "error_code": exc.code,
+            }
+            if exc.details:
+                out["details"] = exc.details
+            return out
 
 
 class CliAdapter(TargetAdapter):
@@ -80,9 +108,14 @@ class CliAdapter(TargetAdapter):
         if proc.returncode != 0:
             raise RuntimeError(f"blooddb init failed ({proc.returncode}): {proc.stderr}")
 
-    def _run(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+    def _run(
+        self, args: list[str], *, stdin_text: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [self.bin_path, *args], capture_output=True, text=True
+            [self.bin_path, *args],
+            input=stdin_text,
+            capture_output=True,
+            text=True,
         )
 
     def execute(self, step: dict[str, Any]) -> dict[str, Any]:
@@ -93,7 +126,13 @@ class CliAdapter(TargetAdapter):
                 if isinstance(step["doc"], str)
                 else json.dumps(step["doc"], ensure_ascii=False)
             )
-            proc = self._run(["put", str(self.db_path), str(step["id"]), raw_doc])
+            if step.get("via_stdin") or len(raw_doc.encode("utf-8")) > 65536:
+                proc = self._run(
+                    ["put", str(self.db_path), str(step["id"]), "--stdin"],
+                    stdin_text=raw_doc,
+                )
+            else:
+                proc = self._run(["put", str(self.db_path), str(step["id"]), raw_doc])
         elif op == "get":
             cmd = ["get", str(self.db_path), str(step["id"])]
             if "rev" in step and step["rev"] is not None:
@@ -130,28 +169,35 @@ class CliAdapter(TargetAdapter):
         if proc.returncode == 0:
             if op == "export":
                 parsed_lines = [
-                    json.loads(line)
-                    for line in proc.stdout.splitlines()
-                    if line.strip()
+                    _strict_loads(line)
+                    for line in split_jsonl_strict(proc.stdout)
+                    if line != ""
                 ]
                 return {"ok": True, "exit_code": 0, "result": {"lines": parsed_lines}}
             return {
                 "ok": True,
                 "exit_code": 0,
-                "result": json.loads(proc.stdout),
+                "result": _strict_loads(proc.stdout),
             }
 
         err_code = None
+        details: dict[str, Any] = {}
         try:
-            err_payload = json.loads(proc.stderr)
-            err_code = err_payload.get("error", {}).get("code")
+            err_obj = _strict_loads(proc.stderr).get("error", {})
+            err_code = err_obj.get("code")
+            for k in ("line", "imported"):
+                if k in err_obj:
+                    details[k] = err_obj[k]
         except Exception:
             err_code = proc.stderr.strip()
-        return {
+        out: dict[str, Any] = {
             "ok": False,
             "exit_code": proc.returncode,
             "error_code": err_code,
         }
+        if details:
+            out["details"] = details
+        return out
 
 
 def run_golden_scenarios(
@@ -167,20 +213,28 @@ def run_golden_scenarios(
     for sc in scenarios:
         name = sc["name"]
         exp_steps = expected[name]
+        if len(sc["steps"]) != len(exp_steps):
+            failures += 1
+            print(
+                f"[FAIL] {name}: step count mismatch ({len(sc['steps'])} != {len(exp_steps)})"
+            )
+            continue
         with tempfile.TemporaryDirectory(prefix="blooddb_conf_") as td:
             adapter: TargetAdapter = (
                 OracleAdapter()
                 if target == "oracle"
                 else CliAdapter(bin_path or "", Path(td))
             )
-            for idx, (step, exp) in enumerate(zip(sc["steps"], exp_steps)):
+            sc_fail = 0
+            for idx, (step, exp) in enumerate(zip(sc["steps"], exp_steps, strict=True)):
                 actual = adapter.execute(step)
                 if canonical_json(actual) != canonical_json(exp):
                     failures += 1
+                    sc_fail += 1
                     print(f"[FAIL] {name} step {idx} ({step['op']}):")
                     print(f"  expected: {canonical_json(exp)}")
                     print(f"  actual:   {canonical_json(actual)}")
-        if failures == 0:
+        if sc_fail == 0:
             print(f"[PASS] {name} ({len(sc['steps'])} steps)")
     return failures
 
@@ -195,8 +249,8 @@ def run_differential_fuzz(bin_path: str, *, steps: int, seed: int) -> int:
         cli = CliAdapter(bin_path, Path(td))
         for step_idx in range(steps):
             choice = rng.choices(
-                ["put", "get", "get_rev", "history", "delete", "restore", "export"],
-                weights=[35, 20, 15, 10, 10, 8, 2],
+                ["put", "get", "get_rev", "history", "delete", "restore", "import", "export"],
+                weights=[32, 18, 14, 10, 10, 8, 5, 3],
                 k=1,
             )[0]
             doc_id = rng.choice(ids)
@@ -222,6 +276,16 @@ def run_differential_fuzz(bin_path: str, *, steps: int, seed: int) -> int:
             elif choice == "restore":
                 max_r = max(1, oracle.db.latest_rev + 1)
                 step = {"op": "restore", "id": doc_id, "rev": rng.randint(1, max_r)}
+            elif choice == "import":
+                batch_n = rng.randint(1, 3)
+                lines = [
+                    json.dumps(
+                        {"id": rng.choice(ids), "v": rng.randint(0, 500)},
+                        separators=(",", ":"),
+                    )
+                    for _ in range(batch_n)
+                ]
+                step = {"op": "import", "id_field": "id", "lines": lines}
             else:
                 step = {"op": "export", "all_revisions": rng.choice([False, True])}
 

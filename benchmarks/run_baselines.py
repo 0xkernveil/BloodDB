@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Single-command reproducible baseline benchmark runner for BloodDB.
 
-Generates deterministic datasets (if missing), executes SQLite TEXT, SQLite JSONB,
-and JSONL baselines with warmup + repeated runs, verifies cryptographic output
-hash parity across engines, and saves raw JSON, CSV, and Markdown summary reports.
-
-Usage:
-    python3 benchmarks/run_baselines.py --profile smoke
-    python3 benchmarks/run_baselines.py --profile standard
+Hardened post-audit:
+- Validates cached dataset manifest seed before reusing datasets.
+- Executes EVERY SQLite configuration in a fresh isolated child process for
+  accurate per-engine peak RSS (`ru_maxrss`).
+- Benchmarks compact single-table `history_only` alongside `dual_table` and
+  `current_only`, plus explicit macOS `PRAGMA fullfsync = ON` (`FULL_FULLFSYNC`).
+- Verifies full canonical SHA-256 output parity across all engines.
 """
 
 from __future__ import annotations
@@ -29,11 +29,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from benchmarks.baselines.jsonl_baseline import run_jsonl_baseline  # noqa: E402
-from benchmarks.baselines.sqlite_baseline import (  # noqa: E402
-    run_batch_scaling_benchmark,
-    run_documents_benchmark,
-    run_history_benchmark,
-)
 from benchmarks.generate import (  # noqa: E402
     DATA_DIR,
     generate_documents_profile,
@@ -41,6 +36,7 @@ from benchmarks.generate import (  # noqa: E402
 )
 
 RESULTS_DIR = ROOT / "benchmarks/results"
+SQLITE_WORKER = ROOT / "benchmarks/baselines/sqlite_baseline.py"
 
 
 def _cmd_out(cmd: list[str]) -> str:
@@ -63,8 +59,12 @@ def collect_environment_metadata() -> dict[str, Any]:
         "ram_gib": mem_gib,
         "python_version": platform.python_version(),
         "sqlite_version": sqlite3.sqlite_version,
-        "cache_state": "warm_repeated_after_warmup",
-        "notes": "Fanless MacBook Air M4 thermal throttling possible on sustained runs; SQLite FULL uses F_FULLFSYNC on macOS.",
+        "cache_state": "warm_repeated_after_warmup_isolated_subprocess",
+        "notes": (
+            "Each SQLite configuration runs in an isolated child process for genuine peak RSS. "
+            "FULL uses PRAGMA synchronous=FULL (fullfsync=OFF); FULL_FULLFSYNC adds PRAGMA fullfsync=ON (true macOS F_FULLFSYNC). "
+            "Python loop + json.loads overhead is included in SQLite timings; native SQLite C/CLI comparison is required at G3."
+        ),
     }
 
 
@@ -78,23 +78,44 @@ def _median_summary(runs: list[float]) -> dict[str, float]:
     }
 
 
+def _manifest_matches(manifest_path: Path, seed: int) -> bool:
+    if not manifest_path.exists():
+        return False
+    try:
+        m = json.loads(manifest_path.read_text(encoding="utf-8"))
+        return m.get("seed") == seed
+    except Exception:
+        return False
+
+
 def ensure_profile_data(profile: str, seed: int) -> tuple[Path, Path]:
     if profile == "smoke":
         docs_dir = DATA_DIR / "smoke_docs"
         hist_dir = DATA_DIR / "smoke_history"
-        if not (docs_dir / "manifest.json").exists():
+        if not _manifest_matches(docs_dir / "manifest.json", seed):
             generate_documents_profile("smoke_docs", num_docs=1_000, seed=seed, lookup_count=500)
-        if not (hist_dir / "manifest.json").exists():
+        if not _manifest_matches(hist_dir / "manifest.json", seed):
             generate_history_profile("smoke_history", unique_ids=200, versions_per_id=5, seed=seed, query_count=200)
         return docs_dir, hist_dir
 
     docs_dir = DATA_DIR / "standard_100k"
     hist_dir = DATA_DIR / "history_10k_x10"
-    if not (docs_dir / "manifest.json").exists():
+    if not _manifest_matches(docs_dir / "manifest.json", seed):
         generate_documents_profile("standard_100k", num_docs=100_000, seed=seed, lookup_count=1_000)
-    if not (hist_dir / "manifest.json").exists():
+    if not _manifest_matches(hist_dir / "manifest.json", seed):
         generate_history_profile("history_10k_x10", unique_ids=10_000, versions_per_id=10, seed=seed, query_count=1_000)
     return docs_dir, hist_dir
+
+
+def _run_sqlite_worker(args: list[str]) -> dict[str, Any]:
+    proc = subprocess.run(
+        [sys.executable, str(SQLITE_WORKER), *args],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"SQLite worker failed ({proc.returncode}): {proc.stderr}")
+    return json.loads(proc.stdout)
 
 
 def run_suite(profile: str, seed: int) -> dict[str, Any]:
@@ -104,7 +125,6 @@ def run_suite(profile: str, seed: int) -> dict[str, Any]:
 
     env = collect_environment_metadata()
     iters = 10 if profile == "smoke" else 5
-    b5_docs = 500 if profile == "smoke" else 2_000
 
     docs_results: list[dict[str, Any]] = []
     hist_results: list[dict[str, Any]] = []
@@ -115,183 +135,132 @@ def run_suite(profile: str, seed: int) -> dict[str, Any]:
     b4_hist_hashes: set[str] = set()
     b4_rev_hashes: set[str] = set()
 
-    with tempfile.TemporaryDirectory(prefix=f"blooddb_bench_{profile}_") as td:
-        work_dir = Path(td)
-
-        # 1) JSONL unindexed reference
-        jsonl_runs = []
-        # warmup
+    # 1) JSONL unindexed reference (separate temp dir)
+    with tempfile.TemporaryDirectory(prefix=f"blooddb_jsonl_{profile}_") as td:
+        wd = Path(td)
+        sample_q = 10 if profile == "standard" else 25
         run_jsonl_baseline(
             docs_jsonl=docs_dir / "docs.jsonl",
             lookups_json=docs_dir / "lookups.json",
-            work_dir=work_dir,
-            sample_lookups=10 if profile == "standard" else 25,
+            work_dir=wd,
+            sample_lookups=sample_q,
         )
-        for _ in range(iters):
-            jsonl_runs.append(
-                run_jsonl_baseline(
-                    docs_jsonl=docs_dir / "docs.jsonl",
-                    lookups_json=docs_dir / "lookups.json",
-                    work_dir=work_dir,
-                    sample_lookups=10 if profile == "standard" else 25,
-                )
-            )
-        b2_hashes.add(jsonl_runs[-1]["b2_scan_project"]["output_sha256"])
-        jsonl_summary = {
-            "engine": "jsonl_python_unindexed",
-            "schema_mode": "unindexed_flat",
-            "sync_mode": "OS_BUFFERED",
-            "b1_import_s": _median_summary([r["b1_validate_copy"]["elapsed_s"] for r in jsonl_runs]),
-            "b1_mb_per_s_median": round(statistics.median([r["b1_validate_copy"]["mb_per_s"] for r in jsonl_runs]), 2),
-            "b1_docs_per_s_median": round(statistics.median([r["b1_validate_copy"]["docs_per_s"] for r in jsonl_runs]), 1),
-            "b2_scan_s": _median_summary([r["b2_scan_project"]["elapsed_s"] for r in jsonl_runs]),
-            "b2_output_sha256": jsonl_runs[-1]["b2_scan_project"]["output_sha256"],
-            "b3_lookup_p50_us": round(statistics.median([r["b3_linear_scan_sample"]["p50_ms"] for r in jsonl_runs]) * 1000.0, 2),
-            "b3_lookup_p95_us": round(statistics.median([r["b3_linear_scan_sample"]["p95_ms"] for r in jsonl_runs]) * 1000.0, 2),
-            "disk_bytes": jsonl_runs[-1]["disk_bytes"],
-            "note": jsonl_runs[-1]["note"],
-        }
-
-        # 2) SQLite TEXT & JSONB across schemas & durability modes
-        matrix = [
-            ("text", "current_only", "NORMAL"),
-            ("jsonb", "current_only", "NORMAL"),
-            ("text", "versioned", "OFF"),
-            ("jsonb", "versioned", "OFF"),
-            ("text", "versioned", "NORMAL"),
-            ("jsonb", "versioned", "NORMAL"),
-            ("text", "versioned", "FULL"),
-            ("jsonb", "versioned", "FULL"),
-        ]
-        for fmt, schema, sync in matrix:
-            # 1 warmup run
-            run_documents_benchmark(
+        jsonl_runs = [
+            run_jsonl_baseline(
                 docs_jsonl=docs_dir / "docs.jsonl",
                 lookups_json=docs_dir / "lookups.json",
-                work_dir=work_dir,
-                storage_format=fmt,
-                schema_mode=schema,
-                sync_mode=sync,
+                work_dir=wd,
+                sample_lookups=sample_q,
             )
-            runs = [
-                run_documents_benchmark(
-                    docs_jsonl=docs_dir / "docs.jsonl",
-                    lookups_json=docs_dir / "lookups.json",
-                    work_dir=work_dir,
-                    storage_format=fmt,
-                    schema_mode=schema,
-                    sync_mode=sync,
-                )
-                for _ in range(iters)
+            for _ in range(iters)
+        ]
+    b2_hashes.add(jsonl_runs[-1]["b2_scan_project"]["output_sha256"])
+    jsonl_summary = {
+        "engine": "jsonl_python_unindexed",
+        "schema_mode": "unindexed_flat",
+        "sync_mode": "OS_BUFFERED",
+        "b1_import_s": _median_summary([r["b1_validate_copy"]["elapsed_s"] for r in jsonl_runs]),
+        "b1_mb_per_s_median": round(statistics.median([r["b1_validate_copy"]["mb_per_s"] for r in jsonl_runs]), 2),
+        "b1_docs_per_s_median": round(statistics.median([r["b1_validate_copy"]["docs_per_s"] for r in jsonl_runs]), 1),
+        "b2_scan_s": _median_summary([r["b2_scan_project"]["elapsed_s"] for r in jsonl_runs]),
+        "b2_output_sha256": jsonl_runs[-1]["b2_scan_project"]["output_sha256"],
+        "b3_lookup_p50_us": round(statistics.median([r["b3_linear_scan_sample"]["p50_ms"] for r in jsonl_runs]) * 1000.0, 2),
+        "b3_lookup_p95_us": round(statistics.median([r["b3_linear_scan_sample"]["p95_ms"] for r in jsonl_runs]) * 1000.0, 2),
+        "b3_sample_queries": sample_q,
+        "disk_bytes_closed": jsonl_runs[-1]["disk_bytes"],
+        "note": jsonl_runs[-1]["note"],
+    }
+
+    # 2) Isolated-process SQLite documents matrix (current_only, compact history_only, dual_table)
+    docs_matrix = [
+        ("text", "current_only", "NORMAL"),
+        ("jsonb", "current_only", "NORMAL"),
+        ("text", "history_only", "OFF"),
+        ("jsonb", "history_only", "OFF"),
+        ("text", "history_only", "NORMAL"),
+        ("jsonb", "history_only", "NORMAL"),
+        ("text", "history_only", "FULL"),
+        ("jsonb", "history_only", "FULL"),
+        ("jsonb", "history_only", "FULL_FULLFSYNC"),
+        ("jsonb", "dual_table", "NORMAL"),
+        ("jsonb", "dual_table", "FULL"),
+    ]
+    for fmt, schema, sync in docs_matrix:
+        res = _run_sqlite_worker(
+            [
+                "--mode", "docs",
+                "--input", str(docs_dir / "docs.jsonl"),
+                "--queries", str(docs_dir / "lookups.json"),
+                "--format", fmt,
+                "--schema", schema,
+                "--sync", sync,
+                "--iters", str(iters),
             ]
-            last = runs[-1]
-            b2_hashes.add(last["b2_scan_project"]["output_sha256"])
-            b3_hashes.add(last["b3_point_lookup"]["output_sha256"])
-            docs_results.append(
-                {
-                    "engine": last["engine"],
-                    "schema_mode": schema,
-                    "sync_mode": sync,
-                    "batch_size": last["batch_size"],
-                    "b1_import_s": _median_summary([r["b1_import"]["elapsed_s"] for r in runs]),
-                    "b1_docs_per_s_median": round(statistics.median([r["b1_import"]["docs_per_s"] for r in runs]), 1),
-                    "b1_mb_per_s_median": round(statistics.median([r["b1_import"]["mb_per_s"] for r in runs]), 2),
-                    "b2_scan_s": _median_summary([r["b2_scan_project"]["elapsed_s"] for r in runs]),
-                    "b2_mb_per_s_median": round(statistics.median([r["b2_scan_project"]["mb_per_s"] for r in runs]), 2),
-                    "b2_output_sha256": last["b2_scan_project"]["output_sha256"],
-                    "b3_p50_us_median": round(statistics.median([r["b3_point_lookup"]["p50_us"] for r in runs]), 2),
-                    "b3_p95_us_median": round(statistics.median([r["b3_point_lookup"]["p95_us"] for r in runs]), 2),
-                    "b3_p99_us_median": round(statistics.median([r["b3_point_lookup"]["p99_us"] for r in runs]), 2),
-                    "b3_output_sha256": last["b3_point_lookup"]["output_sha256"],
-                    "b6_reopen_ms_median": round(statistics.median([r["b6_footprint"]["reopen_count_ms"] for r in runs]), 3),
-                    "disk_bytes": last["b6_footprint"]["disk_bytes_final"],
-                    "peak_rss_mib": last["b6_footprint"]["peak_rss_mib"],
-                }
-            )
+        )
+        b2_hashes.add(res["b2_output_sha256"])
+        b3_hashes.add(res["b3_output_sha256"])
+        docs_results.append(res)
 
-        # 3) B4 History & Time-Travel workload
-        for fmt in ("text", "jsonb"):
-            for sync in ("OFF", "NORMAL", "FULL"):
-                run_history_benchmark(
-                    mutations_jsonl=hist_dir / "mutations.jsonl",
-                    queries_json=hist_dir / "history_queries.json",
-                    work_dir=work_dir,
-                    storage_format=fmt,
-                    sync_mode=sync,
-                )
-                runs = [
-                    run_history_benchmark(
-                        mutations_jsonl=hist_dir / "mutations.jsonl",
-                        queries_json=hist_dir / "history_queries.json",
-                        work_dir=work_dir,
-                        storage_format=fmt,
-                        sync_mode=sync,
-                    )
-                    for _ in range(iters)
-                ]
-                last = runs[-1]
-                b4_hist_hashes.add(last["history_query"]["output_sha256"])
-                b4_rev_hashes.add(last["get_at_rev_query"]["output_sha256"])
-                hist_results.append(
-                    {
-                        "engine": last["engine"],
-                        "sync_mode": sync,
-                        "mutations": last["mutations"],
-                        "write_elapsed_s": _median_summary([r["write_elapsed_s"] for r in runs]),
-                        "mutations_per_s_median": round(statistics.median([r["mutations_per_s"] for r in runs]), 1),
-                        "history_p50_us": round(statistics.median([r["history_query"]["p50_us"] for r in runs]), 2),
-                        "history_p95_us": round(statistics.median([r["history_query"]["p95_us"] for r in runs]), 2),
-                        "history_p99_us": round(statistics.median([r["history_query"]["p99_us"] for r in runs]), 2),
-                        "get_rev_p50_us": round(statistics.median([r["get_at_rev_query"]["p50_us"] for r in runs]), 2),
-                        "get_rev_p95_us": round(statistics.median([r["get_at_rev_query"]["p95_us"] for r in runs]), 2),
-                        "get_rev_p99_us": round(statistics.median([r["get_at_rev_query"]["p99_us"] for r in runs]), 2),
-                        "disk_bytes": last["disk_bytes"],
-                        "peak_rss_mib": last["peak_rss_mib"],
-                    }
-                )
+    # 3) Isolated-process B4 history matrix (compact history_only + dual_table)
+    hist_matrix = [
+        ("text", "history_only", "OFF"),
+        ("text", "history_only", "NORMAL"),
+        ("text", "history_only", "FULL"),
+        ("jsonb", "history_only", "OFF"),
+        ("jsonb", "history_only", "NORMAL"),
+        ("jsonb", "history_only", "FULL"),
+        ("jsonb", "history_only", "FULL_FULLFSYNC"),
+        ("jsonb", "dual_table", "NORMAL"),
+        ("jsonb", "dual_table", "FULL"),
+    ]
+    for fmt, schema, sync in hist_matrix:
+        res = _run_sqlite_worker(
+            [
+                "--mode", "history",
+                "--input", str(hist_dir / "mutations.jsonl"),
+                "--queries", str(hist_dir / "history_queries.json"),
+                "--format", fmt,
+                "--schema", schema,
+                "--sync", sync,
+                "--iters", str(iters),
+            ]
+        )
+        b4_hist_hashes.add(res["history_output_sha256"])
+        b4_rev_hashes.add(res["get_rev_output_sha256"])
+        hist_results.append(res)
 
-        # 4) B5 Batch scaling (1 / 100 / 1000 / 10000) for SQLite JSONB across OFF / NORMAL / FULL
-        for sync in ("OFF", "NORMAL", "FULL"):
-            for bs in (1, 100, 1000, 10000):
-                if profile == "smoke":
-                    limit_docs = 200 if (sync == "FULL" and bs == 1) else 1000
+    # 4) Isolated-process B5 batch scaling on compact history_only sqlite_jsonb (incl. FULL_FULLFSYNC!)
+    for sync in ("OFF", "NORMAL", "FULL", "FULL_FULLFSYNC"):
+        for bs in (1, 100, 1000, 10000):
+            if profile == "smoke":
+                limit_docs = 50 if (sync == "FULL_FULLFSYNC" and bs == 1) else (200 if (sync == "FULL" and bs == 1) else 1000)
+            else:
+                if bs == 1:
+                    limit_docs = 50 if sync == "FULL_FULLFSYNC" else (200 if sync == "FULL" else 2000)
                 else:
-                    if bs == 1:
-                        limit_docs = 200 if sync == "FULL" else 2000
-                    else:
-                        limit_docs = 10000
-                runs = [
-                    run_batch_scaling_benchmark(
-                        docs_jsonl=docs_dir / "docs.jsonl",
-                        work_dir=work_dir,
-                        storage_format="jsonb",
-                        sync_mode=sync,
-                        batch_size=bs,
-                        max_docs=limit_docs,
-                    )
-                    for _ in range(3)
+                    limit_docs = 10000
+            res = _run_sqlite_worker(
+                [
+                    "--mode", "b5",
+                    "--input", str(docs_dir / "docs.jsonl"),
+                    "--format", "jsonb",
+                    "--schema", "history_only",
+                    "--sync", sync,
+                    "--batch-size", str(bs),
+                    "--max-docs", str(limit_docs),
+                    "--iters", "3",
                 ]
-                b5_results.append(
-                    {
-                        "engine": "sqlite_jsonb",
-                        "sync_mode": sync,
-                        "batch_size": bs,
-                        "docs": runs[-1]["docs"],
-                        "docs_per_s_median": round(statistics.median([r["docs_per_s"] for r in runs]), 1),
-                        "ms_per_commit_median": round(statistics.median([r["ms_per_commit"] for r in runs]), 3),
-                        "atomicity_note": runs[-1]["atomicity_note"],
-                    }
-                )
+            )
+            b5_results.append(res)
 
-    # Cryptographic output parity assertions across all baselines!
     if len(b2_hashes) != 1:
         raise RuntimeError(f"B2 projection SHA-256 mismatch across engines: {b2_hashes}")
     if len(b3_hashes) != 1:
         raise RuntimeError(f"B3 point lookup SHA-256 mismatch across engines: {b3_hashes}")
     if len(b4_hist_hashes) != 1 or len(b4_rev_hashes) != 1:
-        raise RuntimeError("B4 history/time-travel SHA-256 mismatch across engines")
+        raise RuntimeError("B4 full-content history/time-travel SHA-256 mismatch across engines")
 
-    report = {
+    return {
         "profile": profile,
         "seed": seed,
         "iterations": iters,
@@ -300,15 +269,14 @@ def run_suite(profile: str, seed: int) -> dict[str, Any]:
         "parity_verified": {
             "b2_scan_project_sha256": next(iter(b2_hashes)),
             "b3_point_lookup_sha256": next(iter(b3_hashes)),
-            "b4_history_sha256": next(iter(b4_hist_hashes)),
-            "b4_get_rev_sha256": next(iter(b4_rev_hashes)),
+            "b4_full_history_sha256": next(iter(b4_hist_hashes)),
+            "b4_full_get_rev_sha256": next(iter(b4_rev_hashes)),
         },
         "jsonl_reference": jsonl_summary,
         "documents_baselines": docs_results,
         "history_baselines": hist_results,
         "batch_scaling_b5": b5_results,
     }
-    return report
 
 
 def write_outputs(profile: str, report: dict[str, Any]) -> None:
@@ -319,7 +287,6 @@ def write_outputs(profile: str, report: dict[str, Any]) -> None:
 
     json_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
-    # Flat CSV of documents baselines
     with csv_path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(
@@ -327,15 +294,17 @@ def write_outputs(profile: str, report: dict[str, Any]) -> None:
                 "engine",
                 "schema_mode",
                 "sync_mode",
+                "fullfsync_pragma",
                 "b1_median_s",
                 "b1_docs_per_s",
                 "b1_mb_per_s",
                 "b2_median_s",
                 "b3_p50_us",
                 "b3_p95_us",
-                "b3_p99_us",
-                "b6_reopen_ms",
-                "disk_bytes",
+                "b6_pure_open_ms",
+                "disk_bytes_active",
+                "disk_bytes_closed",
+                "peak_rss_mib",
             ]
         )
         jr = report["jsonl_reference"]
@@ -344,6 +313,7 @@ def write_outputs(profile: str, report: dict[str, Any]) -> None:
                 jr["engine"],
                 jr["schema_mode"],
                 jr["sync_mode"],
+                "",
                 jr["b1_import_s"]["median"],
                 jr["b1_docs_per_s_median"],
                 jr["b1_mb_per_s_median"],
@@ -351,8 +321,9 @@ def write_outputs(profile: str, report: dict[str, Any]) -> None:
                 jr["b3_lookup_p50_us"],
                 jr["b3_lookup_p95_us"],
                 "",
+                jr["disk_bytes_closed"],
+                jr["disk_bytes_closed"],
                 "",
-                jr["disk_bytes"],
             ]
         )
         for r in report["documents_baselines"]:
@@ -361,15 +332,17 @@ def write_outputs(profile: str, report: dict[str, Any]) -> None:
                     r["engine"],
                     r["schema_mode"],
                     r["sync_mode"],
+                    r["pragmas"]["fullfsync"],
                     r["b1_import_s"]["median"],
                     r["b1_docs_per_s_median"],
                     r["b1_mb_per_s_median"],
                     r["b2_scan_s"]["median"],
                     r["b3_p50_us_median"],
                     r["b3_p95_us_median"],
-                    r["b3_p99_us_median"],
-                    r["b6_reopen_ms_median"],
-                    r["disk_bytes"],
+                    r["b6_pure_open_ms_median"],
+                    r["disk_bytes_active"],
+                    r["disk_bytes_closed"],
+                    r["peak_rss_mib"],
                 ]
             )
 
@@ -377,28 +350,29 @@ def write_outputs(profile: str, report: dict[str, Any]) -> None:
     doc_m = report["datasets"]["documents"]
     hist_m = report["datasets"]["history"]
     lines = [
-        f"# Baseline Benchmark Summary (`{profile}`)",
+        f"# Baseline Benchmark Summary (`{profile}` — Hardened Post-Audit)",
         "",
         f"- **Timestamp (UTC):** {env['timestamp_utc']}",
         f"- **Hardware / OS:** {env['cpu']}, {env['ram_gib']} GiB RAM, {env['os']}",
         f"- **Toolchain:** Python {env['python_version']}, SQLite {env['sqlite_version']} (WAL + native JSONB)",
-        f"- **Iterations:** {report['iterations']} timed runs after warmup (`{env['cache_state']}`)",
+        f"- **Execution:** {report['iterations']} timed runs after warmup; **isolated child process per configuration** for accurate peak RSS",
         f"- **Documents dataset:** `{doc_m['profile']}` ({doc_m['num_docs']:,} docs, {doc_m['files']['docs.jsonl']['bytes'] / (1024*1024):.2f} MiB, SHA-256 `{doc_m['files']['docs.jsonl']['sha256'][:12]}...`)",
         f"- **History dataset:** `{hist_m['profile']}` ({hist_m['total_ops']:,} ops = {hist_m['unique_ids']:,} IDs × {hist_m['versions_per_id']} versions, {hist_m['tombstones']:,} tombstones)",
-        f"- **Output Hash Parity:** VERIFIED across all engines (`B2={report['parity_verified']['b2_scan_project_sha256'][:12]}`, `B3={report['parity_verified']['b3_point_lookup_sha256'][:12]}`)",
+        f"- **Full-Content SHA-256 Parity:** VERIFIED (`B2={report['parity_verified']['b2_scan_project_sha256'][:12]}`, `B3={report['parity_verified']['b3_point_lookup_sha256'][:12]}`, `B4_hist={report['parity_verified']['b4_full_history_sha256'][:12]}`, `B4_rev={report['parity_verified']['b4_full_get_rev_sha256'][:12]}`)",
         "",
         "## B1 / B2 / B3 / B6 — Documents Workload",
         "",
-        "| Engine | Schema | Sync | B1 Import (s) | B1 docs/s | B1 MB/s | B2 Scan (s) | B3 p50 (µs) | B3 p95 (µs) | B6 Reopen (ms) | Disk (MiB) |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Engine | Schema | Sync (`fullfsync`) | B1 Import (s) | B1 docs/s | B2 Scan (s) | B3 p50/p95 (µs) | B6 Open (ms) | Disk Closed (MiB) | Isolated RSS (MiB) |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     jr = report["jsonl_reference"]
     lines.append(
-        f"| `{jr['engine']}` | unindexed | OS_BUFFERED | {jr['b1_import_s']['median']} | {jr['b1_docs_per_s_median']:,.1f} | {jr['b1_mb_per_s_median']} | {jr['b2_scan_s']['median']} | {jr['b3_lookup_p50_us']:,.1f} | {jr['b3_lookup_p95_us']:,.1f} | — | {jr['disk_bytes'] / (1024*1024):.2f} |"
+        f"| `{jr['engine']}` | unindexed | OS_BUF | {jr['b1_import_s']['median']} | {jr['b1_docs_per_s_median']:,.1f} | {jr['b2_scan_s']['median']} | {jr['b3_lookup_p50_us']:,.0f} / {jr['b3_lookup_p95_us']:,.0f} *(n={jr['b3_sample_queries']})* | — | {jr['disk_bytes_closed'] / (1024*1024):.2f} | — |"
     )
     for r in report["documents_baselines"]:
+        ff = r["pragmas"]["fullfsync"]
         lines.append(
-            f"| `{r['engine']}` | {r['schema_mode']} | {r['sync_mode']} | {r['b1_import_s']['median']} | {r['b1_docs_per_s_median']:,.1f} | {r['b1_mb_per_s_median']} | {r['b2_scan_s']['median']} | {r['b3_p50_us_median']} | {r['b3_p95_us_median']} | {r['b6_reopen_ms_median']} | {r['disk_bytes'] / (1024*1024):.2f} |"
+            f"| `{r['engine']}` | `{r['schema_mode']}` | {r['sync_mode']} (`{ff}`) | {r['b1_import_s']['median']} | {r['b1_docs_per_s_median']:,.1f} | {r['b2_scan_s']['median']} | {r['b3_p50_us_median']} / {r['b3_p95_us_median']} | {r['b6_pure_open_ms_median']} | {r['disk_bytes_closed'] / (1024*1024):.2f} | {r['peak_rss_mib']} |"
         )
 
     lines.extend(
@@ -406,36 +380,38 @@ def write_outputs(profile: str, report: dict[str, Any]) -> None:
             "",
             "## B4 — Versioned History & Time-Travel Workload",
             "",
-            "| Engine | Sync | Write (s) | Mutations/s | `history(id)` p50 / p95 (µs) | `get(id, rev)` p50 / p95 (µs) | Disk (MiB) |",
-            "|---|---|---:|---:|---:|---:|---:|",
+            "| Engine | Schema | Sync (`fullfsync`) | Write (s) | Mutations/s | `history(id)` p50/p95 (µs) | `get(id, rev)` p50/p95 (µs) | Disk Closed (MiB) | Isolated RSS (MiB) |",
+            "|---|---|---|---:|---:|---:|---:|---:|---:|",
         ]
     )
     for r in report["history_baselines"]:
+        ff = r["pragmas"]["fullfsync"]
         lines.append(
-            f"| `{r['engine']}` | {r['sync_mode']} | {r['write_elapsed_s']['median']} | {r['mutations_per_s_median']:,.1f} | {r['history_p50_us']} / {r['history_p95_us']} | {r['get_rev_p50_us']} / {r['get_rev_p95_us']} | {r['disk_bytes'] / (1024*1024):.2f} |"
+            f"| `{r['engine']}` | `{r['schema_mode']}` | {r['sync_mode']} (`{ff}`) | {r['write_elapsed_s']['median']} | {r['mutations_per_s_median']:,.1f} | {r['history_p50_us']} / {r['history_p95_us']} | {r['get_rev_p50_us']} / {r['get_rev_p95_us']} | {r['disk_bytes_closed'] / (1024*1024):.2f} | {r['peak_rss_mib']} |"
         )
 
     lines.extend(
         [
             "",
-            "## B5 — Batch Commit Scaling (`sqlite_jsonb`, versioned schema)",
+            "## B5 — Batch Commit Scaling (`sqlite_jsonb`, `history_only` schema, with warmup)",
             "",
-            "| Sync | Batch Size | Docs | Throughput (docs/s) | ms / commit |",
+            "| Sync (`fullfsync`) | Batch Size | Docs | Throughput (docs/s) | ms / commit |",
             "|---|---:|---:|---:|---:|",
         ]
     )
     for r in report["batch_scaling_b5"]:
+        ff = r["pragmas"]["fullfsync"]
         lines.append(
-            f"| {r['sync_mode']} | {r['batch_size']} | {r['docs']} | {r['docs_per_s_median']:,.1f} | {r['ms_per_commit_median']} |"
+            f"| {r['sync_mode']} (`{ff}`) | {r['batch_size']} | {r['docs']} | {r['docs_per_s_median']:,.1f} | {r['ms_per_commit_median']} |"
         )
 
     lines.extend(
         [
             "",
-            "### Methodological Caveats",
+            "### Methodological Disclosures",
             "- BloodDB itself is **not** included above (Blood compiler not yet released as of 2026-12-13).",
-            "- SQLite `FULL` invokes `F_FULLFSYNC` on macOS APFS; `batch_size=1` under `FULL` reflects genuine per-commit physical barrier latency.",
-            "- JSONL unindexed B3 latency reflects O(N) linear scan and demonstrates index architecture value, not language runtime speed.",
+            "- `FULL` (`fullfsync=0`) syncs the WAL via POSIX `fsync()`; `FULL_FULLFSYNC` (`fullfsync=1`) invokes macOS `fcntl(F_FULLFSYNC)` physical write-cache flush.",
+            "- Python `json.loads` + loop overhead is part of the SQLite timings above; Gate G3 requires native SQLite C/CLI comparison as well as BloodDB CLI end-to-end open-time benchmarks.",
             "",
         ]
     )

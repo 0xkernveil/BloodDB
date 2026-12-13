@@ -37,16 +37,16 @@ Structured local data often falls into an awkward gap:
 ```bash
 blooddb init demo.bdb
 blooddb import demo.bdb events.jsonl --id-field id
-blooddb put demo.bdb task-42 '{"status":"pending","priority":2}'
+REV1=$(blooddb put demo.bdb task-42 '{"status":"pending","priority":2}' | python3 -c "import json,sys; print(json.load(sys.stdin)['rev'])")
 blooddb put demo.bdb task-42 '{"status":"completed","priority":2}'
 blooddb get demo.bdb task-42
 blooddb history demo.bdb task-42
-blooddb get demo.bdb task-42 --rev 1
-blooddb restore demo.bdb task-42 --rev 1
+blooddb get demo.bdb task-42 --rev "$REV1"
+blooddb restore demo.bdb task-42 --rev "$REV1"
 blooddb export demo.bdb --format jsonl
 ```
 
-*(In automated scripts, read the actual revision number returned by `put`/`history` rather than assuming `--rev 1` after an import.)*
+For documents larger than OS `ARG_MAX` (e.g., >1 MiB on macOS), P0 supports `blooddb put demo.bdb large-1 --stdin` (or `--file doc.json`). For multi-operation scripts without repeating per-command log open scans, P0 provides `blooddb batch demo.bdb < ops.jsonl`. After an interrupted write leaving a torn tail, P0 provides non-destructive `blooddb recover demo.bdb --output demo_recovered.bdb`.
 
 ---
 

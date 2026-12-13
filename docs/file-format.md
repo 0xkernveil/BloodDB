@@ -1,7 +1,7 @@
 # BloodDB Storage File Format v0
 
-> **Status: `DRAFT` — Pending Stage B Blood Capability Spike (`G1`).**  
-> Do **not** generate golden binary test fixtures or implement production decoders until Stage B confirms Blood's integer/byte-buffer primitives and checksum availability, after which this document will be promoted from `DRAFT` to `LOCKED v0`.
+> **Status: `DRAFT (Hardened Post-Audit)` — Pending Stage B Blood Capability Spike (`G1`).**  
+> Do **not** generate golden binary test fixtures or implement production decoders until Stage B confirms Blood's integer/byte-buffer primitives and CRC32C availability, after which this document will be promoted from `DRAFT` to `LOCKED v0`.
 
 ---
 
@@ -9,9 +9,11 @@
 
 1. **Explicit Wire Layout:** Never dump raw in-memory structs or rely on Blood compiler memory layout stability.
 2. **Byte Order:** All multi-byte integers are **unsigned little-endian** (`u16`, `u32`, `u64`).
-3. **Self-Framing Append-Only Records:** Every record carries explicit lengths and a checksum covering the entire record envelope + key + payload.
-4. **Full JSON per Revision in v0:** Store the full validated UTF-8 JSON bytes of each `PUT` revision. Delta compression / content-addressed blobs are explicitly deferred until real write-amplification measurements justify added complexity.
-5. **Bounded Pre-Allocation:** Never allocate a buffer purely from an untrusted length field in the file; always validate `offset + header + id_len + payload_len + trailer <= file_size` and `<= hard_limit` before allocating.
+3. **Header-Protected Self-Framing Records:** Every record header is protected by its own `header_crc32c` **before** the decoder trusts `id_len`, `payload_len`, or `total_frame_len`, followed by a full-frame `frame_crc32c` over header + ID + payload.
+4. **Single Locked Checksum Algorithm:** **CRC32C (Castagnoli)** (`"123456789"` → `0xe3069283`) is the sole v0 checksum algorithm (4-byte little-endian `u32`).
+5. **Full Validated UTF-8 JSON Bytes per Revision in v0:** Store the exact validated UTF-8 JSON bytes of each `PUT` revision (no silent re-serialization).
+6. **Bounded Pre-Allocation:** Never allocate a buffer from untrusted file lengths before verifying `header_crc32c`, hard limits, and `record_offset + total_frame_len <= file_size`.
+7. **No Mutable File Header Fields:** Never store mutable `latest_rev` in the 64-byte file header (avoids in-place header overwrite/recovery hazards).
 
 ---
 
@@ -19,84 +21,100 @@
 
 | Offset | Size | Type | Field | Description |
 |---:|---:|---|---|---|
-| `0` | 8 | `[u8; 8]` | `magic` | Exact ASCII + version bytes: `b"BLDB\x00\x00\x00\x00"` (or `b"BLOODDB\0"` — lock exact 8 bytes at G1; tentative: `42 4C 44 42 0D 0A 1A 0A`, PNG-style binary corruption sentinel) |
+| `0` | 8 | `[u8; 8]` | `magic` | Exact 8-byte binary sentinel: `42 4C 44 42 0D 0A 1A 0A` (`"BLDB\r\n\x1a\n"`). |
 | `8` | 2 | `u16` | `format_version` | `1` for v0 wire format. Unknown versions MUST fail with `ERR_UNSUPPORTED_VERSION`. |
-| `10` | 2 | `u16` | `header_size` | `64` (allows clean validation). |
-| `12` | 4 | `u32` | `flags` | Bitfield; `0` in v0. Reserved bits non-zero → reject with `ERR_UNSUPPORTED_VERSION`. |
-| `16` | 1 | `u8` | `checksum_algo` | `1 = CRC32C (Castagnoli)` (preferred), `2 = CRC32 (IEEE)` (fallback if Stage B favors it). Lock exact single algo at G1. |
-| `17` | 43 | `[u8; 43]` | `reserved` | Zero-filled (`0x00`). |
-| `60` | 4 | `u32` | `header_checksum` | Checksum over bytes `0..60`. |
+| `10` | 2 | `u16` | `header_size` | Must equal `64`. |
+| `12` | 4 | `u32` | `required_features` | Bitfield of decoder features required to read this file (`0` in v0). Any unknown non-zero bit → `ERR_UNSUPPORTED_VERSION`. |
+| `16` | 1 | `u8` | `checksum_algo` | `1 = CRC32C (Castagnoli)`. Any other value → `ERR_UNSUPPORTED_VERSION`. |
+| `17` | 16 | `[u8; 16]` | `database_uuid` | Random 128-bit database identity assigned at `init` (used to bind future P1 checkpoints safely to this exact DB file). |
+| `33` | 27 | `[u8; 27]` | `reserved` | Zero-filled (`0x00`). Non-zero bytes in v0 → `ERR_UNSUPPORTED_VERSION`. |
+| `60` | 4 | `u32` | `header_crc32c` | CRC32C over bytes `0..60`. |
+
+### Exact File Header Validation Order
+1. Verify `file_size >= 64` (else `ERR_CORRUPT`).
+2. Verify `magic == 42 4C 44 42 0D 0A 1A 0A` (else `ERR_CORRUPT`).
+3. Verify `CRC32C(bytes[0..60]) == header_crc32c` (else `ERR_CORRUPT`).
+4. Verify `format_version == 1`, `header_size == 64`, `required_features == 0`, `checksum_algo == 1`, and `reserved == [0; 27]` (else `ERR_UNSUPPORTED_VERSION`).
 
 ---
 
 ## 3. Record Frame Layout (Appended Sequentially From Offset `64`)
 
-Every record starts at `record_offset >= 64` (aligned or packed; v0 uses exact packed byte offsets with no hidden padding).
+Every record starts at exact byte offset `record_offset >= 64` (packed, zero hidden padding).
 
-### 3.1. Record Header (Fixed 36 Bytes)
+### 3.1. Record Header (Fixed 40 Bytes)
 
 | Rel. Offset | Size | Type | Field | Description |
 |---:|---:|---|---|---|
-| `0` | 4 | `[u8; 4]` | `frame_magic` | `0x52 0x45 0x43 0x31` (`"REC1"`). Distinguishes record start from zero-filled/garbage trailing bytes. |
-| `4` | 1 | `u8` | `record_type` | `1 = PUT`, `2 = TOMBSTONE` (P0). Reserved for P1: `3 = PUT_REF` (optional zero-copy / CAS payload reference), `4 = SNAPSHOT` (O(1) named read-only revision marker). Unrecognized types in P0 → `ERR_CORRUPT` / `ERR_UNSUPPORTED_VERSION`. |
+| `0` | 4 | `[u8; 4]` | `frame_magic` | `0x52 0x45 0x43 0x31` (`"REC1"`). |
+| `4` | 1 | `u8` | `record_type` | `1 = PUT`, `2 = TOMBSTONE` (P0). Reserved for P1: `3 = PUT_REF` (direct ref to an earlier `PUT` frame, never chained), `4 = SNAPSHOT` (named read-only revision marker). |
 | `5` | 1 | `u8` | `record_flags` | `0` in v0. Non-zero → `ERR_UNSUPPORTED_VERSION`. |
 | `6` | 2 | `u16` | `reserved` | Must be `0`. |
-| `8` | 8 | `u64` | `revision` | Global monotonic 1-based revision number (`1, 2, ...`). |
+| `8` | 8 | `u64` | `revision` | Global monotonic 1-based revision number (`1, 2, ...`). Overflow past `u64::MAX` returns `ERR_LIMIT_EXCEEDED`. |
 | `16` | 8 | `u64` | `prev_offset` | Absolute file offset of the previous record for this same `doc_id`, or `0` if this is the first record for `doc_id`. Invariant: if `prev_offset != 0`, then `64 <= prev_offset < record_offset`. |
 | `24` | 4 | `u32` | `id_len` | Byte length of `id_bytes`. Invariant: `1 <= id_len <= 256`. |
 | `28` | 4 | `u32` | `payload_len` | Byte length of `payload_bytes`. For `PUT`: `2 <= payload_len <= 16_777_216`. For `TOMBSTONE`: MUST be `0`. |
-| `32` | 4 | `u32` | `total_frame_len` | Redundant checked total length: MUST equal `36 + id_len + payload_len + 4`. Guards against corrupted lengths before reading body. |
+| `32` | 4 | `u32` | `total_frame_len` | Checked total length: MUST equal `40 + id_len + payload_len + 4`. |
+| `36` | 4 | `u32` | `header_crc32c` | CRC32C over record header bytes `0..36`. Validated **before** trusting `id_len`/`payload_len`/`total_frame_len`. |
 
-### 3.2. Variable Body + Checksum Trailer
+### 3.2. Variable Body + Full-Frame Checksum Trailer
 
 | Rel. Offset | Size | Type | Field | Description |
 |---:|---:|---|---|---|
-| `36` | `id_len` | `[u8]` | `id_bytes` | Valid UTF-8 document ID (no `\x00`, `\r`, `\n`). |
-| `36 + id_len` | `payload_len` | `[u8]` | `payload_bytes` | Valid UTF-8 JSON object bytes for `PUT`; empty (`0` bytes) for `TOMBSTONE`. |
-| `36 + id_len + payload_len` | 4 | `u32` | `checksum` | Checksum over all preceding record bytes `0 .. (36 + id_len + payload_len)`. |
+| `40` | `id_len` | `[u8]` | `id_bytes` | Valid UTF-8 document ID (`1..=256` bytes, no `\x00`, `\r`, `\n`). |
+| `40 + id_len` | `payload_len` | `[u8]` | `payload_bytes` | Valid UTF-8 JSON object bytes for `PUT`; empty (`0` bytes) for `TOMBSTONE`. |
+| `40 + id_len + payload_len` | 4 | `u32` | `frame_crc32c` | CRC32C over bytes `0 .. (40 + id_len + payload_len)`. |
 
-**Total record size:** `40 + id_len + payload_len` bytes.
-
----
-
-## 4. Validation Rules on Decode & Replay
-
-A byte slice is promoted to `ValidatedRecord` **only after** ALL checks pass in order:
-
-1. Remaining bytes in file `>= 40` (minimum possible record size).
-2. `frame_magic == "REC1"`.
-3. `record_type in {1, 2}`, `record_flags == 0`, `reserved == 0`.
-4. `1 <= id_len <= MAX_ID_BYTES (256)`.
-5. If `record_type == PUT`: `2 <= payload_len <= MAX_DOC_BYTES (16 MiB)`. If `record_type == TOMBSTONE`: `payload_len == 0`.
-6. Checked arithmetic (no overflow): `computed_total = 36 + id_len + payload_len + 4 == total_frame_len`.
-7. Bounds check: `record_offset + total_frame_len <= file_size`.
-8. Checksum match: `compute_checksum(record_bytes[0 .. total_frame_len - 4]) == checksum`.
-9. UTF-8 validation of `id_bytes` (no NUL/CR/LF) and (on full verify / read) JSON object validation of `payload_bytes`.
-10. Chain & monotonicity checks (during log scan / history walk):
-    - `revision == expected_next_revision` (during open scan).
-    - `prev_offset == 0` iff this is the first seen record for `id_bytes`; otherwise `prev_offset == index[id].latest_offset` and `64 <= prev_offset < record_offset`.
-    - When walking `prev_offset` backward during `history(id)` or `get(id, rev)`, verify the target record's `id_bytes == id` and `target.revision < current.revision` (prevents corrupted pointer loops; max chain hop check).
+**Exact Record Size Bounds:**
+- Total record size: `44 + id_len + payload_len` bytes.
+- Minimum valid `TOMBSTONE` record size (`id_len = 1, payload_len = 0`): **45 bytes**.
+- Minimum valid `PUT` record size (`id_len = 1, payload_len = 2` for `{}`): **47 bytes**.
 
 ---
 
-## 5. Torn Tail vs. Mid-File Corruption Distinction
+## 4. Validation & Replay Invariants
 
-During sequential open scan at `offset < file_size`:
+A byte range is promoted to `ValidatedRecord` **only after** ALL checks pass in strict order:
 
-- **Case A — Truncated tail:** `offset + 40 > file_size`, OR header parses plausibly (`frame_magic == "REC1"`) and `offset + total_frame_len > file_size`, OR checksum fails on the **final trailing bytes** with no valid subsequent frame.
-  - Classified as **`TORN_TAIL`** at `valid_end_offset = offset`.
-  - Read-only queries may inspect the valid prefix (with explicit warning on stderr, or strict refusal if `--strict` is set; exact default behavior documented in `docs/durability.md`).
-  - Mutating commands (`put`/`delete`/`restore`/`import`) MUST refuse to append over a torn tail until explicit `repair` is run (prevents burying corrupt bytes in the middle of the file!).
-- **Case B — Mid-file corruption:** Invalid `frame_magic`, checksum mismatch, broken `revision` sequence, or broken `prev_offset` occurring while valid data remains after it (or corruption inside the 64-byte file header).
-  - Classified as **`CORRUPT_MIDFILE`** (`ERR_CORRUPT`, exit code `4`).
-  - Never silently truncated or ignored.
+1. Header bytes available (`record_offset + 40 <= file_size`) — otherwise evaluate truncated-header rule in Section 5.
+2. `frame_magic == "REC1"` and `CRC32C(header[0..36]) == header_crc32c`.
+3. `record_flags == 0`, `reserved == 0`, and `record_type in {1, 2}` (unknown recognized-range flags/types → `ERR_UNSUPPORTED_VERSION`; invalid garbage → `ERR_CORRUPT`).
+4. `1 <= id_len <= 256`; if `PUT` then `2 <= payload_len <= 16_777_216`; if `TOMBSTONE` then `payload_len == 0`.
+5. Checked arithmetic: `40 + id_len + payload_len + 4 == total_frame_len`.
+6. File-size check: `record_offset + total_frame_len <= file_size` (if not, classified as `TORN_TAIL` per Section 5).
+7. Full-frame checksum: `CRC32C(frame[0 .. total_frame_len - 4]) == frame_crc32c` (mismatch on a complete frame is **always `ERR_CORRUPT`**, NEVER `TORN_TAIL`).
+8. UTF-8 validation of `id_bytes` (no NUL/CR/LF) and JSON object validation of `payload_bytes` (on `verify` / read; configurable fast-open vs strict-verify clearly documented).
+9. **Log Replay Semantic Invariants (enforced sequentially during open):**
+   - First record in the file MUST have `revision == 1`; every subsequent record MUST have `revision == prev_global_rev + 1` (no gaps, no overflow).
+   - For the first seen record of a `doc_id`: `prev_offset == 0` AND `record_type == PUT` (a document's history MUST NOT begin with a `TOMBSTONE`).
+   - For any subsequent record of a `doc_id`: `prev_offset == index[id].latest_offset` and `64 <= prev_offset < record_offset`.
+   - Two consecutive `TOMBSTONE` records for the same `doc_id` are **forbidden** (`ERR_CORRUPT`).
+   - When walking `prev_offset` backward during `history` or `get --rev`, verify strict decrease of both `offset` and `revision` plus `target.id == id`, with provable hop ceiling `<= latest_rev` (never arbitrarily cutting off valid long history).
+
+---
+
+## 5. Conservative Classification: `CLEAN` vs. `TORN_TAIL` vs. `ERR_CORRUPT`
+
+A single-file log **cannot** determine whether a corrupted *complete* last record was previously confirmed and synced before bit-rot occurred. Therefore classification MUST be strictly conservative:
+
+| Observed Condition at `offset < file_size` | Classification | Exit Code | Notes |
+|---|---|---:|---|
+| `offset == file_size` (exact record boundary) | `CLEAN` | `0` | Normal healthy DB. |
+| Remaining bytes `< 40` AND available prefix bytes (`min(rem, 4)`) match `"REC1"` prefix (or zero-padded partial header write) | `TORN_TAIL` | `4` | Structurally incomplete trailing header. Cause (crash vs truncation) cannot be proved from one file. |
+| Valid 40-byte header (`frame_magic == "REC1"`, valid `header_crc32c`, valid lengths/bounds), AND `offset + total_frame_len > file_size` | `TORN_TAIL` | `4` | Structurally incomplete trailing body/trailer. |
+| Complete frame (`offset + total_frame_len <= file_size`) with bad `frame_crc32c` | **`ERR_CORRUPT`** | `4` | **NEVER downgraded to `TORN_TAIL`** — prevents silently rolling back a previously confirmed revision! |
+| Invalid `frame_magic`, failed `header_crc32c` on `>= 40` remaining bytes, inconsistent lengths, or any replay/chain violation | **`ERR_CORRUPT`** | `4` | Hard integrity error. |
+| Unknown `format_version`, `required_features`, `record_flags`, or `checksum_algo` | **`ERR_UNSUPPORTED_VERSION`** | `4` | Requires newer decoder. |
+
+### Fundamental Single-File Limitation (Documented Explicitly)
+If external filesystem/disk damage truncates a `.bdb` file **cleanly on an exact record boundary** (dropping complete revision `N` cleanly back to the end of `N-1`), a single-file append-only log without an external anchor cannot detect that truncation. Documenting this honestly in P0 avoids false durability promises.
 
 ---
 
 ## 6. Stage B Lock-In Checklist
 
 Before promoting this document from `DRAFT` to `LOCKED v0`:
-- [ ] Confirm Blood stdlib checksum module (choose single `checksum_algo`: CRC32C preferred, else pure-Blood CRC32C).
-- [ ] Confirm Blood byte-buffer / slice API ergonomics for fixed 36-byte headers and little-endian encoding.
-- [ ] Freeze exact 8-byte file header `magic` (`42 4C 44 42 0D 0A 1A 0A`).
-- [ ] Generate binary golden fixtures (`tests/fixtures/binary/`) and codec round-trip / fuzz-corpus tests.
+- [ ] Verify Blood stdlib CRC32C or pure-Blood CRC32C throughput & test vector (`C19`, now P0).
+- [ ] Verify Blood file-locking & atomic rename primitives (`C18`, now P0).
+- [ ] Verify Blood byte-buffer / slice ergonomics for fixed 40-byte record headers.
+- [ ] Generate binary golden fixtures (`tests/fixtures/binary/`) and codec round-trip / corruption tests covering every row of Section 5.

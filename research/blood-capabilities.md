@@ -40,9 +40,11 @@ Allowed statuses: `VERIFIED` | `PARTIAL` | `UNAVAILABLE` | `UNKNOWN` (pre-releas
 | C09 | **Memory allocation model & zero-`unsafe` check** | P0 | Predictable RSS (no GC pauses), verify zero `unsafe` blocks in core and document TCB | `UNKNOWN` | Allocate/drop 100k records, check RSS stability; confirm no `unsafe` needed | Document any allocator/arena quirks & TCB boundary. |
 | C10 | **Collections & hash maps (`HashMap` / `Vec` / sort)** | P0 | Primary index (`doc_id -> {latest_rev, offset, deleted}`), sorted deterministic `export` | `UNKNOWN` | Insert/lookup 100k string keys; measure build time, lookup ns, and bytes/entry RSS | If stdlib `HashMap` missing/slow, assess pure-Blood open-addressed map. |
 | C11 | **Error handling** | P0 | Structured error propagation (`ERR_*`), zero panics on corrupt input, clean exit codes | `UNKNOWN` | Propagate errors across codec → storage → API → CLI stderr JSON | Ensure no silent panics/aborts on untrusted input. |
-| C12 | **JSON processing (`std.json` + streaming)** | P0 | Validate JSON objects, UTF-8, numeric precision, reject non-objects, deep nesting & duplicate keys | `UNKNOWN` | Test `tests/fixtures/edge_cases.jsonl` & `corrupt_inputs.jsonl` (incl. `{"a":1,"a":2}`, depth 65, `NaN`) | Wrap `std.json` with BloodDB validator if depth/duplicate-key checks are missing. |
+| C12 | **JSON processing (`std.json` + streaming)** | P0 | Validate JSON objects, UTF-8, numeric precision, reject non-objects, deep nesting & duplicate keys | `UNKNOWN` | Test `tests/fixtures/edge_cases.jsonl` & `corrupt_inputs.jsonl` (incl. `{"a":1,"a":2}`, depth 65, `NaN`, `1e400`, `\ud800`) | Wrap `std.json` with BloodDB validator if depth/duplicate-key/numeric checks are missing. |
+| C18 | **File locking (`flock` / `fcntl`) & atomic rename/truncate** | **P0** *(promoted)* | Exclusive single-writer guard + safe `recover --output` / future atomic checkpoint swap | `UNKNOWN` | Test exclusive lock contention between two processes + atomic rename | If locking unavailable → document strictly single-process single-writer caveat before G1. |
+| C19 | **CRC32C checksum (stdlib or pure-Blood)** | **P0** *(promoted)* | Mandatory v0 `header_crc32c` + `frame_crc32c` integrity checks + sequential open throughput | `UNKNOWN` | Verify CRC32C vector (`"123456789"` -> `0xe3069283`) + combined probe: sequential read 50 MB file + CRC32C + build 100k-key `HashMap` (measures P0 CLI open viability!) | Pure-Blood table/slice-by-8 CRC32C fallback if absent from stdlib. |
 
-### P1 — Performance, Durability Hardening & Post-P0 Differentiators
+### P1 — Performance & Post-P0 Differentiators
 
 | ID | Capability | Priority | Why BloodDB Cares | Status | Probe / Verification Criteria |
 |---|---|---|---|---|---|
@@ -51,8 +53,7 @@ Allowed statuses: `VERIFIED` | `PARTIAL` | `UNAVAILABLE` | `UNKNOWN` (pre-releas
 | C15 | **Memory mapping (`mmap`)** | P1 | Research-only evaluation for read-only scans; **not** used in P0 due to safety/SIGBUS semantics | `UNKNOWN` | Document existence & whether safe wrappers exist without `unsafe` |
 | C16 | **Concurrency / threads** | P1 | Parallel JSONL validation or background checkpointing (P1/P2) | `UNKNOWN` | Check stdlib task/thread primitives (`Tasks` effect) |
 | C17 | **FFI / C ABI export** | P1 | Future Python/Node/Rust embedded bindings once storage engine stabilizes | `UNKNOWN` | Check whether Blood compiles static/shared C-ABI libraries |
-| C18 | **File locking (`flock` / `fcntl`) & atomic rename/truncate** | P1 | Exclusive single-writer guard + safe `repair` / atomic checkpoint swap | `UNKNOWN` | Test exclusive lock contention between two processes + atomic rename |
-| C19 | **Checksums & cryptographic hashing (CRC32C / BLAKE3 / SHA-256)** | P1 | Record integrity checksum (P0: stdlib or pure-Blood CRC32C) + optional CAS dedup hashing (P1) | `UNKNOWN` | Verify CRC32C vector (`"123456789"` -> `0xe3069283`) and hash MB/s on 10 MB buffer |
+| C19b | **Cryptographic hashing (BLAKE3 / SHA-256)** | P1 | Post-MVP research only (e.g., optional P2 CAS) | `UNKNOWN` | Check stdlib crypto hash availability & MB/s |
 
 ### P2 — Long-Term Ecosystem
 

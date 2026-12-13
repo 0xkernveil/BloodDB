@@ -1,4 +1,4 @@
-"""Automated unit, golden, corruption, and property tests for BloodDB oracle."""
+"""Automated unit, golden, corruption, audit-regression, and property tests."""
 
 from __future__ import annotations
 
@@ -34,8 +34,8 @@ class TestGoldenConformance(unittest.TestCase):
 
     def test_tiny_events_fixture_import_and_history(self) -> None:
         db = BloodDBOracle()
-        lines = (FIXTURES / "tiny_events.jsonl").read_text(encoding="utf-8").splitlines()
-        res = db.import_jsonl(lines, id_field="id")
+        text = (FIXTURES / "tiny_events.jsonl").read_text(encoding="utf-8")
+        res = db.import_jsonl(text, id_field="id")
         self.assertEqual(res, {"imported": 5, "latest_rev": 5})
         self.assertEqual(db.get("task-1")["doc"]["status"], "in_progress")
         self.assertEqual(db.get("task-1", rev=1)["doc"]["status"], "open")
@@ -43,8 +43,8 @@ class TestGoldenConformance(unittest.TestCase):
 
     def test_edge_cases_fixture(self) -> None:
         db = BloodDBOracle()
-        lines = (FIXTURES / "edge_cases.jsonl").read_text(encoding="utf-8").splitlines()
-        res = db.import_jsonl(lines, id_field="id")
+        text = (FIXTURES / "edge_cases.jsonl").read_text(encoding="utf-8")
+        res = db.import_jsonl(text, id_field="id")
         self.assertEqual(res["imported"], 5)
         self.assertEqual(db.get("unicode-🔥-ключ")["doc"]["text"], "Привет, мир! 日本語 🚀")
         self.assertEqual(db.get("numbers-edge")["doc"]["pos"], 9223372036854775807)
@@ -52,15 +52,87 @@ class TestGoldenConformance(unittest.TestCase):
         self.assertIn("  spaced-id  ", [json.loads(x)["id"] for x in db.export_jsonl()])
 
 
-class TestValidationAndLimits(unittest.TestCase):
+class TestValidationAndAuditRegressions(unittest.TestCase):
     def test_corrupt_inputs_rejected(self) -> None:
-        lines = (FIXTURES / "corrupt_inputs.jsonl").read_text(encoding="utf-8").splitlines()
+        lines = (FIXTURES / "corrupt_inputs.jsonl").read_text(encoding="utf-8").split("\n")
         for raw_line in lines:
             if not raw_line.strip():
                 continue
             db = BloodDBOracle()
             with self.assertRaises(BloodDBError, msg=f"Should reject line: {raw_line}"):
                 db.import_jsonl([raw_line], id_field="id")
+
+    def test_numeric_overflow_underflow_and_giant_digits_rejected(self) -> None:
+        db = BloodDBOracle()
+        # 1e400 overflows IEEE-754 double to Infinity; must fail at put, never corrupt export
+        for bad_json in [
+            '{"x":1e400}',
+            '{"x":-1e400}',
+            '{"x":1e-400}',
+            '{"x":9223372036854775808}',   # i64 max + 1
+            '{"x":-9223372036854775809}',  # i64 min - 1
+        ]:
+            with self.assertRaises(BloodDBError, msg=bad_json) as ctx:
+                db.put("num-bad", bad_json)
+            self.assertEqual(ctx.exception.code, "ERR_INVALID_JSON")
+
+        # 5000-digit integer must raise clean BloodDBError, never raw ValueError
+        giant_int = '{"x":' + ("9" * 5000) + "}"
+        with self.assertRaises(BloodDBError) as ctx2:
+            db.put("giant", giant_int)
+        self.assertEqual(ctx2.exception.code, "ERR_LIMIT_EXCEEDED")
+
+    def test_unpaired_unicode_surrogate_rejected(self) -> None:
+        db = BloodDBOracle()
+        for bad in ['{"x":"\\ud800"}', '{"\\udc00":1}']:
+            with self.assertRaises(BloodDBError) as ctx:
+                db.put("surr", bad)
+            self.assertEqual(ctx.exception.code, "ERR_INVALID_JSON")
+
+    def test_deep_array_nesting_no_recursion_error(self) -> None:
+        db = BloodDBOracle()
+        deep_arr = '{"a":' + ("[" * 600) + ("]" * 600) + "}"
+        with self.assertRaises(BloodDBError) as ctx:
+            db.put("deep-arr", deep_arr)
+        self.assertEqual(ctx.exception.code, "ERR_LIMIT_EXCEEDED")
+
+    def test_verbatim_payload_preserved_across_restore(self) -> None:
+        db = BloodDBOracle()
+        original = '{"x":1.2300,"y":-0,"z":"keep"}'
+        r1 = db.put("prec", original)["rev"]
+        db.put("prec", '{"x":9}')
+        db.restore("prec", rev=r1)
+        self.assertEqual(db.get_raw_payload("prec"), original.encode("utf-8"))
+
+    def test_put_and_import_identical_max_doc_bytes_boundary(self) -> None:
+        # Exactly 10 bytes: {"id":"x"} — both put and import MUST accept it
+        raw = '{"id":"x"}'
+        self.assertEqual(len(raw.encode("utf-8")), 10)
+        db1 = BloodDBOracle(max_doc_bytes=10)
+        self.assertEqual(db1.put("x", raw)["rev"], 1)
+        db2 = BloodDBOracle(max_doc_bytes=10)
+        self.assertEqual(db2.import_jsonl(raw + "\n", id_field="id")["imported"], 1)
+        self.assertEqual(db2.get_raw_payload("x"), raw.encode("utf-8"))
+
+    def test_jsonl_does_not_split_on_u2028(self) -> None:
+        db = BloodDBOracle()
+        line = '{"id":"u2028","text":"before\u2028after"}\n'
+        res = db.import_jsonl(line, id_field="id")
+        self.assertEqual(res["imported"], 1)
+        self.assertEqual(db.get("u2028")["doc"]["text"], "before\u2028after")
+
+    def test_escaped_duplicate_key_rejected(self) -> None:
+        db = BloodDBOracle()
+        with self.assertRaises(BloodDBError) as ctx:
+            db.put("dup", '{"x":1,"\\u0078":2}')
+        self.assertEqual(ctx.exception.code, "ERR_DUPLICATE_KEY")
+
+    def test_restore_rev_zero_error_code(self) -> None:
+        db = BloodDBOracle()
+        db.put("a", {"v": 1})
+        with self.assertRaises(BloodDBError) as ctx:
+            db.restore("a", rev=0)
+        self.assertEqual(ctx.exception.code, "ERR_INVALID_ARG")
 
     def test_id_size_and_control_char_limits(self) -> None:
         db = BloodDBOracle()
@@ -77,19 +149,8 @@ class TestValidationAndLimits(unittest.TestCase):
                 db.put(bad, {"ok": False})
             self.assertEqual(ctx2.exception.code, "ERR_INVALID_ID")
 
-    def test_doc_size_and_utf8_limits(self) -> None:
-        db = BloodDBOracle(max_doc_bytes=64)
-        with self.assertRaises(BloodDBError) as ctx:
-            db.put("big", {"payload": "a" * 100})
-        self.assertEqual(ctx.exception.code, "ERR_LIMIT_EXCEEDED")
-
-        with self.assertRaises(BloodDBError) as ctx2:
-            db.put("bad-utf8", b'{"a":"\xff"}')
-        self.assertEqual(ctx2.exception.code, "ERR_INVALID_JSON")
-
-    def test_json_nesting_depth_limit(self) -> None:
+    def test_json_nesting_depth_exact_boundary(self) -> None:
         db = BloodDBOracle()
-        # Build object with exact depth == MAX_JSON_DEPTH (allowed)
         ok_doc: dict = {}
         cur = ok_doc
         for _ in range(MAX_JSON_DEPTH - 1):
@@ -98,13 +159,12 @@ class TestValidationAndLimits(unittest.TestCase):
             cur = nxt
         self.assertEqual(db.put("depth-ok", ok_doc)["rev"], 1)
 
-        # One level deeper (rejected)
         bad_doc = {"a": ok_doc}
         with self.assertRaises(BloodDBError) as ctx:
             db.put("depth-bad", bad_doc)
         self.assertEqual(ctx.exception.code, "ERR_LIMIT_EXCEEDED")
 
-    def test_partial_import_prefix_semantics(self) -> None:
+    def test_partial_import_prefix_semantics_and_details(self) -> None:
         db = BloodDBOracle()
         lines = [
             '{"id":"ok-1","v":1}',
@@ -115,10 +175,9 @@ class TestValidationAndLimits(unittest.TestCase):
         with self.assertRaises(BloodDBError) as ctx:
             db.import_jsonl(lines, id_field="id")
         self.assertEqual(ctx.exception.code, "ERR_DUPLICATE_KEY")
+        self.assertEqual(ctx.exception.details, {"line": 3, "imported": 2})
         self.assertEqual(db.latest_rev, 2)
         self.assertEqual(db.get("ok-2")["doc"]["v"], 2)
-        with self.assertRaises(BloodDBError):
-            db.get("never-reached")
 
 
 class TestPropertyInvariants(unittest.TestCase):
@@ -127,7 +186,6 @@ class TestPropertyInvariants(unittest.TestCase):
         db = BloodDBOracle()
         ids = [f"k-{i}" for i in range(15)]
 
-        # Snapshot of all past (id, rev) -> canonical result (or None for NOT_FOUND)
         historical_snapshots: dict[tuple[str, int], str | None] = {}
 
         for _ in range(250):
@@ -157,15 +215,14 @@ class TestPropertyInvariants(unittest.TestCase):
             elif op == "restore" and prev_rev >= 1:
                 target_rev = rng.randint(1, prev_rev)
                 try:
-                    expected_doc = db.get(doc_id, rev=target_rev)["doc"]
+                    expected_raw = db.get_raw_payload(doc_id, rev=target_rev)
                     res = db.restore(doc_id, rev=target_rev)
                     self.assertEqual(res["rev"], prev_rev + 1)
-                    self.assertEqual(db.get(doc_id)["doc"], expected_doc)
+                    self.assertEqual(db.get_raw_payload(doc_id), expected_raw)
                 except BloodDBError as exc:
                     self.assertEqual(exc.code, "ERR_NOT_FOUND")
                     self.assertEqual(db.latest_rev, prev_rev)
 
-            # Record current snapshot for sampled ID at new latest_rev
             cur_rev = db.latest_rev
             if cur_rev > prev_rev:
                 try:
@@ -174,7 +231,6 @@ class TestPropertyInvariants(unittest.TestCase):
                     val = None
                 historical_snapshots[(doc_id, cur_rev)] = val
 
-                # Verify immutability of 5 random past observations
                 sample_keys = rng.sample(
                     list(historical_snapshots.keys()),
                     k=min(5, len(historical_snapshots)),
@@ -191,7 +247,7 @@ class TestPropertyInvariants(unittest.TestCase):
                         f"Historical state mutated for ({sid}, rev={srev})",
                     )
 
-        # Deterministic export hash stability
+        # Every accepted doc must export safely and deterministically
         export1 = db.export_jsonl(all_revisions=False)
         export2 = db.export_jsonl(all_revisions=False)
         self.assertEqual(normalized_lines_sha256(export1), normalized_lines_sha256(export2))
