@@ -13,33 +13,29 @@
 - Zero-dependency Python behavioral oracle (`reference/model.py`), language-agnostic conformance + differential fuzzer (`reference/conformance.py`), golden/edge/corrupt fixtures, 250-step property tests.
 - Deterministic dataset generator (`benchmarks/generate.py`, including unique, history, and repetitive profiles) + verified Apple M4 baselines (SQLite 3.53.1 TEXT & JSONB + JSONL, SHA-256 parity proven).
 
-### Stage B — Blood Compiler Capability Audit (`Gate G1`: Release Day)
+### Stage B — Blood Compiler Capability Audit (`Gate G1`: Post-Release)
 - Safely inspect and install official `anomalyco/blood` compiler release.
-- Execute P0 probes (`C01–C12`) + targeted P1 probes (`C18–C19` locks/checksums, quick check of `C13–C17`).
-- Record `GO` / `GO WITH LIMITATIONS` / `NO-GO` verdict and promote `docs/file-format.md` from `DRAFT` to `LOCKED v0`.
+- Execute all P0 probes (`C01–C12`, `C18` locking, `C19` CRC32C + open-throughput) plus `C21–C27` (ownership, linear `WriteTxn`, page-slice lifetimes & refinements) per [ADR-006](decisions/ADR-006-embedded-versioned-evolution-path-c.md).
+- Record two independent G1 verdicts (`Append-Only Core` vs `Page/CoW Index`) and promote `docs/file-format.md` from `DRAFT` to `LOCKED v0`.
 
-### Stage C — P0 Vertical Slice (`Gate G2` → `Gate G3` → `Gate G4`)
+### Stage C — `v0.1` Vertical Slice (`Gate G2` → `Gate G3` → `Gate G4`)
 1. Pure `codec` + CRC32C checksum + compile-fail purity/refinement probes.
-2. Append-only `storage` + `Fs` effect boundary + systematic `FaultFs` boundary sweep (F1–F6).
-3. Derived primary `index` + `put`/`get`/`history`/`get --rev`/`delete`/`restore`.
+2. Append-only value log `storage` + `Fs` boundary + systematic `FaultFs` boundary sweep (F1–F14).
+3. Clean internal boundary (`JSON layer -> Versioned KV -> Value Log + Derived Index`) + `put --stdin`/`get`/`history`/`get --rev`/`delete`/`restore`/`batch`/`recover --output`.
 4. Full CLI + streaming JSONL `import`/`export` passing `reference/conformance.py --target cli --diff`.
-5. Honest Apple M4 benchmarks vs SQLite TEXT, SQLite JSONB, and JSONL (matched durability & semantics).
-6. Owner review & Gate G4 public alpha decision (`0xkernveil/blooddb`, MIT license).
+5. Honest Apple M4 benchmarks vs single-table `history_only` SQLite (Python + native C/CLI) and end-to-end CLI latency.
+6. Quality-first owner review before public release (no rushing an unconvincing Day-1 prototype).
 
-### P1 — Practical Differentiation Extensions (Post-Alpha)
-- **Persisted Index Checkpoint** (bound to `database_uuid` + `valid_end_offset` + checksum) with explicit **fast-open** vs full **`verify`** modes — top P1 priority to solve single-invocation CLI `O(S)` open scaling.
-- **O(1) Named Read-Only Snapshots** (`snapshot create/list`, `get --snapshot <name>`) — O(1) append on open handle once snapshot semantics are locked (`ADR-005`).
-- **Lossless History Transfer (`dump` / `load`)** — dedicated history-preserving backup/migration format, strictly separated from `export` / `import` (which cannot preserve tombstones or revisions).
-- **Direct `PUT_REF` Optimization for `restore` (Optional)** — single-hop direct reference to an earlier full `PUT` frame (no chained refs), evaluated only after P0 profiling.
-- **Basic Secondary Scalar Index** (`index create --field X`, `find --field X --eq Y`) + differential-tested zero-DOM byte-scanner projection fast path + streaming bounded `history --limit`.
-- **In-Place `repair` (with automatic backup)** + P1 atomic multi-record batch commit protocol.
+### `v0.2` — Immutable Paged Index & Snapshots (Bridge to CoW)
+- **Immutable 4 KiB Sorted On-Disk Paged Index** (binary search, lazy page reads, bounded log tail) — solves single-invocation CLI `O(S)` open latency AND proves Blood fixed-page refinement types without CoW split/freelist complexity.
+- **O(1) Named Read-Only Snapshots** (`snapshot create/list`, `get --snapshot <name>`).
+- **Lossless History Transfer (`dump` / `load`)** + explicit `verify` vs fast-open modes + in-place `repair`.
 
-### P2 — Research Horizon (Strictly Post-MVP, Evidence-Gated)
-- Universal content-addressable deduplication (only if real representative corpora prove net savings after CPU/RAM overhead; naive `id`-bearing whole-doc dedup yielded `0.44%` on `repetitive_100k`).
-- Compile-time query & codec specialization via Blood metaprogramming (embedded Blood library API).
-- Lightweight writable branches (`branch`, `use`, `diff`) using immutable revision DAG + overlay index.
-- Deterministic three-way semantic JSON merging with explicit conflict reporting.
-- C-ABI / FFI bindings (Python/Node/Rust) and WASM in-memory `MemFs` playground.
+### `v0.3` — CoW Index & Writable Branches (True "SQLite Meets Git")
+- **Batched CoW Persistent Index** over the same append-only value log + dual superblock atomic root switching + **Commit DAG (`CommitId`, `ParentCommit`, `Branch`)** → lightweight writable branches (`branch`, `use`, `diff`) without copying gigabytes of data.
+
+### `v0.4+` — Merge, Retention & Embedded Library
+- Explicit three-way `merge` with deterministic conflict surfacing, retention/compaction (`compact --output`), C-ABI / FFI bindings, and WASM `MemFs` playground.
 
 ---
 
@@ -62,6 +58,6 @@
 2. **Q2 (Stage B `C06–C08`):** Which exact storage invariants can Blood's refinement types prove statically, and can a user-defined `FaultFs` effect handler intercept every `Fs` call with zero runtime overhead?
 3. **Q3 (Stage B `C10`):** What is the actual per-entry memory footprint of Blood's stdlib `HashMap<String, IndexEntry>` at 100k and 1M keys?
 4. **Q4 (Stage B `C12`):** Does Blood's `std.json` reject duplicate JSON keys and bound nesting depth natively, or must BloodDB wrap it with a custom byte-level validator?
-5. **Q5 (Stage C G3):** On Apple M4, what exact speedup does append-only BloodDB achieve over dual-table versioned SQLite (`14.2k–41.7k mutations/s`, `84.6–123.1 MiB` disk) on `standard_100k` and `history_10k_x10` at matched durability?
+5. **Q5 (Stage C G3):** On Apple M4, how does BloodDB compare against compact single-table **`history_only` SQLite JSONB** (`257.6k docs/s` B1 / `43.37 MiB` disk; `72.0k mut/s` B4 `FULL` / `48.9k mut/s` `FULL_FULLFSYNC` / `89.25 MiB` disk; `30.7–32.5 MiB` isolated RSS) — both in Python and native SQLite C/CLI — at matched durability?
 6. **Q6 (P1 Checkpoint vs Verify):** On 1, 10, 100, and 1,000 MiB `.bdb` files, what is the exact single-invocation CLI `get` / `put` latency with full open scan vs persisted checkpoint?
 7. **Q7 (Post-Release Migration):** When format evolves from `v0` (`format_version = 1`) to `v1`, enforce strict `ERR_UNSUPPORTED_VERSION` gating and provide lossless history migration via dedicated P1 **`blooddb dump` / `blooddb load`** (NOT `export --all-revisions | import`, which treats metadata envelopes as user documents and converts tombstones into live records!).
