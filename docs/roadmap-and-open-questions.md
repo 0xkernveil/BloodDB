@@ -26,16 +26,18 @@
 5. Honest Apple M4 benchmarks vs single-table `history_only` SQLite (Python + native C/CLI) and end-to-end CLI latency.
 6. Quality-first owner review before public release (no rushing an unconvincing Day-1 prototype).
 
-### `v0.2` — Immutable Paged Index & Snapshots (Bridge to CoW)
-- **Immutable 4 KiB Sorted On-Disk Paged Index** (binary search, lazy page reads, bounded log tail) — solves single-invocation CLI `O(S)` open latency AND proves Blood fixed-page refinement types without CoW split/freelist complexity.
+### `v0.2` — Immutable Paged Index, Snapshots & Multi-Payload KV (Bridge to CoW)
+- **Immutable 4 KiB Sorted On-Disk Paged Index** (binary search, prefix scans, lazy page reads, bounded log tail) — solves single-invocation CLI `O(S)` open latency AND proves Blood fixed-page refinement types without CoW split/freelist complexity.
+- **Multi-Payload Support (Planned — beyond JSON):** Expose the byte-agnostic Versioned KV core to support `json` (default), `text` (Markdown, YAML/TOML configs, prompts), and opaque `bytes`/blobs (MessagePack, CBOR, Protobuf, binary artifacts) via explicit feature-gated content-type flags (`required_features` / `record_flags`) without altering the core value log.
 - **O(1) Named Read-Only Snapshots** (`snapshot create/list`, `get --snapshot <name>`).
 - **Lossless History Transfer (`dump` / `load`)** + explicit `verify` vs fast-open modes + in-place `repair`.
 
 ### `v0.3` — CoW Index & Writable Branches (True "SQLite Meets Git")
-- **Batched CoW Persistent Index** over the same append-only value log + dual superblock atomic root switching + **Commit DAG (`CommitId`, `ParentCommit`, `Branch`)** → lightweight writable branches (`branch`, `use`, `diff`) without copying gigabytes of data.
+- **Batched CoW Persistent Index** over the same append-only value log + dual superblock atomic root switching + **Commit DAG (`CommitId`, `ParentCommit`, `Branch`)** → lightweight writable branches (`branch`, `use`, `diff`) across JSON, text, and binary values (key-level conflict flagging for opaque bytes).
 
-### `v0.4+` — Merge, Retention & Embedded Library
+### `v0.4+` — Merge, Retention, Embedded Library & Conditional Versioned AI Memory
 - Explicit three-way `merge` with deterministic conflict surfacing, retention/compaction (`compact --output`), C-ABI / FFI bindings, and WASM `MemFs` playground.
+- **Conditional (Blocker-Gated): Versioned AI-Agent Memory (Vectors + Lightweight Graph):** Store local `f32` embeddings alongside documents/text and optional versioned entity-relation edges on top of the exact same branchable KV engine, allowing parallel agents to branch, search, diff, and merge memory safely. **Gate criteria (must have zero blockers):** verified Blood SIMD/`f32` throughput (`C14`) without `unsafe`/C-FFI hacks, stable `v0.3` Commit DAG branching, and clean RAM/latency benchmarks.
 
 ---
 
@@ -60,4 +62,5 @@
 4. **Q4 (Stage B `C12`):** Does Blood's `std.json` reject duplicate JSON keys and bound nesting depth natively, or must BloodDB wrap it with a custom byte-level validator?
 5. **Q5 (Stage C G3):** On Apple M4, how does BloodDB compare against compact single-table **`history_only` SQLite JSONB** (`257.6k docs/s` B1 / `43.37 MiB` disk; `72.0k mut/s` B4 `FULL` / `48.9k mut/s` `FULL_FULLFSYNC` / `89.25 MiB` disk; `30.7–32.5 MiB` isolated RSS) — both in Python and native SQLite C/CLI — at matched durability?
 6. **Q6 (P1 Checkpoint vs Verify):** On 1, 10, 100, and 1,000 MiB `.bdb` files, what is the exact single-invocation CLI `get` / `put` latency with full open scan vs persisted checkpoint?
-7. **Q7 (Post-Release Migration):** When format evolves from `v0` (`format_version = 1`) to `v1`, enforce strict `ERR_UNSUPPORTED_VERSION` gating and provide lossless history migration via dedicated P1 **`blooddb dump` / `blooddb load`** (NOT `export --all-revisions | import`, which treats metadata envelopes as user documents and converts tombstones into live records!).
+7. **Q7 (Post-Release Migration):** When format evolves from `v0` (`format_version = 1`) to `v1` (or activates multi-payload `required_features` bits), enforce strict `ERR_UNSUPPORTED_VERSION` gating and provide lossless history migration via dedicated P1 **`blooddb dump` / `blooddb load`** (NOT `export --all-revisions | import`, which treats metadata envelopes as user documents and converts tombstones into live records!).
+8. **Q8 (Blocker Gate for Conditional `v0.4+` Versioned AI Memory — Vectors & Graph):** Does Blood deliver fast, zero-`unsafe` `f32` SIMD/auto-vectorized cosine similarity (`C14`: e.g., 10k × 768-dim exact scan latency and RSS), and does exact scan suffice for local agent workspaces (`< 100k` vectors) without introducing complex mutable HNSW graphs that fight CoW branching? If blocked on compiler/perf or complexity, keep BloodDB strictly focused on Versioned KV + Multi-Payload (`json`/`text`/`bytes`).

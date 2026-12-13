@@ -1,4 +1,4 @@
-# Blood Compiler Capability Audit & Stage B Runbook (20 Capabilities)
+# Blood Compiler Capability Audit & Stage B Runbook (27 Capabilities)
 
 **Report status:** `PRE-RELEASE TEMPLATE` (Compiler not yet published as of **2026-12-13**)  
 **Target release repo:** `https://github.com/anomalyco/blood`  
@@ -21,7 +21,7 @@
 
 ---
 
-## 2. Prioritized Capability Matrix (P0 / P1 / P2 — 20 Capabilities)
+## 2. Prioritized Capability Matrix (P0 / P1 / P2 — 27 Capabilities)
 
 Allowed statuses: `VERIFIED` | `PARTIAL` | `UNAVAILABLE` | `UNKNOWN` (pre-release).
 
@@ -49,7 +49,7 @@ Allowed statuses: `VERIFIED` | `PARTIAL` | `UNAVAILABLE` | `UNKNOWN` (pre-releas
 | ID | Capability | Priority | Why BloodDB Cares | Status | Probe / Verification Criteria |
 |---|---|---|---|---|---|
 | C13 | **Metaprogramming / compile-time specialization** | P1 | Evaluate compile-time specialized decoders/extractors for embedded library API (post-CLI) | `UNKNOWN` | Test macro/comptime field extractor vs dynamic runtime path; measure real delta |
-| C14 | **SIMD / vectorization** | P1 | Fast raw-byte JSON field scanning (inspired by `bjq`) and CRC32C throughput | `UNKNOWN` | Test byte-scan / CRC32C loop on 10 MB buffer; check if compiler auto-vectorizes or exposes `simd` |
+| C14 | **SIMD / vectorization** | P1 | Fast raw-byte JSON scanning (`bjq`-style), CRC32C throughput, and blocker check for conditional `v0.4+` local `f32` vector/embedding search | `UNKNOWN` | Test byte-scan / CRC32C on 10 MB buffer + `f32` dot-product / cosine-similarity benchmark (10k × 768-dim) to check auto-vectorization or explicit `simd` |
 | C15 | **Memory mapping (`mmap`)** | P1 | Research-only evaluation for read-only scans; **not** used in P0 due to safety/SIGBUS semantics | `UNKNOWN` | Document existence & whether safe wrappers exist without `unsafe` |
 | C16 | **Concurrency / threads** | P1 | Parallel JSONL validation or background checkpointing (P1/P2) | `UNKNOWN` | Check stdlib task/thread primitives (`Tasks` effect) |
 | C17 | **FFI / C ABI export** | P1 | Future Python/Node/Rust embedded bindings once storage engine stabilizes | `UNKNOWN` | Check whether Blood compiles static/shared C-ABI libraries |
