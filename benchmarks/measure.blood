@@ -1,0 +1,35 @@
+/// A separate entry point built with the exact production sources in a temporary
+/// package. Time lock + strict replay and resolved GETs, excluding JSON output.
+namespace blooddb
+
+priv fn measure(path: str, keys: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let t = std.sys.Clock.now()
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close(move fd)?
+    let end = lock_file(fd, false)?
+    let idx = scan(fd, end, std.crypto.SipKey.random()?, OpenOptions { durable: false })?
+    let elapsed = std.sys.Clock.now() - t
+    let ns: Vec<u64> = []
+    let revs: Vec<u64> = []
+    for key in keys {
+        let start = std.sys.Clock.now()
+        let w = window()
+        let rev: u64 = try {
+            let row = resolve(fd, idx, mut w, key, .None)?
+            row.h.rev
+        } catch { Error { code, .. } if code == "ERR_NOT_FOUND" => 0, _ => ? }
+        ns.push(std.sys.Clock.now() - start)
+        revs.push(rev)
+    }
+    std.sys.Stdio.write_out("{\"open_ns\":$elapsed,\"revisions\":${idx.latest},\"ns\":${std.json.encode(ns)},\"hits\":${std.json.encode(revs)}}\n")?
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Stdio }
+    fails { Error, std.sys.IoError, std.os.Errno, std.json.Bad, std.Malformed } {
+    let args = std.os.args()
+    let keys: Vec<str> = if args.len() > 1 {
+        std.json.decode<Vec<str>>(std.sys.Fs.read_text(args[1])?)?
+    } else { [] }
+    measure(args[0], keys)?
+}

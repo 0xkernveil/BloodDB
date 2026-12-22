@@ -29,6 +29,7 @@ probes:
 
 benchmark: build
 	$(PYTHON) benchmarks/run_native.py
+	$(PYTHON) benchmarks/summarize_native.py
 
 # Apple clang 17's ASan runtime may stall before main on macOS 26.
 # Limit the alternate compiler to the diagnostic builds.
