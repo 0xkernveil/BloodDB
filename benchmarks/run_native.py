@@ -164,7 +164,8 @@ def scaling(tmp, runs):
 def metadata(sql_cli):
     device = checked(["df", "-P", BUILD]).splitlines()[-1].split()[0].decode()
     filesystem = plistlib.loads(checked(["diskutil", "info", "-plist", device]))["FilesystemName"]
-    sources = [ROOT / "package.blood", *sorted((ROOT / "src").glob("*.blood")),
+    sources = [ROOT / "Makefile", ROOT / "scripts/build-native.sh", ROOT / "package.blood",
+               *sorted((ROOT / "src").glob("*.blood")),
                Path(__file__).resolve(), HERE / "measure.blood", HERE / "generate.py",
                *sorted((HERE / "baselines").glob("*.c")), *sorted((HERE / "baselines").glob("*.py"))]
     return dict(utc=datetime.now(timezone.utc).isoformat(), cpu=checked(
@@ -175,7 +176,7 @@ def metadata(sql_cli):
         sqlite_python=sqlite3.sqlite_version, sqlite_cli=checked([sql_cli, "-version"]).decode().strip(),
         binary_sha256=digest(BIN), compiler=checked([BUILD / "toolchain/bin/blood", "--version"]).decode().strip(),
         clang=checked(["cc", "--version"]).decode().splitlines()[0], inputs=fixtures(),
-        build_flags="blood build -o build/blooddb", cc_flags="-O3 -Wall -Wextra -Werror",
+        build_flags="blood --db <fresh> build -o <temp>/blooddb", cc_flags="-O3 -Wall -Wextra -Werror",
         cache="unflushed, one discarded warmup", seed=42, threads=1)
 
 

@@ -4,8 +4,7 @@ export PATH := $(CURDIR)/build/toolchain/bin:$(PATH)
 .PHONY: build bootstrap check test demo probes benchmark sanitize
 
 build:
-	@mkdir -p build
-	$(BLOOD) build -o build/blooddb
+	sh scripts/build-native.sh "$(BLOOD)" blooddb
 
 bootstrap:
 	sh scripts/bootstrap-macos.sh
@@ -36,8 +35,7 @@ benchmark: build
 LLVM_PREFIX ?= /opt/homebrew/opt/llvm@22
 sanitize:
 	@test -x "$(LLVM_PREFIX)/bin/clang" || { echo "Set LLVM_PREFIX to the installed LLVM 22 prefix" >&2; exit 1; }
-	@mkdir -p build
-	CC="$(LLVM_PREFIX)/bin/clang" PATH="$(LLVM_PREFIX)/bin:$$PATH" $(BLOOD) build --asan -o build/blooddb-asan
+	CC="$(LLVM_PREFIX)/bin/clang" PATH="$(LLVM_PREFIX)/bin:$$PATH" sh scripts/build-native.sh "$(BLOOD)" blooddb-asan --asan
 	BLOODDB_BIN=build/blooddb-asan $(PYTHON) -m unittest discover -s tests -p test_cli.py
-	$(BLOOD) build --ubsan -o build/blooddb-ubsan
+	sh scripts/build-native.sh "$(BLOOD)" blooddb-ubsan --ubsan
 	BLOODDB_BIN=build/blooddb-ubsan $(PYTHON) -m unittest discover -s tests -p test_cli.py
