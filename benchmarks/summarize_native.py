@@ -28,6 +28,20 @@ def main():
     if (len(samples) != 5 or len(scaling["samples"]) != 14
             or set(opening["by_mib"]) != {"1", "10", "100", "1000"}):
         raise ValueError("Incomplete G3 results")
+    if set(standard["sqlite_python"]) != {"text", "jsonb"}:
+        raise ValueError("Both TEXT and JSONB must be present")
+    for run in samples:
+        for comparison in standard["sqlite_python"].values():
+            pairs = ((run["b2"]["sha256"], comparison["docs"]["b2_output_sha256"]),
+                     (run["b2"]["sha256"], run["jsonl"]["b2_scan_project"]["output_sha256"]),
+                     (run["b3_batch"]["sha256"], comparison["docs"]["b3_output_sha256"]),
+                     (run["b3_batch"]["sha256"], run["sqlite_c_b3"]["sha256"]),
+                     (run["history_batch"]["sha256"], comparison["history"]["history_output_sha256"]),
+                     (run["get_rev_batch"]["sha256"], comparison["history"]["get_rev_output_sha256"]))
+            if any(a != b for a, b in pairs):
+                raise ValueError("Inconsistent normalized result digests")
+        if any(run[key]["rows"] != 100000 for key in ("b1", "b4", "sqlite_c_docs", "sqlite_c_history")):
+            raise ValueError("Incomplete 100k input")
     text = []
     summary = []
     emit = text.append
@@ -101,7 +115,8 @@ def main():
          "with 1,000 queries per workload per run. BloodDB engine timing ends at a verified "
          "frame. SQLite C obtains JSON text in a prepared read transaction. Batch includes "
          "the round trip through two pipes. Python SQLite includes execute and fetch. "
-         "Each handle is already open.\n")
+         "Each handle is already open. The C timer on this Mac returned whole microseconds "
+         "for the reported percentiles. Treat sub-microsecond comparisons cautiously.\n")
     emit("| Operation | p50 | p95 | p99 |")
     emit("|---|---:|---:|---:|")
     for key, label in (("b3_engine_us", "Get · BloodDB engine"),
@@ -162,7 +177,14 @@ def main():
             closed = info[prefix+"bytes"] / MIB
             active = info.get(prefix+"active", info[prefix+"bytes"]) / MIB
             emit(f"| {size} | {label} | " + " | ".join(times) + f" | {peak} | {active:.2f} / {closed:.2f} |")
-    emit("\nFor repeated requests, keep one batch process open. The cost of revalidating "
+    largest = opening["by_mib"]["1000"]["samples"]
+    get_ms = median(row["blood_get_ms"] for row in largest)
+    open_ms = median(row["open_ms"] for row in largest)
+    emit(f"\nThe 1,000 MiB test took {get_ms:.1f} ms for a standalone get and {open_ms:.1f} ms "
+         "for the separately measured open. The 4 KiB test uses simple padded documents. "
+         "The 100k corpus has many more keys per MiB and a different JSON shape. "
+         "Costs per MiB need not transfer between these workloads.\n")
+    emit("For repeated requests, keep one batch process open. The cost of revalidating "
          "the entire log on every command motivates the proposed v0.2 checkpoint. "
          "Use the full history and restore workflow to evaluate v0.1. No general "
          "speed or durability advantage follows from these results.\n")
