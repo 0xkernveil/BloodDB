@@ -1,0 +1,68 @@
+namespace blooddb
+
+/// The pull parser checks the RFC grammar. Check the original token before
+/// conversion and never write the parsed numeric value back into the document.
+priv fn number(raw: [u8]) fails { Error } {
+    if raw.len > 128 { fail err("ERR_LIMIT_EXCEEDED") }
+    let fractional = false
+    let nonzero = false
+    for ch in raw {
+        if ch == 'e' || ch == 'E' { fractional = true; break }
+        if ch == '.' { fractional = true }
+        if ch >= '1' && ch <= '9' { nonzero = true }
+    }
+    let cursor = std.json.Cursor.new(raw)
+    if fractional {
+        let v = cursor.as_f64() catch { std.json.Bad { .. } => fail err("ERR_INVALID_JSON") }
+        if !v.is_finite() || (v == 0.0 && nonzero) { fail err("ERR_INVALID_JSON") }
+    } else {
+        let _ = cursor.as_i64() catch { std.json.Bad { .. } => fail err("ERR_INVALID_JSON") }
+    }
+}
+
+priv fn value(mut p: std.json.Pull, kind: std.json.Kind, depth: u64, seed: std.crypto.SipKey)
+    fails { Error, std.json.Bad } {
+    match kind {
+        .Object => { let _ = object(mut p, depth + 1, seed, "")? }
+        .Array => {
+            if depth >= 64 { fail err("ERR_LIMIT_EXCEEDED") }
+            p.enter_array()?
+            while p.next_elem_kind()? is .Some(k) { value(mut p, k, depth + 1, seed)? }
+        }
+        .Number => { number(p.read_raw()?)? }
+        .Str => { let _ = p.read_str_raw()? }
+        .Bool => { let _ = p.read_bool()? }
+        .Null => p.read_null()?
+    }
+}
+
+/// A nonempty id_field requests top-level extraction during JSONL import.
+priv fn object(mut p: std.json.Pull, depth: u64, seed: std.crypto.SipKey, id_field: str) -> str
+    fails { Error, std.json.Bad } {
+    if depth > 64 { fail err("ERR_LIMIT_EXCEEDED") }
+    p.enter_object()?
+    let seen: std.SecureMap<str, bool> = std.SecureMap.with_key(seed)
+    let id = ""
+    while p.next_field_key()? is .Some(raw) {
+        let key = std.json.key_str(raw)?
+        if seen.contains_str(key) { fail err("ERR_DUPLICATE_KEY") }
+        let extract = !id_field.is_empty() && key == id_field
+        seen.insert(move key, true)
+        let kind = p.peek_kind()?
+        if extract && kind is .Str { id = p.read_str()? }
+        else { value(mut p, kind, depth, seed)? }
+    }
+    id
+}
+
+pub fn validate(doc: [u8], seed: std.crypto.SipKey, id_field: str) -> str fails { Error } {
+    if doc.len > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    let p = std.json.Pull.with_surrogates(doc, .Reject)
+    let id = object(mut p, 1, seed, id_field) catch {
+        std.json.Bad { .. } => fail err("ERR_INVALID_JSON")
+        _ => ?
+    }
+    if !p.at_end() { fail err("ERR_INVALID_JSON") }
+    if !id_field.is_empty() { check_id(id)? }
+    id
+}

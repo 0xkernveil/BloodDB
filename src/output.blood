@@ -1,0 +1,133 @@
+namespace blooddb
+
+pub fn exit_code(code: str) -> u8 {
+    match code {
+        "ERR_NOT_FOUND" | "ERR_REV_OUT_OF_RANGE" => 3
+        "ERR_CORRUPT" | "ERR_TORN_TAIL" | "ERR_UNSUPPORTED_VERSION" => 4
+        "ERR_INVALID_ARG" | "ERR_INVALID_ID" | "ERR_INVALID_JSON" |
+        "ERR_DUPLICATE_KEY" | "ERR_LIMIT_EXCEEDED" | "ERR_ALREADY_EXISTS" => 2
+        _ => 1
+    }
+}
+
+pub fn diagnostic(e: Error) -> str {
+    let msg = match e.code {
+        "ERR_INVALID_ID" => "Expected a nonempty ID without NUL, CR or LF"
+        "ERR_INVALID_JSON" => "Expected a valid UTF-8 JSON object with supported numbers"
+        "ERR_DUPLICATE_KEY" => "Repeated JSON object key"
+        "ERR_LIMIT_EXCEEDED" => "Input exceeds a size, nesting or number limit"
+        "ERR_INVALID_ARG" => "Invalid arguments. Run blooddb --help"
+        "ERR_ALREADY_EXISTS" => "Destination already exists"
+        "ERR_NOT_FOUND" => "No live document at this revision"
+        "ERR_REV_OUT_OF_RANGE" => "Revision is newer than the database"
+        "ERR_CORRUPT" => "Invalid database or damaged record"
+        "ERR_TORN_TAIL" => "Incomplete last record. Use recover with a new output file"
+        "ERR_UNSUPPORTED_VERSION" => "Unsupported format or feature"
+        "ERR_IO" => "File, lock, sync or stream operation failed"
+        _ => "Internal error"
+    }
+    let details = if e.line == 0 { "" } else { ",\"line\":${e.line},\"imported\":${e.imported}" }
+    "{\"error\":{\"code\":\"${e.code}\",\"message\":\"$msg\"$details}}"
+}
+
+pub fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$s\n")?
+}
+
+/// In JSONL, replace only literal CR/LF outside strings (illegal inside a
+/// validated string). Stored bytes and the single-document get stay verbatim.
+priv fn emit_doc(mut outbuf: std.bytes.Bytes, raw: [u8], single_line: bool) {
+    if raw.len == 0 { outbuf.push_str("null"); return }
+    let start: u64 = 0
+    if single_line {
+        while start < raw.len {
+            let at = std.bytes.find_byte2(raw, start, raw.len, '\r', '\n')
+            if at == raw.len { break }
+            outbuf.push_bytes(raw[start..at])
+            outbuf.push_byte(' ')
+            start = at + 1
+        }
+    }
+    outbuf.push_bytes(raw[start..raw.len])
+}
+
+priv fn row_json(mut b: std.bytes.Bytes, w: Window, row: Row, include_id: bool,
+    operation: bool, requested: Option<u64>, single_line: bool) {
+    b.push_byte('{')
+    if include_id {
+        b.push_str("\"id\":")
+        b.push_str(std.json.encode(row.id))
+        b.push_byte(',')
+    }
+    b.push_str("\"rev\":")
+    b.push_u64(row.h.rev)
+    if requested is .Some(rev) {
+        b.push_str(",\"requested_rev\":")
+        b.push_u64(rev)
+    }
+    if operation {
+        b.push_str(if row.h.deleted { ",\"op\":\"delete\"" } else { ",\"op\":\"put\"" })
+    }
+    b.push_str(",\"doc\":")
+    emit_doc(mut b, payload(w, row), single_line)
+    b.push_byte('}')
+}
+
+pub fn show_one(fd: std.os.Fd, idx: Index, id: str, rev: Option<u64>, single_line: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let w = window()
+    let row = resolve(fd, idx, mut w, id, rev)?
+    let b = std.bytes.Bytes.new()
+    row_json(mut b, w, row, true, false, rev, single_line)
+    b.push_byte('\n')
+    std.sys.Stdio.write_out(b)?
+}
+
+priv fn flush_chunk(mut b: std.bytes.Bytes) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if b.len() >= 65536 { std.sys.Stdio.write_out(b)?; b.clear() }
+}
+
+pub fn show_history(fd: std.os.Fd, idx: Index, id: str, single_line: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let rows = history(fd, idx, id)?
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"id\":${std.json.encode(id)},\"revisions\":[")
+    let w = window()
+    for i in 0..rows.len() {
+        let item = rows[rows.len() - 1 - i]
+        let row = read_row(fd, mut w, item.offset, idx.end, false)?
+        if i > 0 { b.push_byte(',') }
+        row_json(mut b, w, row, false, true, .None, single_line)
+        flush_chunk(mut b)?
+    }
+    b.push_str("]}\n")
+    std.sys.Stdio.write_out(b)?
+}
+
+pub fn export_jsonl(fd: std.os.Fd, idx: Index, all_revs: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let w = window()
+    let b = std.bytes.Bytes.with_capacity(65536)
+    if all_revs {
+        let at = FILE_HEADER
+        while at < idx.end {
+            let row = read_row(fd, mut w, at, idx.end, true)?
+            row_json(mut b, w, row, true, true, .None, true)
+            b.push_byte('\n')
+            flush_chunk(mut b)?
+            at += row.h.size
+        }
+    } else {
+        let ids = idx.heads.keys()
+        ids.sort()
+        for id in ids {
+            let item = head(idx, id)
+            if item.deleted { continue }
+            let row = read_row(fd, mut w, item.offset, idx.end, false)?
+            row_json(mut b, w, row, true, false, .None, true)
+            b.push_byte('\n')
+            flush_chunk(mut b)?
+        }
+    }
+    if !b.is_empty() { std.sys.Stdio.write_out(b)? }
+}

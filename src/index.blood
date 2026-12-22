@@ -1,0 +1,33 @@
+namespace blooddb
+
+@derive(Copy)
+pub struct Head { rev: u64, offset: u64, deleted: bool }
+
+/// Rebuilt at open. No user payload or on-disk mutable counter in the index.
+pub struct Index {
+    heads: std.SecureMap<str, Head>
+    seed: std.crypto.SipKey
+    latest: u64 = 0
+    end: u64 = FILE_HEADER
+    durable: bool
+    degraded: bool = false
+}
+
+pub fn empty_index(seed: std.crypto.SipKey, durable: bool) -> Index {
+    Index { heads: std.SecureMap.with_key(seed), seed, durable }
+}
+
+pub fn head(index: Index, id: str) -> Head {
+    index.heads.get_cloned_str(id) ?? Head { rev: 0, offset: 0, deleted: true }
+}
+
+pub fn replay(mut index: Index, move id: str, h: Frame) fails { Error } {
+    let old = head(index, id)
+    if index.latest == std.u64.MAX || h.rev != index.latest + 1 ||
+        old.offset != h.prev || (h.deleted && old.deleted) || h.size > std.u64.MAX - index.end {
+        fail err("ERR_CORRUPT")
+    }
+    index.heads.insert(move id, Head { rev: h.rev, offset: index.end, deleted: h.deleted })
+    index.end += h.size
+    index.latest = h.rev
+}

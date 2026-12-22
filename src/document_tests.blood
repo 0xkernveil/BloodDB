@@ -1,0 +1,33 @@
+namespace blooddb
+
+pub fn test_seed() -> std.crypto.SipKey { std.crypto.SipKey.from_bytes([0u8; 16]) }
+
+priv fn validation(doc: [u8]) -> str {
+    try { let _ = validate(doc, test_seed(), "")?; "ok" }
+    catch { Error { code, .. } => code }
+}
+
+test "strict numeric range and JSON grammar" {
+    for s in ["1e400", "1e-400", "-1e-999", "NaN", "01", "1.", "+1", "9223372036854775808", "-9223372036854775809"] {
+        assert validation("{\"v\":$s}") == "ERR_INVALID_JSON"
+    }
+    for s in ["-0", "0e-400", "1.2300", "5e-324", "-9223372036854775808", "9223372036854775807"] {
+        assert validation("{\"v\":$s}") == "ok"
+    }
+    for s in ["[]", "false", "{}{}", "{\"a\":}", "{\"x\":1,}", "{\"x\":\"\\ud800\"}", "{\"\\udfff\":0}"] {
+        assert validation(s) == "ERR_INVALID_JSON"
+    }
+    let bad: Vec<u8> = [123, 34, 255, 34, 58, 49, 125]
+    assert validation(bad) == "ERR_INVALID_JSON"
+}
+
+test "strict keys, escaped equivalents, depth and extracting a string ID" {
+    assert validation("{\"a\":[{\"x\":2,\"\\u0078\":1}]}") == "ERR_DUPLICATE_KEY"
+    assert validate("{\"i\\u0064\":\"  a  \",\"x\":[null,true,false,{},1]}", test_seed(), "id")? == "  a  "
+    let s = "[]"
+    for i in 1..64u64 {
+        if i == 63 { assert validation("{\"k\":$s}") == "ok" }
+        s = "[$s]"
+    }
+    assert validation("{\"k\":$s}") == "ERR_LIMIT_EXCEEDED"
+}

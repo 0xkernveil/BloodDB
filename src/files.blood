@@ -1,0 +1,63 @@
+namespace blooddb
+
+priv fn parent_of(path: str) -> str {
+    let dir = std.path.parent(path) ?? "."
+    if dir.is_empty() { "." } else { dir }
+}
+
+pub fn create_new(path: str) -> std.os.Fd needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .ReadWriteCreateNew, 384) catch {
+        std.sys.IoError { kind: .Exists, .. } => fail err("ERR_ALREADY_EXISTS")
+        _ => ?
+    }
+}
+
+pub fn initialize(path: str, uuid: [u8], durable: bool) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let header = file_header(uuid)?
+    let fd = create_new(path)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+    write_full(fd, 0, header)?
+    if durable {
+        std.sys.Fs.sync(fd, .Stable)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent_of(path)))?
+    }
+}
+
+pub fn lock_file(fd: std.os.Fd, write: bool) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { fail std.sys.io(.Invalid, "") }
+    std.sys.Fs.lock(fd, if write { .ExclusiveNonBlocking } else { .SharedNonBlocking })?
+    std.sys.Fs.size(fd)?
+}
+
+priv fn discard_temp(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => return }
+}
+
+/// A new name is published only after the verified prefix has been copied.
+/// Hard linking on the same filesystem fails atomically if the target exists.
+pub fn recover_to(src: std.os.Fd, path: str, idx: Index) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let dir = parent_of(path)
+    let (pid, nonce) = std.sys.Fs.temp_seed(path)
+    let tmp = std.path.join(dir, ".blooddb-$pid-$nonce.tmp")
+    if tmp == path { fail err("ERR_INVALID_ARG") }
+    let out = create_new(tmp)?
+    errdefer discard_temp(tmp)
+    defer std.sys.Fs.close(move out)?
+    std.sys.Fs.lock(out, .ExclusiveNonBlocking)?
+    let buf = std.bytes.Bytes.with_capacity(BLOCK)
+    let at: u64 = 0
+    while at < idx.end {
+        let n = std.num.min(BLOCK, idx.end - at)
+        exact(src, at, n, mut buf)?
+        write_full(out, at, buf)?
+        at += n
+    }
+    if idx.durable { std.sys.Fs.sync(out, .Stable)? }
+    std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { kind: .Exists, .. } => fail err("ERR_ALREADY_EXISTS")
+        _ => ?
+    }
+    std.sys.Fs.remove(tmp)?
+    if idx.durable { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
+}

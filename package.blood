@@ -1,0 +1,6 @@
+Package {
+    name: "blooddb"
+    src: "src"
+    entry: "blooddb.main"
+    caps: [.Env, .Stdio, .Fs, .Random]
+}

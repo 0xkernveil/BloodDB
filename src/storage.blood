@@ -1,0 +1,101 @@
+namespace blooddb
+
+priv const BLOCK: u64 = 262144
+
+/// A read window belongs to a single file and a single scan.
+pub struct Window { bytes: std.bytes.Bytes, start: u64 = 0 }
+
+pub fn window() -> Window { Window { bytes: std.bytes.Bytes.new() } }
+
+pub fn exact(fd: std.os.Fd, at: u64, count: u64, mut b: std.bytes.Bytes)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    b.clear()
+    while b.len() < count {
+        let n = b.len()
+        let got = std.sys.Fs.read_at(fd, at + n, count - n, mut b)?
+        if got == 0 || got > count - n || b.len() != n + got { fail std.sys.io(.UnexpectedEof, "") }
+    }
+}
+
+pub fn write_full(fd: std.os.Fd, at: u64, bytes: [u8])
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pos: u64 = 0
+    while pos < bytes.len {
+        let n = std.sys.Fs.write_at(fd, at + pos, bytes[pos..bytes.len])?
+        if n == 0 || n > bytes.len - pos { fail std.sys.io(.Invalid, "") }
+        pos += n
+    }
+}
+
+priv fn ensure(fd: std.os.Fd, mut w: Window, at: u64, count: u64, remaining: u64, prefetch: bool)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if at >= w.start && count <= w.bytes.len() && at - w.start <= w.bytes.len() - count { return }
+    let len = if prefetch { std.num.min(remaining, std.num.max(BLOCK, count)) } else { count }
+    exact(fd, at, len, mut w.bytes)?
+    w.start = at
+}
+
+pub struct Row { h: Frame, id: str, start: u64 }
+
+/// The returned range is valid only until the next use of this window.
+pub fn read_row(fd: std.os.Fd, mut w: Window, at: u64, end: u64, prefetch: bool) -> Row
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if at < FILE_HEADER || at >= end { fail err("ERR_CORRUPT") }
+    let remaining = end - at
+    ensure(fd, mut w, at, std.num.min(RECORD_HEADER, remaining), remaining, prefetch)?
+    let h = decode_header(w.bytes.view_of()[at - w.start..w.bytes.len()], remaining)?
+    ensure(fd, mut w, at, h.size, remaining, prefetch)?
+    let start = at - w.start
+    let frame = w.bytes.view_of()[start..start + h.size]
+    let id = decode_body(frame, h)?
+    Row { h, id, start }
+}
+
+pub fn payload(w: Window, row: Row) -> [u8] from { w } {
+    w.bytes.view_of()[row.start + 40 + row.h.id_len..row.start + row.h.size - 4]
+}
+
+@derive(Copy)
+pub struct OpenOptions { durable: bool, recovery: bool = false }
+
+pub fn scan(fd: std.os.Fd, end: u64, seed: std.crypto.SipKey, opts: OpenOptions) -> Index
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if end < FILE_HEADER { fail err("ERR_CORRUPT") }
+    let w = window()
+    exact(fd, 0, std.num.min(end, BLOCK), mut w.bytes)?
+    check_file(w.bytes)?
+    let idx = empty_index(seed, opts.durable)
+    while idx.end < end {
+        let row = read_row(fd, mut w, idx.end, end, true) catch {
+            Error { code, .. } if opts.recovery && code == "ERR_TORN_TAIL" => break
+            _ => ?
+        }
+        if !row.h.deleted {
+            let _ = validate(payload(w, row), seed, "") catch { Error { .. } => fail err("ERR_CORRUPT") }
+        }
+        let h = row.h
+        replay(mut idx, move row.id, h)?
+    }
+    idx
+}
+
+/// Write then (optionally) sync, then advance the index. Any I/O failure
+/// invalidates this handle, even if the kernel accepted the complete frame.
+pub fn append(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, id: str, doc: [u8]) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if idx.degraded { fail err("ERR_IO") }
+    if idx.latest == std.u64.MAX { fail err("ERR_LIMIT_EXCEEDED") }
+    let old = head(idx, id)
+    if doc.len == 0 && old.deleted { fail err("ERR_NOT_FOUND") }
+    let rev = idx.latest + 1
+    encode_frame(mut buf, rev, old.offset, id, doc)?
+    if buf.len() > std.u64.MAX - idx.end { fail err("ERR_LIMIT_EXCEEDED") }
+    idx.degraded = true
+    write_full(fd, idx.end, buf)?
+    if idx.durable { std.sys.Fs.sync(fd, .Stable)? }
+    replay(mut idx, id.clone(), Frame {
+        rev, prev: old.offset, size: buf.len(), id_len: id.len(), deleted: doc.len == 0
+    })?
+    idx.degraded = false
+    rev
+}

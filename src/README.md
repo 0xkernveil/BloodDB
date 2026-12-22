@@ -1,13 +1,13 @@
-# `src/` — Blood Storage Engine Source (Awaiting Compiler Release)
+# BloodDB v0.1 source
 
-This directory is intentionally empty during **Stage A (pre-release preparation)**.
+Build with Blood 0.0.19 from the project root using `make build`. The output is `build/blooddb`.
 
-Per [`AGENTS.md`](../AGENTS.md) and [`research/blood-capabilities.md`](../research/blood-capabilities.md):
-- No speculative or uncompiled Blood source code is placed here prior to the public Blood compiler release.
-- Immediately after the Blood compiler lands, **Stage B (Capability Spike)** will verify actual language primitives, compiler version/commit, stdlib I/O, JSON, collections, refinement types, and typed effects.
-- Only after Stage B passes Gate `G1` (`GO` or `GO WITH LIMITATIONS`) and [`docs/file-format.md`](../docs/file-format.md) is promoted from `DRAFT` to `v0` will implementation begin here following this module layout:
-  1. `codec` — pure binary framing, bounds validation, checksum
-  2. `storage` — append-only file I/O, sync modes, torn-tail recovery
-  3. `index` — derived primary index (`doc_id -> latest_rev, offset, deleted`)
-  4. `api` — document operations (`put`, `get`, `history`, `delete`, `restore`)
-  5. `cli` — CLI entrypoint, JSONL streaming import/export
+- [codec](codec.blood) handles pure little-endian v0 encoding, CRC32C and bounds checks.
+- [document](document.blood) validates strict JSON, decoded duplicate keys, numeric bounds and import IDs.
+- [storage](storage.blood) reads windows, validates full logs and writes at the checked logical end. [files](files.blood) owns creation, locking and prefix recovery.
+- [index](index.blood) holds only per-key heads, revision and end offset. Each open uses a fresh random map key.
+- [api](api.blood) implements document operations including historical resolution and append-only restore.
+- [main](main.blood), [streams](streams.blood) and [output](output.blood) handle command parsing, JSONL and output.
+- [fault tests](fault_tests.blood) exercise real storage functions on SimDisk via substitutable filesystem layers.
+
+There is no C or SQLite dependency in the database. The native SQLite comparison is confined to the benchmark directory.

@@ -1,0 +1,41 @@
+namespace blooddb
+
+test "v0 exact header and frame match independent CRC32C oracle" {
+    let uuid: Vec<u8> = []
+    for i in 0..16u64 { uuid.push(i.to_u8()) }
+    let file = file_header(uuid)?
+    check_file(file)?
+    assert file.len() == 64 && std.bytes.load_u32_le(file, 60) == 0xd520a033
+    let b = std.bytes.Bytes.new()
+    encode_frame(mut b, 1, 0, "k", "{\"n\":1.2300}")?
+    assert b.len() == 57 && std.bytes.load_u32_le(b, 36) == 0x9f98ebaf
+    assert std.bytes.load_u32_le(b, 53) == 0x69002986
+    let h = decode_header(b, b.len())?
+    assert !h.deleted && h.rev == 1 && h.prev == 0
+    assert decode_body(b, h)? == "k"
+    encode_frame(mut b, 2, 64, "k", "")?
+    assert b.len() == 45 && decode_header(b, 45)?.deleted
+}
+
+priv fn classification(b: [u8]) -> str {
+    try {
+        let h = decode_header(b, b.len)?
+        let _ = decode_body(b, h)?
+        "clean"
+    } catch { Error { code, .. } => code }
+}
+
+test "all cut points vs all single-byte corruptions" {
+    let b = std.bytes.Bytes.new()
+    encode_frame(mut b, 1, 0, "doc", "{\"x\":true}")?
+    for i in 1..b.len() { assert classification(b.view_of()[0..i]) == "ERR_TORN_TAIL" }
+    let bytes = std.bytes.Bytes.into_vec(move b)
+    for i in 0..bytes.len() {
+        let saved = bytes[i]
+        bytes[i] = saved ^ 1
+        assert classification(bytes) == "ERR_CORRUPT"
+        bytes[i] = saved
+    }
+    assert classification("X") == "ERR_CORRUPT"
+    assert classification("\x00\x00") == "ERR_TORN_TAIL"
+}

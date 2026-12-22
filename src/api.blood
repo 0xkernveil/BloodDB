@@ -1,0 +1,71 @@
+namespace blooddb
+
+pub fn put(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, id: str, doc: [u8]) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(id)?
+    let _ = validate(doc, idx.seed, "")?
+    append(fd, mut idx, mut buf, id, doc)?
+}
+
+pub fn remove_doc(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, id: str) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(id)?
+    append(fd, mut idx, mut buf, id, "")?
+}
+
+priv fn chain_row(fd: std.os.Fd, idx: Index, mut w: Window, id: str, at: u64, ceiling: u64) -> Row
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let row = read_row(fd, mut w, at, idx.end, false)?
+    if row.id != id || row.h.rev == 0 || row.h.rev > ceiling || row.h.prev >= at {
+        fail err("ERR_CORRUPT")
+    }
+    row
+}
+
+pub fn resolve(fd: std.os.Fd, idx: Index, mut w: Window, id: str, requested: Option<u64>) -> Row
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(id)?
+    let target = requested ?? idx.latest
+    if requested.is_some() && target == 0 { fail err("ERR_INVALID_ARG") }
+    if target > idx.latest { fail err("ERR_REV_OUT_OF_RANGE") }
+    let latest = head(idx, id)
+    let at = latest.offset
+    let ceiling = latest.rev
+    while at != 0 {
+        let row = chain_row(fd, idx, mut w, id, at, ceiling)?
+        if row.h.rev <= target {
+            if row.h.deleted { break }
+            return row
+        }
+        at = row.h.prev
+        ceiling = row.h.rev - 1
+    }
+    fail err("ERR_NOT_FOUND")
+}
+
+/// Newest first. Keep only offsets and revisions, including tombstones.
+pub fn history(fd: std.os.Fd, idx: Index, id: str) -> Vec<Head>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(id)?
+    let latest = head(idx, id)
+    if latest.offset == 0 { fail err("ERR_NOT_FOUND") }
+    let rows: Vec<Head> = []
+    let w = window()
+    let at = latest.offset
+    let ceiling = latest.rev
+    while at != 0 {
+        let row = chain_row(fd, idx, mut w, id, at, ceiling)?
+        rows.push(Head { offset: at, rev: row.h.rev, deleted: row.h.deleted })
+        at = row.h.prev
+        ceiling = row.h.rev - 1
+    }
+    rows
+}
+
+pub fn restore(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, id: str, rev: u64) -> (u64, u64)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let w = window()
+    let row = resolve(fd, idx, mut w, id, .Some(rev))?
+    let new_rev = append(fd, mut idx, mut buf, id, payload(w, row))?
+    (new_rev, row.h.rev)
+}

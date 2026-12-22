@@ -1,0 +1,124 @@
+namespace blooddb
+
+priv const HELP: str = "BloodDB 0.1.0 experimental • local versioned JSON
+Usage: blooddb [--durability durable|buffered] COMMAND DB [arguments]
+
+  init
+  put ID (JSON | --stdin | --file PATH)
+  get ID [--rev N]
+  delete ID
+  history ID
+  restore ID --rev N
+  import JSONL --id-field FIELD
+  export --format jsonl [--all-revisions]
+  batch                         read one JSON operation per line from stdin
+  recover --output NEW_DB       copy the verified prefix without overwriting
+
+Default durable uses Stable sync for each write. Buffered skips sync.
+Each operation commits independently. Deleted data stays in history."
+
+priv fn parse_rev(s: str) -> u64 fails { Error } {
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { fail err("ERR_INVALID_ARG") }
+    }
+    let n = std.num.parse_u64(s) ?? 0
+    if n == 0 { fail err("ERR_INVALID_ARG") }
+    n
+}
+
+priv fn check_args(a: [str]) fails { Error } {
+    if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
+    let ok = match a[0] {
+        "init" | "batch" => a.len == 2
+        "put" => (a.len == 4 && a[3] != "--file") || (a.len == 5 && a[3] == "--file")
+        "get" => a.len == 3 || (a.len == 5 && a[3] == "--rev")
+        "history" | "delete" => a.len == 3
+        "restore" => a.len == 5 && a[3] == "--rev"
+        "import" => a.len == 5 && a[3] == "--id-field"
+        "export" => (a.len == 4 || (a.len == 5 && a[4] == "--all-revisions")) &&
+            a[2] == "--format" && a[3] == "jsonl"
+        "recover" => a.len == 4 && a[2] == "--output" && !a[3].is_empty()
+        _ => false
+    }
+    if !ok { fail err("ERR_INVALID_ARG") }
+}
+
+priv fn put_input(a: [str]) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Stdio }
+    fails { Error, std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    if a[3] == "--file" {
+        let input = std.sys.Fs.open(a[4], .Read)?
+        defer std.sys.Fs.close(move input)?
+        while std.sys.Fs.read_some_max(input, mut b, 65536)? != 0 {
+            if b.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+        }
+    } else if a[3] == "--stdin" {
+        while std.sys.Stdio.read_in_max(mut b, 65536)? != 0 {
+            if b.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+        }
+    } else { b.push_str(a[3]) }
+    b
+}
+
+priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    check_args(a)?
+    let op = a[0]
+    let db = a[1]
+    if op == "init" {
+        initialize(db, std.sys.Random.bytes(16)?, durable)?
+        out("{\"latest_rev\":0}")?
+        return
+    }
+    let write = op == "put" || op == "delete" || op == "restore" || op == "batch" || op == "import"
+    let fd = std.sys.Fs.open(db, if write { .ReadWriteNoFollow } else { .ReadNonBlockNoFollow })?
+    defer std.sys.Fs.close(move fd)?
+    let size = lock_file(fd, write)?
+    let idx = scan(fd, size, std.crypto.SipKey.random()?, OpenOptions { durable, recovery: op == "recover" })?
+    match op {
+        "batch" => batch_stream(fd, mut idx)?
+        "import" => import_jsonl(fd, mut idx, a[2], a[4])?
+        "export" => export_jsonl(fd, idx, a.len == 5)?
+        "recover" => {
+            recover_to(fd, a[3], idx)?
+            out("{\"source\":${std.json.encode(db)},\"output\":${std.json.encode(a[3])},\"recovered_rev\":${idx.latest},\"valid_bytes\":${idx.end},\"dropped_trailing_bytes\":${size - idx.end}}")?
+        }
+        _ => {
+            let buf = std.bytes.Bytes.new()
+            let doc = if op == "put" { put_input(a)? } else { std.bytes.Bytes.new() }
+            let rev: Option<u64> = if op != "put" && a.len == 5 { .Some(parse_rev(a[4])?) } else { .None }
+            perform(fd, mut idx, mut buf, op, a[2], rev, doc, false)?
+        }
+    }
+}
+
+priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let args: Vec<str> = []
+    for arg in std.os.args_bytes() {
+        let text = arg.to_str() catch { std.Malformed { .. } => fail err("ERR_INVALID_ARG") }
+        args.push(move text)
+    }
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { out(HELP)?; return }
+    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.1.0-experimental")?; return }
+    if args.len() >= 2 && args[0] == "--durability" {
+        if args[1] != "durable" && args[1] != "buffered" { fail err("ERR_INVALID_ARG") }
+        command(args.view_of()[2..args.len()], args[1] == "durable")?
+    } else { command(args, true)? }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run()?; 0 } catch {
+            Error { code, line, imported } => {
+                let rc = exit_code(code)
+                std.sys.Stdio.eprintln(diagnostic(Error { code, line, imported }))
+                rc
+            }
+            std.sys.IoError { .. } | std.os.Errno { .. } => {
+                std.sys.Stdio.eprintln(diagnostic(err("ERR_IO")))
+                1
+            }
+        }
+    }
+}

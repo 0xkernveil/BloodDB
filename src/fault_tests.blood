@@ -1,0 +1,269 @@
+namespace blooddb
+
+/// Instrument the application's Fs boundary. SimDisk supplies the separate
+/// volatile/durable state, metadata, open file descriptions and crash replay.
+priv shareable service Cut {
+    fn reset(n: u64)
+    fn step() fails { std.sys.IoError }
+    fn count() -> u64
+}
+
+@derive(Copy)
+priv struct Counter { target: u64, n: u64 }
+
+priv layer Counting: Cut {
+    let c: std.sync.Shared<std.sync.Mutex<Counter>> = std.sync.Shared.new_mutex<Counter>(Counter { target: 0, n: 0 })
+    fn reset(n: u64) {
+        c.with_mutex(|mut x: Counter| { x = Counter { target: n, n: 0 } })
+    }
+    fn step() fails { std.sys.IoError } {
+        let stop = c.with_mutex(|mut x: Counter| -> bool { x.n += 1; x.n == x.target })
+        if stop { fail std.sys.io(.Other { code: 5 }, "injected") }
+    }
+    fn count() -> u64 { c.with_mutex(|mut x: Counter| -> u64 { x.n }) }
+}
+
+priv layer FaultFs: std.sys.Fs needs { std.sys.Fs, Cut } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.open(path, how)?
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn lock(fd: std.os.Fd, how: std.os.FlockMode) fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.lock(fd, how)?
+    }
+    fn size(fd: std.os.Fd) -> u64 fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.size(fd)?
+    }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.stat_fd(fd)?
+    }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.write_at(fd, at, bytes)?
+    }
+    fn sync(fd: std.os.Fd, how: std.os.SyncMode) fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.sync(fd, how)?
+    }
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        std.sys.Fs.close(move fd)?
+        Cut.step()?
+    }
+    fn link_os(src: std.path.OsPath, dst: std.path.OsPath) fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.link_os(src, dst)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        Cut.step()?
+        std.sys.Fs.remove(path)?
+    }
+    ..
+}
+
+priv layer ShortFs: std.sys.Fs needs { std.sys.Fs } {
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        std.sys.Fs.read_at(fd, at, std.num.min(3u64, len), mut into)?
+    }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        std.sys.Fs.write_at(fd, at, bytes[0..std.num.min(7u64, bytes.len)])?
+    }
+    ..
+}
+
+priv fn workload(mut ack: u64) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    initialize("/log", [0u8; 16], true)?
+    let fd = std.sys.Fs.open("/log", .ReadWrite)?
+    defer std.sys.Fs.close(move fd)?
+    let size = lock_file(fd, true)?
+    let idx = scan(fd, size, test_seed(), OpenOptions { durable: true })?
+    let b = std.bytes.Bytes.new()
+    ack = put(fd, mut idx, mut b, "k", "{\"x\":1.2300}")?
+    ack = put(fd, mut idx, mut b, "k", "{\"x\":2}")?
+    ack = remove_doc(fd, mut idx, mut b, "k")?
+    let (n, _) = restore(fd, mut idx, mut b, "k", 1)?
+    ack = n
+}
+
+priv fn reopen(recovery: bool) -> Index needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let fd = std.sys.Fs.open("/log", .Read)?
+    defer std.sys.Fs.close(move fd)?
+    scan(fd, lock_file(fd, false)?, test_seed(), OpenOptions { durable: true, recovery })?
+}
+
+priv fn confirmed(ack: u64) -> bool needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    // Independent wire.py + BloodDBOracle vector, cross-checked in test_cli.py.
+    let golden = std.bytes.Bytes.new()
+    let _ = golden.push_hex_decoded("424c44420d0a1a0a010040000000000001000000000000000000000000000000000000000000000000000000000000000000000000000000000000000c37cb1b") ?? 0
+    let _ = golden.push_hex_decoded("524543310100000001000000000000000000000000000000010000000c00000039000000afeb989f6b7b2278223a312e323330307da60b9854") ?? 0
+    let _ = golden.push_hex_decoded("524543310100000002000000000000004000000000000000010000000700000034000000e18ed5586b7b2278223a327d358a6597") ?? 0
+    let _ = golden.push_hex_decoded("52454331020000000300000000000000790000000000000001000000000000002d0000000e14bb826b6c4e3dbd") ?? 0
+    let _ = golden.push_hex_decoded("52454331010000000400000000000000ad00000000000000010000000c00000039000000741fc0c16b7b2278223a312e323330307da60b9854") ?? 0
+    let ends: [u64; 5] = [64, 121, 173, 218, 275]
+    let end = ends[ack]
+    let actual = std.sys.Fs.read("/log")?
+    if actual.len() < end || !actual.view_of()[0..end].eq(golden.view_of()[0..end]) { return false }
+    // A crash can land the new length but none of the appended data.
+    // 40 or more zero bytes form a bad complete header. Conservatively reject.
+    if actual.len() - end >= RECORD_HEADER && actual[end] == 0 {
+        for byte in actual.view_of()[end..actual.len()] { if byte != 0 { return false } }
+        return try { let _ = reopen(true)?; false } catch {
+            Error { code, .. } => code == "ERR_CORRUPT"
+            _ => ?
+        }
+    }
+    let idx = reopen(true)?
+    if idx.latest == 0 { return ack == 0 }
+    if idx.latest < ack || idx.latest > std.num.min(4u64, ack + 1) { return false }
+    let fd = std.sys.Fs.open("/log", .Read)?
+    defer std.sys.Fs.close(move fd)?
+    let chain = history(fd, idx, "k")?
+    if chain.len() != idx.latest { return false }
+    let w = window()
+    for i in 0..ack {
+        let item = chain[chain.len() - 1 - i]
+        let row = read_row(fd, mut w, item.offset, idx.end, false)?
+        if row.h.rev != i + 1 || row.h.deleted != (i == 2) { return false }
+        let expected = match i { 1 => "{\"x\":2}", 2 => "", _ => "{\"x\":1.2300}" }
+        if !payload(w, row).eq(expected) { return false }
+    }
+    true
+}
+
+priv fn run_cut(cut: u64, seed: u64) -> u64 needs { std.sys.Fs, std.sim.Disk, Cut } fails { Error, std.sys.IoError } {
+    let ack: u64 = 0
+    Cut.reset(cut)
+    let failed = provide { FaultFs } {
+        try { workload(mut ack)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+    }
+    assert failed == (cut != 0)
+    if cut == 0 { assert ack == 4 }
+    std.sim.Disk.crash(seed)
+    if cut == 0 || cut > 6 { assert confirmed(ack)? }
+    else { assert ack == 0 }
+    Cut.count()
+}
+
+test "F3 F7 F10 F12 sweep every Fs boundary and reboot at 16 seeds" {
+    let n = provide { std.sim.SimDisk, std.sys.SimFs, Counting } { run_cut(0, 0)? }
+    assert n == 26
+    for cut in 1..=n {
+        for seed in 0..16u64 {
+            provide { std.sim.SimDisk, std.sys.SimFs, Counting } { let _ = run_cut(cut, seed)? }
+        }
+    }
+}
+
+test "F4 F5 successful short reads and writes complete the same workload" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let ack: u64 = 0
+        provide { ShortFs } { workload(mut ack)? }
+        assert ack == 4
+        std.sim.Disk.crash(1)
+        assert confirmed(ack)?
+    }
+}
+
+priv layer NoSpace: std.sys.Fs needs { std.sys.Fs } {
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        if at != 0 && at != 121 { fail std.sys.io(.Other { code: 28 }, "no space") }
+        std.sys.Fs.write_at(fd, at, bytes[0..std.num.min(7u64, bytes.len)])?
+    }
+    ..
+}
+
+priv layer SyncError: std.sys.Fs needs { std.sys.Fs } {
+    fn sync(_fd: std.os.Fd, _how: std.os.SyncMode) fails { std.sys.IoError } {
+        fail std.sys.io(.Other { code: 5 }, "sync")
+    }
+    ..
+}
+
+priv fn failed_update(sync: bool) -> bool needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    initialize("/log", [0u8; 16], true)?
+    let fd = std.sys.Fs.open("/log", .ReadWrite)?
+    defer std.sys.Fs.close(move fd)?
+    let idx = empty_index(test_seed(), true)
+    let b = std.bytes.Bytes.new()
+    let _ = put(fd, mut idx, mut b, "k", "{\"x\":1.2300}")?
+    let failed = try {
+        if sync {
+            provide { SyncError } { let _ = put(fd, mut idx, mut b, "k", "{\"x\":2}")? }
+        } else {
+            provide { NoSpace } { let _ = put(fd, mut idx, mut b, "k", "{\"x\":2}")? }
+        }
+        false
+    } catch { std.sys.IoError { .. } => true, _ => ? }
+    if !failed || !idx.degraded || idx.latest != 1 || idx.end != 121 || head(idx, "k").rev != 1 {
+        return false
+    }
+    try { let _ = put(fd, mut idx, mut b, "k", "{}")?; false }
+    catch { Error { code, .. } => code == "ERR_IO", _ => ? }
+}
+
+test "F3 F12 sync error poisons the handle and reboot retains the committed record" {
+    for seed in 0..32u64 {
+        provide { std.sim.SimDisk, std.sys.SimFs } {
+            assert failed_update(true)?
+            std.sim.Disk.crash(seed)
+            assert confirmed(1)?
+        }
+    }
+}
+
+priv fn copy_prefix() needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let source = std.sys.Fs.open("/log", .Read)?
+    defer std.sys.Fs.close(move source)?
+    let idx = scan(source, lock_file(source, false)?, test_seed(), OpenOptions { durable: true, recovery: true })?
+    recover_to(source, "/copy", idx)?
+}
+
+test "F6 F11 partial writes and failed recovery leave input untouched" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        assert failed_update(false)?
+        let initial = std.sys.Fs.read("/log")?
+        assert initial.len() == 128
+        let torn = try { let _ = reopen(false)?; false } catch {
+            Error { code, .. } => code == "ERR_TORN_TAIL"
+            _ => ?
+        }
+        assert torn
+        let failed = provide { NoSpace } {
+            try { copy_prefix()?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        }
+        assert failed
+        assert !std.sys.Fs.exists("/copy")?
+        assert std.sys.Fs.read("/log")? == initial
+        copy_prefix()?
+        assert std.sys.Fs.read("/log")? == initial
+        std.sim.Disk.crash(5)
+        assert std.sys.Fs.read("/copy")?.view_of().eq(initial.view_of()[0..121])
+    }
+}
+
+test "F7 incomplete file header cannot become a usable log" {
+    provide { std.sys.MemFs } {
+        let failed = provide { NoSpace } {
+            try { initialize("/log", [0u8; 16], true)?; false }
+            catch { std.sys.IoError { .. } => true, _ => ? }
+        }
+        assert failed
+        let corrupt = try { let _ = reopen(true)?; false }
+            catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+        assert corrupt
+    }
+}

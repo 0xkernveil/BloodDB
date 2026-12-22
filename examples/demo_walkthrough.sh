@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# BloodDB Planned CLI Demo Walkthrough (Post-Release G2 Template)
-#
-# NOTE: Do NOT execute before Stage C produces a compiled `blooddb` binary.
-# Demonstrates dynamic revision capture (never hardcoding `--rev 1` after import).
+# Demo with synthetic data. Never overwrite an existing user database.
 
 set -euo pipefail
 
 BLOODDB="${BLOODDB_BIN:-./build/blooddb}"
-DB_FILE="${1:-/tmp/blooddb_demo.bdb}"
+if [ "$#" -gt 0 ]; then
+  DB_FILE=$1
+else
+  TEMP_DIR=$(mktemp -d)
+  trap 'rm -f "$TEMP_DIR/demo.bdb"; rmdir "$TEMP_DIR"' EXIT
+  DB_FILE="$TEMP_DIR/demo.bdb"
+fi
 FIXTURE="tests/fixtures/tiny_events.jsonl"
 
 if [ ! -x "$BLOODDB" ]; then
-  echo "BloodDB binary not built yet at: $BLOODDB (awaiting Blood compiler release / Stage C)" >&2
+  echo "Build BloodDB first with make build" >&2
   exit 1
 fi
-
-rm -f "$DB_FILE"
 
 echo "1) Initialize database"
 "$BLOODDB" init "$DB_FILE"

@@ -1,0 +1,121 @@
+namespace blooddb
+
+pub const MAX_DOC: u64 = 16777216
+pub const MAX_ID: u64 = 256
+pub const FILE_HEADER: u64 = 64
+pub const RECORD_HEADER: u64 = 40
+priv const MAGIC: str = "BLDB\r\n\x1a\n"
+
+pub struct Error {
+    code: str
+    line: u64 = 0
+    imported: u64 = 0
+}
+
+pub fn err(code: str) -> Error { Error { code: code.clone() } }
+
+@derive(Copy)
+pub struct Frame {
+    rev: u64
+    prev: u64
+    size: u64
+    id_len: u64
+    deleted: bool
+}
+
+priv fn seal(mut b: std.bytes.Bytes) {
+    let crc = std.hash.crc32c(b)
+    b.push_u32_le(crc)
+}
+
+pub fn file_header(uuid: [u8]) -> std.bytes.Bytes fails { Error } {
+    if uuid.len != 16 { fail err("ERR_INTERNAL") }
+    let b = std.bytes.Bytes.with_capacity(FILE_HEADER)
+    b.push_str(MAGIC)
+    b.push_u16_le(1)
+    b.push_u16_le(64)
+    b.push_u32_le(0)
+    b.push_byte(1)
+    b.push_bytes(uuid)
+    b.resize(60, 0)
+    seal(mut b)
+    b
+}
+
+priv fn zero(bytes: [u8]) -> bool {
+    for v in bytes { if v != 0 { return false } }
+    true
+}
+
+pub fn check_file(bytes: [u8]) fails { Error } {
+    if bytes.len < FILE_HEADER || !bytes[0..8].eq(MAGIC) ||
+        std.hash.crc32c(bytes[0..60]) != std.bytes.load_u32_le(bytes, 60) {
+        fail err("ERR_CORRUPT")
+    }
+    if std.bytes.load_u16_le(bytes, 8) != 1 || std.bytes.load_u16_le(bytes, 10) != 64 ||
+        std.bytes.load_u32_le(bytes, 12) != 0 || bytes[16] != 1 || !zero(bytes[33..60]) {
+        fail err("ERR_UNSUPPORTED_VERSION")
+    }
+}
+
+pub fn check_id(id: str) fails { Error } {
+    if id.len() > MAX_ID { fail err("ERR_LIMIT_EXCEEDED") }
+    if id.is_empty() || id.contains("\x00") || id.contains("\r") || id.contains("\n") {
+        fail err("ERR_INVALID_ID")
+    }
+}
+
+/// Empty payload is the v0 tombstone. JSON validation is a caller responsibility.
+pub fn encode_frame(mut b: std.bytes.Bytes, rev: u64, prev: u64, id: str, payload: [u8]) fails { Error } {
+    check_id(id)?
+    if payload.len > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    if payload.len == 1 || rev == 0 { fail err("ERR_INTERNAL") }
+    b.clear()
+    b.push_str("REC1")
+    b.push_byte(if payload.len == 0 { 2 } else { 1 })
+    b.push_byte(0)
+    b.push_u16_le(0)
+    b.push_u64_le(rev)
+    b.push_u64_le(prev)
+    b.push_u32_le(id.len().to_u32())
+    b.push_u32_le(payload.len.to_u32())
+    b.push_u32_le((44 + id.len() + payload.len).to_u32())
+    seal(mut b)
+    b.push_str(id)
+    b.push_bytes(payload)
+    seal(mut b)
+}
+
+/// remaining counts the file bytes at this offset, not just the current read window.
+pub fn decode_header(b: [u8], remaining: u64) -> Frame fails { Error } {
+    if remaining < RECORD_HEADER {
+        if b.len < remaining || remaining == 0 { fail err("ERR_CORRUPT") }
+        let n = std.num.min(remaining, 4)
+        if b[0..n].eq(b"REC1"[0..n]) || zero(b[0..remaining]) { fail err("ERR_TORN_TAIL") }
+        fail err("ERR_CORRUPT")
+    }
+    if b.len < RECORD_HEADER || !b[0..4].eq("REC1") ||
+        std.hash.crc32c(b[0..36]) != std.bytes.load_u32_le(b, 36) {
+        fail err("ERR_CORRUPT")
+    }
+    if !zero(b[5..8]) || b[4] == 3 || b[4] == 4 { fail err("ERR_UNSUPPORTED_VERSION") }
+    if b[4] != 1 && b[4] != 2 { fail err("ERR_CORRUPT") }
+    let id_len = std.bytes.load_u32_le(b, 24).to_u64()
+    let len = std.bytes.load_u32_le(b, 28).to_u64()
+    let size = std.bytes.load_u32_le(b, 32).to_u64()
+    let deleted = b[4] == 2
+    if id_len < 1 || id_len > MAX_ID || len > MAX_DOC || size != 44 + id_len + len ||
+        (deleted && len != 0) || (!deleted && len < 2) { fail err("ERR_CORRUPT") }
+    if size > remaining { fail err("ERR_TORN_TAIL") }
+    Frame { rev: std.bytes.load_u64_le(b, 8), prev: std.bytes.load_u64_le(b, 16), size, id_len, deleted }
+}
+
+pub fn decode_body(b: [u8], h: Frame) -> str fails { Error } {
+    if h.id_len > MAX_ID || h.size < 44 + h.id_len || b.len < h.size ||
+        std.hash.crc32c(b[0..h.size - 4]) != std.bytes.load_u32_le(b, h.size - 4) {
+        fail err("ERR_CORRUPT")
+    }
+    let id = std.text.from_utf8_slice(b[40..40 + h.id_len]) ?? ""
+    check_id(id) catch { Error { .. } => fail err("ERR_CORRUPT") }
+    id
+}
