@@ -1,0 +1,30 @@
+blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)
+ok listed=0 picked=4 executed=2 passed=4 failed=0 skipped=0 refused=0 cached=2
+ok: built probes.main -> <temporary>/probes
+<temporary>/probes:
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)
+exe_bytes 350963
+first_ns 170668333 median_warm_ns 2003687.0
+file rss_bytes 1769472
+lock contention and release ok
+empty rss_bytes 1458176
+maps rss_bytes 13631488 pass=0 build_ns=2294375 lookup_ns=566667
+pass=1 build_ns=2142917 lookup_ns=560958
+pass=2 build_ns=2156917 lookup_ns=561666
+scan rss_bytes 8617984 scan_ns=12806583 checksum=214749035884720
+vectors rss_bytes 32407552 cosine_ns=4109250 total=7582.96
+hash rss_bytes 11730944 crc_ns=1447709 sha_ns=3442416 blake_ns=2931667 check=789225954/165/174
+borrow rss_bytes 4849664 size=4096 borrow_ns=750 clone_ns=48958 total=34816
+size=1048576 borrow_ns=750 clone_ns=14443167 total=34816
+cursor accepts edge_cases [1, 2, 3, 4, 5]
+cursor accepts corrupt_inputs [2, 3, 4, 5, 6, 8]
+cursor accepts extras ['duplicate', 'overflow', 'surrogate', 'depth65']
+ok: check
+C06 [check] rejected type_mismatch: expected `probe.Offset`, found `u64`; the checker cannot prove this value is in 0..=4095 on this path: guard it first (`if v <= 4095 { .. }`, with `v` the value) or construct it with `probe.Offset(x)`, which checks the rule and traps, or `probe.Offset.check(x)`, which answers an `Option` (probe.bad) at src/main.blood:5:32 (expr 0)
+C07 [check] rejected service_wiring: this call needs `std.sys.Fs`, which the enclosing definition does not hold — write `needs { std.sys.Fs }` on it, or provide it at the root (probe.bad) at src/main.blood:4:24 (expr 1)
+C21 [access] rejected use_after_move: use of moved value `t` (moved at expr 5) — `.clone()` `t` before moving it (probe:probe.bad) at src/main.blood:4:72 (expr 8)
+C22 [access] rejected linear_not_consumed: linear value `t` must be consumed before scope exit; a `linear` value must be consumed exactly once: pass it on to the function that consumes it (`close(move x)`, `send(move x)`), or return it (probe:probe.bad) at src/main.blood:4:24 (expr 1)
+C22-early [access] rejected linear_not_consumed: linear value `t` must be consumed before scope exit (probe:probe.bad) at src/main.blood:4:85 (expr 7)
+C23 [check] rejected cannot_mutate_immutable_borrow: this parameter is a read borrow, so it cannot be written through: declare it `mut` in the signature (`mut x: T`) and pass `mut x` at every call site, or mutate an owned `x.clone()` (probe.bad) at src/main.blood:5:27 (expr 2)
+C24 [access] rejected view_escapes: borrowed view (borrowed at expr 7) (probe:probe.bad) at src/main.blood:4:74 (expr 7)
+C25 [check] rejected contract_violation_static: the checker proved a `requires` or `ensures` law broken here: tighten the law, or make the call satisfy it (probe.bad) at src/main.blood:5:35 (expr 0)
