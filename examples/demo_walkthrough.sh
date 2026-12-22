@@ -4,13 +4,13 @@
 set -euo pipefail
 
 BLOODDB="${BLOODDB_BIN:-./build/blooddb}"
-if [ "$#" -gt 0 ]; then
-  DB_FILE=$1
-else
-  TEMP_DIR=$(mktemp -d)
-  trap 'rm -f "$TEMP_DIR/demo.bdb"; rmdir "$TEMP_DIR"' EXIT
-  DB_FILE="$TEMP_DIR/demo.bdb"
-fi
+TEMP_DIR=$(mktemp -d)
+cleanup_demo() {
+  rm -f "$TEMP_DIR/demo.bdb" "$TEMP_DIR/before.bdb" "$TEMP_DIR/torn.bdb" "$TEMP_DIR/recovered.bdb"
+  rmdir "$TEMP_DIR"
+}
+trap cleanup_demo EXIT
+DB_FILE=${1-"$TEMP_DIR/demo.bdb"}
 FIXTURE="tests/fixtures/tiny_events.jsonl"
 
 if [ ! -x "$BLOODDB" ]; then
@@ -38,11 +38,29 @@ echo "5) Inspect full history"
 echo "6) Time-travel read at REV1=$REV1"
 "$BLOODDB" get "$DB_FILE" task-42 --rev "$REV1"
 
+cp "$DB_FILE" "$TEMP_DIR/before.bdb"
 echo "7) Non-destructive restore back to REV1=$REV1"
 "$BLOODDB" restore "$DB_FILE" task-42 --rev "$REV1"
 
 echo "8) Confirm history preserved all 3 revisions"
 "$BLOODDB" history "$DB_FILE" task-42
 
-echo "9) Export current live state to JSONL"
+echo "9) Read the intermediate and current values in a single batch"
+"$BLOODDB" batch "$DB_FILE" <<JSONL
+{"op":"get","id":"task-42","rev":$REV2}
+{"op":"get","id":"task-42"}
+JSONL
+
+echo "10) Recover a disposable copy with the last byte missing"
+python3 - "$DB_FILE" "$TEMP_DIR/torn.bdb" <<'PY'
+from pathlib import Path
+import sys
+source, torn = map(Path, sys.argv[1:])
+torn.write_bytes(source.read_bytes()[:-1])
+PY
+"$BLOODDB" recover "$TEMP_DIR/torn.bdb" --output "$TEMP_DIR/recovered.bdb"
+cmp "$TEMP_DIR/before.bdb" "$TEMP_DIR/recovered.bdb"
+echo "    Recovered the exact file through revision $REV2"
+
+echo "11) Export the original database with the restore still present"
 "$BLOODDB" export "$DB_FILE" --format jsonl

@@ -203,6 +203,40 @@ class NativeTests(unittest.TestCase):
             self.assertIn(b"1.2300", data)
         self.call("delete", self.db, "x")
 
+    def test_utf8_identity_order_and_local_paths(self):
+        # The filesystem may normalize filenames. IDs inside the log are byte-exact.
+        directory = self.dir / "тест с пробелом"
+        directory.mkdir()
+        db = directory / "журнал.bdb"
+        self.call("init", db)
+        keys = ["я", "é", "e\u0301", "a", " A ", "🚀", "ё", "Z", "таб\t"]
+        ops = [dict(op="put", id=k, doc={"ключ": k}) for k in keys]
+        ops.append(dict(op="delete", id="a"))
+        stream = "".join(json.dumps(x, ensure_ascii=False)+"\n" for x in ops).encode()
+        out = self.call("--durability", "buffered", "batch", db, data=stream)
+        self.assertEqual([json.loads(r)["rev"] for r in out.splitlines()], list(range(1, len(ops)+1)))
+        live = list(map(json.loads, self.call("export", db, "--format", "jsonl").splitlines()))
+        expected = sorted((k for k in keys if k != "a"), key=lambda k: k.encode("utf-8"))
+        self.assertEqual([r["id"] for r in live], expected)
+        self.assertEqual([r["doc"]["ключ"] for r in live], expected)
+        all_rows = self.call("export", db, "--format", "jsonl", "--all-revisions")
+        self.assertEqual([json.loads(r)["id"] for r in all_rows.splitlines()], keys + ["a"])
+
+    def test_database_symlinks_and_output_aliases(self):
+        original = self.db.read_bytes()
+        alias = self.dir / "alias"
+        alias.symlink_to(self.db)
+        self.call("get", alias, "k", error="ERR_IO", rc=1)
+        self.call("put", alias, "k", "{}", error="ERR_IO", rc=1)
+        hardlink = self.dir / "same-file"
+        os.link(self.db, hardlink)
+        self.call("import", self.db, hardlink, "--id-field", "id", error="ERR_INVALID_ARG", rc=2)
+        for out in (alias, hardlink, self.db):
+            self.call("recover", self.db, "--output", out, error="ERR_ALREADY_EXISTS", rc=2)
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual(hardlink.read_bytes(), original)
+        self.assertEqual(self.db.read_bytes(), original)
+
     def test_batch_depth_envelope_and_recovery(self):
         def envelope(raw, tail=b'"op":"put","id":"doc"'):
             return b'{"doc": \t' + raw + b'  , ' + tail + b'}\n'
