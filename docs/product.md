@@ -1,7 +1,6 @@
 # BloodDB Product Specification
 
-**Version:** 0.1 (Pre-Release Stage A)  
-**Date:** 2026-12-13  
+**v0.1 experimental** · 2026-12-23 · Local Mac build
 
 ## 1. Product Vision
 
@@ -18,7 +17,7 @@ Primary user: an individual developer who already stores structured JSON/JSONL d
 |---|---|---|
 | Local CLI / desktop app state | Manual JSON files lack audit trails, corruption checks, and fast ID lookup | Single `.bdb` file with `put`, `get`, `history`, `restore` |
 | Development & test fixtures | Destructive mutations force manual backup/restore of test state | Read any document at `--rev N`; non-destructive `restore` |
-| Event / log corpora (JSONL) | Repeated linear scans over large JSONL files | Streaming `import`, primary-key lookup, deterministic `export` |
+| Event / log corpora (JSONL) | Repeated linear scans over large JSONL files | Streaming `import`, one open `batch` session for repeated primary-key lookups, deterministic `export` |
 | AI agents & local automation | Persisting tool outputs & configs safely with rollback | Deterministic monotonic revisions + strict JSON stdout CLI |
 
 ## 3. Scope Boundaries
@@ -30,7 +29,7 @@ Primary user: an individual developer who already stores structured JSON/JSONL d
 - Append-only binary log with monotonic 1-based global revisions, header-protected `header_crc32c`, and full-frame `frame_crc32c`.
 - Derived primary index (`doc_id -> {latest_rev, offset, deleted}`) rebuilt from the log on open, with end-to-end CLI latency, open time, and isolated peak RSS measured.
 - Conservative format/bounds validation (`TORN_TAIL` strictly for physically incomplete trailing frames; bad CRC on complete frame is always `ERR_CORRUPT`).
-- Single local file, single writer process; honest `buffered` vs `durable` modes (contingent on Stage B verification).
+- Single local file, single writer process; honest `buffered` vs `durable` modes (Stable per record by default on the tested Mac).
 - Deterministic CLI (JSON/JSONL stdout, diagnostics on stderr, stable exit codes), conformance tests, `FaultFs` DST tests, and reproducible benchmarks.
 
 ### P1 — Post-P0 Extensions (Only After P0 Is Solid & Verified)
@@ -59,3 +58,5 @@ Primary user: an individual developer who already stores structured JSON/JSONL d
 | **G2 — Useful Prototype** | Blood P0 CLI implements full vertical slice, passes `reference/conformance.py --target cli`, recovery tests, and resource-limit tests. |
 | **G3 — Credible Differentiation** | Honest apples-to-apples benchmarks against SQLite (TEXT & JSONB) and JSONL demonstrate concrete ergonomic, safety, or performance differentiation. |
 | **G4 — Public Alpha** | README, limitations, security model, reproducible benchmark artifacts, license choice, demo walkthrough, and explicit owner release approval. |
+
+G0, G1 and G2 have local evidence. See [compiler limitations](../research/blood-capabilities.md) and [fault coverage](durability.md). The [G3 measurements](../benchmarks/results/native_summary.md) separate repeated operations from the cost of starting a new process. The implementation is private. G4 remains pending owner review.

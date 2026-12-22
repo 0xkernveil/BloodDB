@@ -17,7 +17,7 @@ benchmarks/tmp/
 *.db-wal
 *.db-shm
 
-# Build artifacts (future Blood compiler outputs)
+# Build artifacts and checkout-local toolchain
 build/
 target/
 dist/

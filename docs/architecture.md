@@ -1,57 +1,40 @@
-# BloodDB Architecture
+# BloodDB v0.1 architecture
 
-**Status:** Stage A Architecture Design (Hardened Post-Audit; exact Blood syntax deferred to Stage B)  
+The [Path C decision](decisions/ADR-006-embedded-versioned-evolution-path-c.md) separates an append-only value log, a derived index and document semantics. The first implementation is a local CLI on macOS arm64. It accepts JSON objects only.
 
-## 1. Layered Design
+## Boundaries
 
-```mermaid
-flowchart TD
-  CLI["CLI, Batch & JSONL Adapter"] --> API["Document API (put/get/history/delete/restore/recover)"]
-  API --> VAL["Validation & Revision Semantics"]
-  VAL --> IDX["Derived Primary Index (in-memory)"]
-  VAL --> STORE["Append-Only Storage Engine"]
-  IDX --> STORE
-  STORE --> CODEC["Pure Record Codec & CRC32C (No I/O)"]
-  STORE --> IO["File I/O Boundary (Fs / Clock Effects)"]
-  IO --> DATA[("Local .bdb File")]
-  DATA --> REC["Open-Time Verification & Non-Destructive Recovery"]
-  REC --> IDX
-```
+| Module | Responsibility |
+|---|---|
+| [codec](../src/codec.blood) | Pure v0 framing, little-endian fields, ID checks, header CRC32C and frame CRC32C. |
+| [document](../src/document.blood) | Pure JSON parsing, decoded key uniqueness, depth and number limits. Receives a random map key from the caller. |
+| [storage](../src/storage.blood) | Exact offset I/O, bounded read windows, replay, append and sync. Receives a mandatory value validator from the API when scanning. |
+| [files](../src/files.blood) | Exclusive creation, locks and publication of recovery output. |
+| [index](../src/index.blood) | Rebuildable keyed map of ID to latest revision, offset and tombstone flag. Also tracks the global revision and verified end. |
+| [api](../src/api.blood) | JSON validation policy, latest and historical lookup, delete, history and restore. |
+| [main](../src/main.blood), [streams](../src/streams.blood), [output](../src/output.blood) | CLI arguments, input framing, JSONL envelopes, diagnostics and output. |
 
-## 2. Layer Responsibilities & Boundaries
+The file boundary uses Blood's `std.sys.Fs` service. [Fault tests](../src/fault_tests.blood) replace the service while calling the production functions. The CLI declares no network or clock capability. The separate benchmark entry point adds a clock.
 
-| Layer | Responsibility | Effect / Purity Boundary |
-|---|---|---|
-| **1. Codec (`codec`)** | Encode/decode 64B file header and 40B-header records; little-endian framing; `header_crc32c` + `frame_crc32c`; strict JSON/UTF-8/depth/numeric validation on raw bytes. | **Strictly pure.** Zero filesystem, clock, network, or environment effects. |
-| **2. Storage (`storage`)** | Open/create `.bdb` file; append validated frames; random offset read; sync policy (`buffered` vs `durable`); conservative `TORN_TAIL` vs `ERR_CORRUPT` detection; `recover --output`. | **All file I/O lives here** behind Blood's `Fs` boundary (`ADR-004`), enabling deterministic `FaultFs` simulation testing. |
-| **3. Derived Index (`index`)** | In-memory map `doc_id -> IndexEntry { latest_rev: u64, latest_offset: u64, deleted: bool }`, plus `last_rev` and `valid_end_offset`. | **Derived state only.** Deterministically rebuildable from the valid log prefix on open. |
-| **4. Document API (`api`)** | Enforces `docs/semantics.md`: ID/JSON validation, `prev_offset` chaining, monotonic revisions, `get(id, rev)` walk, `history(id)`, tombstone `delete`, byte-exact `restore`, `recover`. | Independent of CLI parsing/formatting; directly reusable by `batch` mode and future library bindings. |
-| **5. CLI & Adapters (`cli`)** | Subcommand parsing, `put --stdin` / `--file`, JSONL streaming `import`/`export`, persistent-handle `batch` mode, JSON stdout, structured stderr, stable exit codes. | Thin shell around Document API; zero wire-format knowledge. |
+## Opening the file
 
-## 3. Open-Time Scaling & The CLI Invocation Cliff (Honest Engineering Analysis)
+The CLI opens a regular file, takes a nonblocking advisory lock and reads the file size under that lock. The 64-byte header is checked first. Sequential reads prefetch up to 256 KiB for ordinary records. If a checked frame is larger than the window, the reader loads that frame in full. An untrusted length cannot cause an arbitrary seek or allocation before the header checksum and size checks.
 
-In P0, opening a `.bdb` file scans the log sequentially (`O(S)` where `S` is total file bytes) to validate frames and rebuild the derived primary index:
-- **Known Architectural Risk:** Invoking independent CLI commands (`blooddb get db id`, `blooddb put db id ...`) repeatedly on a growing 100 MiB+ database repeats the `O(S)` full-file scan on every process invocation (1,000 separate `get` invocations on a 43 MiB log would scan ~43 GiB total!).
-- **P0 Mitigation (`blooddb batch <db>`):** P0 ships a streaming stdin/stdout `batch` mode (no daemon, no sockets, no network) that opens `<db>` **once** and serves a stream of JSONL operations at true O(1) lookup / O(1) append cost per operation.
-- **Mandatory Measurement:** End-to-end CLI invocation latency (`process start -> open -> op -> stdout -> exit`) MUST be benchmarked at 1, 10, 100, and 1000 MiB in Stage C.
-- **P1 Resolution (Persisted Index Checkpoint):** Driven by those measurements, P1 adds a persisted index checkpoint bound to `database_uuid` + `valid_end_offset` + checksum, explicitly separating **fast-open mode** (trusting verified checkpoint + scanning only new tail) from full **`verify` mode** (re-verifying every historical byte/CRC).
+Every record must have the next global revision and point to the exact previous head of its ID. Replay verifies the full-frame checksum, ID and every historical payload, even if a later record hides it. A first or repeated tombstone is invalid. The index contains no document bodies. A new random SipHash key is used on every open.
 
-## 4. Write & Read Paths
+Opening costs O(S) for S bytes of history. A new CLI process pays this cost for each operation. `batch` holds the lock and index across requests. See [measurements](../benchmarks/results/native_summary.md) for the individual costs. A persisted index and an explicit choice between fast open and full verification are planned for v0.2.
 
-### Write Path (`put` / `delete` / `restore`)
-1. Validate raw UTF-8 inputs (`id`, JSON object, depth, numeric bounds, no duplicate keys) without lossy re-serialization.
-2. Refuse immediately if database opened with `TORN_TAIL` (user must run `blooddb recover <src> --output <dst>` first).
-3. Resolve `prev_offset = index[id].latest_offset` (or `0` if new ID); allocate `rev = last_rev + 1` (checked against `u64::MAX`).
-4. Encode 40B header (`header_crc32c`) + raw `id_bytes` + raw `payload_bytes` + `frame_crc32c` via pure `codec`.
-5. Append frame via `storage` (retrying short writes until complete) and apply sync mode (`buffered` or `durable`).
-6. **Only after write/sync succeeds**, update `index[id]`, `last_rev`, and `valid_end_offset`.
+## Writes and reads
 
-### Read Path (`get`, `get --rev`, `history`)
-- `get(id)`: O(1) lookup in `index[id]` → seek to `latest_offset` → decode & verify `header_crc32c` and `frame_crc32c` → emit raw validated JSON payload.
-- `get(id, rev)`: O(1) lookup → walk `prev_offset` chain backward (`O(k)` for document's `k` revisions) checking strict monotonic decrease of offset/revision and matching `id`.
-- `history(id)`: O(1) lookup → walk `prev_offset` chain to `0` → reverse to chronological order.
+1. Validate the ID and input. For restore, resolve a live version at the requested global revision.
+2. Frame the bytes with the next revision and the head offset for that key. An empty payload denotes deletion. A restore appends the original bytes as a new put.
+3. Write at the verified logical end, retry short writes and apply the configured sync policy. The handle is marked degraded until this sequence and the index update succeed.
+4. Only then acknowledge the operation. Failed writes and syncs end the command. An unacknowledged frame may be visible on a subsequent open.
 
-## 5. Memory Scaling Honesty
+Latest lookup starts with an expected O(1) map operation, then reads and verifies the frame. Historical lookup walks backward at most k records for an ID with k revisions. Both revisions and offsets must decrease and all IDs must match. History first collects those k offsets, then streams rows in ascending order. Live export sorts the unique IDs by UTF-8 bytes. Full export walks the log in revision order.
 
-- Primary index RAM scales as **O(number of unique document IDs)**. Peak RSS is **not** constant `≤ 64 MiB` across arbitrary unique-key counts; bounded-memory claims apply strictly to streaming operations without unbounded resident indexes.
-- Every benchmark reports isolated per-process peak RSS.
+## Memory and growth
+
+RAM scales with the number and length of distinct IDs, including deleted IDs. A document can also require the input buffer, frame buffer, decoded key sets and output buffer. Full history for a single key needs O(k) temporary offsets. Live export needs a sorted key list. Input limits bound individual records, while the database and total RAM usage can keep growing. There is no compaction in v0.1.
+
+See the [format](file-format.md), [operation contract](semantics.md) and [failure policy](durability.md).

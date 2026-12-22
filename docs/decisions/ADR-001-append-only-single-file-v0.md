@@ -1,6 +1,6 @@
 # ADR-001: Single-File Append-Only Log with Full-JSON Revisions for v0
 
-**Status:** Accepted (Format wire bytes remain `DRAFT` pending Stage B Gate `G1`)  
+**Accepted.** Wire format [locked at v0](../file-format.md) following G1.
 **Date:** 2026-12-13  
 
 ## Context

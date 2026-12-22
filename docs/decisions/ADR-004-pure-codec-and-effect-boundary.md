@@ -1,6 +1,6 @@
 # ADR-004: Pure Codec Layer Isolated from File/Clock Effects
 
-**Status:** Accepted (Static enforcement via Blood typed effects gated on Stage B `C7` & `C8`)  
+**Accepted.** Effect substitution and compile-fail cases verified in [Stage B](../../research/blood-capabilities.md).
 **Date:** 2026-12-13  
 
 ## Context

@@ -1,7 +1,6 @@
 # BloodDB Query Engine Design & Compile-Time Specialization Research
 
-**Status:** Stage A Design & Research Boundary (Compile-time metaprogramming gated on Stage B `C13`)  
-**Date:** 2026-12-13  
+**Design notes** · v0.1 implements the P0 operations below. The projection scanner and specialized queries are research proposals. B2 measures a full CLI export with Python projection. [C13](../research/blood-capabilities.md) verified derived decoding only.
 
 ---
 
@@ -14,21 +13,21 @@
 
 ---
 
-## 2. Pragmatic Day-1 Fast Path (Does NOT Require Metaprogramming)
+## 2. Proposed field projection without metaprogramming
 
 Even before evaluating Blood metaprogramming, `bjq` demonstrates a proven optimization that works for **dynamic runtime CLI queries**:
 
 - **Zero-DOM Raw Byte-Scanner Fast Path (for B2 Scan/Projection & P1 Secondary Index Build):**
   - When projecting simple top-level or dot-path scalar fields (e.g., `status`, `score`) over validated UTF-8 JSON objects stored in `.bdb`, scan raw record payload bytes directly for target keys and extract scalar slices **without allocating a full `std.json.Value` DOM tree**.
   - Fall back to the general JSON evaluator only for complex nested predicates or full-document reformatting.
-- **Why this matters:** Directly addresses our M4 baseline finding where `sqlite_jsonb` scans 100k docs in `0.100s` (`~388 MiB/s`). A DOM-allocating scanner in Blood would struggle to match `sqlite_jsonb`; a zero-DOM byte scanner gives BloodDB a credible shot at beating it cleanly!
+- Measure any prototype against the existing validated export and the same SQLite projection, with output hashes checked.
 
 ---
 
 ## 3. P0 / P1 / P2 Query Capability Progression
 
 1. **P0 (Minimal Vertical Slice):**
-   - Primary-key point lookup: `get(id)` (O(1) hash lookup + single file seek).
+   - Primary-key point lookup: `get(id)` (expected O(1) hash lookup followed by offset reads and checksum validation).
    - Point-in-time lookup: `get(id, rev)` (O(1) hash lookup + backward `prev_offset` walk).
    - Document timeline: `history(id)` (backward `prev_offset` walk reversed chronologically).
    - Deterministic scan: `export [--all-revisions]`.

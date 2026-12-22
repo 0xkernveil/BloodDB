@@ -1,8 +1,8 @@
 # AGENTS.md — BloodDB Engineering & Agent Rules
 
 ## Project Status & Role
-BloodDB is a local-first, versioned JSON document store to be implemented in **Blood** (`anomalyco/blood`).
-This repository is currently in **Stage A (pre-release preparation)** until the official Blood compiler and standard library are publicly released and verified.
+BloodDB is a local-first, versioned JSON document store implemented in **Blood** (`anomalyco/blood`).
+The private v0.1 prototype runs on macOS arm64. Stage B is recorded in [the capability audit](research/blood-capabilities.md). Both G1 decisions were GO WITH LIMITATIONS on Blood 0.0.19. See the [roadmap](docs/roadmap-and-open-questions.md) for subsequent gates.
 
 ## Non-Negotiable Engineering Rules
 

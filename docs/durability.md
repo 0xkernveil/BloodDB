@@ -1,69 +1,45 @@
-# BloodDB Durability, Crash Consistency & Deterministic Fault Testing
+# BloodDB durability and recovery
 
-**Status:** Stage A Specification (Hardened Post-Audit; OS sync & `FaultFs` gated on Stage B `C05`, `C07`, `C08`, `C18`)  
-**Date:** 2026-12-13  
+**v0.1 experimental** · macOS arm64 · Blood 0.0.19
 
----
+## Commit unit
 
-## 1. Fundamental Distinction: Append-Only != Transactional
+A put, deletion or restore appends one complete frame. Acknowledgement follows the requested write policy and index update. There is no multi-record transaction. `import` stops on an invalid line and reports its physical line number and the number already accepted. `batch` reports individual validation errors inline and can continue. A fatal storage error ends the stream.
 
-Append-only framing gives clean sequential recovery and immutable history, **not** multi-record ACID transactions:
+| Global option before the command | Acknowledgement boundary |
+|---|---|
+| `--durability durable` (default) | Full frame written, then a successful `std.sys.Fs.sync(fd, .Stable)` for that frame. Creation and recovery additionally sync the parent directory. |
+| `--durability buffered` | Full frame accepted by the OS. There is no explicit file or directory sync. A crash can lose acknowledged buffered operations. |
 
-- **P0 Commit Unit:** Exactly **one complete, checksummed record** (`put`, `delete`, or `restore`).
-- **P0 Batch Import (`import`) / `batch`:** Writes records sequentially. If interrupted or if line `K` fails validation, records `0..K-1` may already be committed. BloodDB reports the exact valid prefix count and never claims all-or-nothing batch atomicity in P0.
-- **P1 Atomic Batches:** Require an explicit multi-record transaction envelope / commit marker and dedicated crash-recovery tests before being offered.
+The mode applies to one invocation. It is not stored in the database. Using `batch` amortizes opening the file but still issues one sync per successful durable mutation.
 
----
+[Blood's Darwin implementation](https://github.com/anomalyco/blood/blob/v0.0.19/std/sys/fs/os.blood#L773-L810) tries `F_FULLFSYNC` for Stable and falls back to `fsync` on `EINVAL` or `ENOTSUP`. The service does not tell the caller which path succeeded. The [capability probes](../research/blood-capabilities.md) verified successful service calls and propagation of injected failures. There is no physical power-loss test. Storage hardware can also damage earlier sectors. For the SQLite WAL comparison, `synchronous=FULL` and `fullfsync=ON` are separate settings.
 
-## 2. Explicit Write Modes
+## Failure and reopening
 
-BloodDB separates durability semantics cleanly so users and benchmarks never confuse buffered OS writes with disk-synced commits:
+An append marks the handle degraded before writing. A failed write or sync leaves the in-memory head and revision unchanged. Subsequent use requires reopening. A write that returned `ERR_IO` can still be present, absent or incomplete on disk. A process can also lose its output pipe after a successful commit. Inspect history before retrying an ambiguous operation.
 
-| Mode | Confirmation Boundary | Crash Survival Semantics | Availability |
-|---|---|---|---|
-| `buffered` | Confirmed once bytes are written to the OS file layer (page cache). | Survives clean process exit; **may lose recently confirmed records** on sudden power loss or kernel panic. | Always available if Blood supports basic File I/O (`C03`). |
-| `durable` | Confirmed **only after** OS-level storage sync completes without error. | Aimed at preserving confirmed single-record commits across power loss within the guarantees of the underlying OS/FS/hardware. | **Gated on Stage B (`C05`).** If Blood lacks verified sync APIs, `--durability durable` MUST be disabled/unavailable — never faked. |
+Ordinary open checks the [v0 format](file-format.md), full JSON payloads, consecutive global revisions and the exact per-ID history chain. It never truncates the file. A partial trailing header must match the available magic prefix or be all zero and shorter than 40 bytes. A checked header with an incomplete body or trailer also qualifies as `ERR_TORN_TAIL`. A complete invalid header, a failed frame checksum, a revision gap or an invalid chain is `ERR_CORRUPT`, even on the last record. A shorter file ending exactly between valid frames is indistinguishable from an earlier valid database.
 
-### OS-Specific Sync Nuances (Corrected Post-Audit)
-- **macOS (APFS / arm64):**
-  - Standard POSIX `fsync()` on macOS flushes OS kernel buffers to the drive, **not** necessarily through the drive's volatile write cache. Physical platter/NVMe cache barrier requires `fcntl(fd, F_FULLFSYNC)`.
-  - **SQLite clarification (verified on SQLite 3.53.1):** Setting `PRAGMA synchronous = FULL` in WAL mode syncs the WAL on every commit, but **`PRAGMA fullfsync` is a separate setting that defaults to `0` (OFF)!** Comparing against true `F_FULLFSYNC` requires explicitly setting `PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;` and reading back both PRAGMA values.
-  - Stage B (`C05`) MUST inspect whether Blood's stdlib calls `fsync()` or `fcntl(F_FULLFSYNC)` on macOS and match benchmark categories accurately.
-- **Linux (ext4 / xfs / btrfs):** `fsync(fd)` on the data file plus `fsync(parent_dir_fd)` after initial file creation (`init`), `recover --output`, or atomic rename.
-- **Process kill vs. power loss:** Killing a process (`SIGKILL`) tests torn-write framing and replay, **not** disk write-cache durability under sudden power loss.
-- **Physical boundary caveat:** Append-only API semantics alone cannot prove that a failing storage device won't corrupt previously written sectors; checksums detect such corruption (`ERR_CORRUPT`) rather than preventing hardware faults.
+## Recovery
 
----
+```sh
+./build/blooddb recover source.bdb --output fresh.bdb
+```
 
-## 3. Recovery & Corruption Policy (P0 Must Never Brick a Database!)
+The source is opened read-only under a shared lock. Recovery accepts a clean log or an incomplete final frame. It copies bytes through the last verified frame into an exclusively created temporary sibling. It preserves the UUID and revisions. The destination appears via a same-directory hard link, which fails if the name already exists. The temporary name is then removed. Use a trusted local directory with hard-link support.
 
-1. **Normal Open:** Validate 64-byte file header, scan records sequentially from offset `64`, verifying `header_crc32c`, lengths, `frame_crc32c`, monotonic revisions, and `prev_offset` chains.
-2. **Conservative `TORN_TAIL` vs. `ERR_CORRUPT`:**
-   - Only a **structurally incomplete trailing frame** (partial header `< 40 B` or valid header whose body extends past EOF) is classified as `TORN_TAIL`.
-   - A **complete frame with a bad `frame_crc32c`** (even if it is the last frame in the file!) is **always `ERR_CORRUPT`** — never downgraded to `TORN_TAIL`, because BloodDB cannot prove that revision wasn't previously acknowledged.
-   - **Never auto-truncates or silently modifies a damaged file on open.**
-   - **Mutating operations refuse to append** to a database with an unrepaired `TORN_TAIL`.
-3. **Mandatory P0 Safe Recovery (`blooddb recover <source.bdb> --output <recovered.bdb>`):**
-   - Because P0 refuses writes onto a `TORN_TAIL` file, deferring all recovery to P1 would permanently brick a user's P0 database after a single crashed import!
-   - Therefore P0 includes **`blooddb recover <source.bdb> --output <recovered.bdb>`**:
-     * Refuses if `<recovered.bdb>` already exists (`ERR_ALREADY_EXISTS`).
-     * Copies the verified valid prefix (`0 .. valid_end_offset`) into `<recovered.bdb>`, preserving `<source.bdb>` untouched, syncs `<recovered.bdb>` (when `durable` is available), and reports exact JSON `{ "source", "output", "recovered_rev", "valid_bytes", "dropped_trailing_bytes" }`.
-     * Refuses to recover `ERR_CORRUPT` mid-file or corrupt-CRC frames unless an explicit forensic flag is later designed — never silently discards corrupted data!
-   - Full in-place `repair` (atomic backup + swap) remains P1.
-4. **Write / Sync Failure Handling:**
-   - If a write or sync syscall returns an error, BloodDB **does not** advance in-memory `index` or `last_rev`, marks the handle degraded/closed, and returns `ERR_IO`.
-   - Honest caveat: an unconfirmed write that returned `ERR_IO` after partial/full kernel submission *might* still appear on disk after restart (or leave a torn tail); BloodDB does not promise an unconfirmed operation is guaranteed absent without reopening the log.
+The default mode syncs the complete copy before linking and the directory after removing the temporary name. A late directory sync or close error can leave a complete destination even when the command fails. A crash can leave a temporary sibling. Check the source and destination before retrying. There is no in-place repair. The response includes `source`, `output`, `recovered_rev`, `valid_bytes` and `dropped_trailing_bytes`.
 
----
+## Local concurrency
 
-## 4. Systematic Persistence-Boundary Fault Injection (`FaultFs` DST)
+Regular database files use nonblocking advisory locks. Reads and recovery take shared locks. Creation, mutations, import and the entire batch session take exclusive locks. A conflict returns `ERR_IO`. Cooperative access on the tested local filesystem is the supported case. Never edit, rename or copy a file while another process may be writing it. A failed init can leave an incomplete file that a later init refuses to overwrite.
 
-BloodDB isolates all filesystem operations behind a single `Fs` boundary (`ADR-004`). Whether backed by Blood's native typed-effect handler substitution (`C08`) or a clean interface fallback, `FaultFs` MUST explicitly model:
-1. **Unflushed page-cache state** (bytes accepted by `write` since last `sync`),
-2. **Durable disk state** (bytes persisted via `sync`),
-3. **Directory metadata state** (file creation / rename durability via parent dir sync),
-4. **Open file descriptors & positions**, and
-5. **Simulated abrupt power-loss / reboot** (discarding or partially/reordered flushing unflushed buffers while preserving everything before the last completed `sync`).
+## Evidence
+
+Run `make test`. The [native fault suite](../src/fault_tests.blood) wraps production filesystem calls in `FaultFs` over Blood's `SimFs` and `SimDisk`. It tests 26 cut points for init, put, put, delete and restore, and 15 for prefix recovery, each with 16 reboot seeds. The close fault is injected after the underlying close. These counts refer to service boundaries, not all kernel instructions. A separate failed-sync test uses 32 reboot seeds. The simulated disk distinguishes volatile and persisted data and directory entries.
+
+The [CLI tests](../tests/test_cli.py) cross-check the acknowledged prefix against the [behavioral oracle](../reference/model.py) and [independent encoder](../tests/wire.py). They also try every interior cut of a final frame, flip one bit at each byte of a three-record file, construct invalid histories with valid checksums, and terminate a real child during buffered import. F13 requires a transaction format beyond v0.1.
 
 ### Required Fault Injection Matrix (F1 – F14)
 
@@ -83,15 +59,3 @@ BloodDB isolates all filesystem operations behind a single `Fs` boundary (`ADR-0
 | F12 | **Recovery after prior sync failure** | Reopen DB after F3, verify valid prefix, run `recover --output` if torn | Exact deterministic state matching valid durable prefix. |
 | F13 | **Incomplete P1 atomic batch** | Crash before P1 commit marker | Entire uncommitted batch ignored on replay. |
 | F14 | **Real process kill (`SIGKILL`)** | Kill real `blooddb` child process mid-import in temp dir | Complements `FaultFs` DST (explicitly documented as *not* identical to hardware power loss). |
-
-### Exhaustive Boundary Sweep (Stage C)
-For a canonical workload (`init → put → put → delete → restore`), sweep `fail_at_op = 1..K` across every `Fs` syscall in `FaultFs`, reboot a fresh `BloodDB` instance on the resulting state, and assert every durable revision acknowledged before `fail_at_op` matches `reference/model.py` byte-for-byte.
-
----
-
-## 5. Concurrency Boundary (P0)
-
-- P0 is strictly **single local file, single writer process**.
-- `C18` (cross-process file locking `flock`/`fcntl`) is promoted to **P0 audit** in Stage B:
-  - If available: acquire shared lock on reads and exclusive lock on writes.
-  - If unavailable: document single-process usage prominently and do **not** claim safe concurrent multi-process access.

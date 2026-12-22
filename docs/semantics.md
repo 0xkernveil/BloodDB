@@ -1,9 +1,10 @@
 # BloodDB Normative Semantics Specification
 
-**Version:** 0.2 (Hardened Post-Audit — Normative for `reference/model.py` and P0 Blood CLI)  
-**Date:** 2026-12-13  
+**v0.1 CLI and Python oracle** · 2026-12-23
 
-All implementations of BloodDB — both the Python behavioral oracle (`reference/model.py`) and the future Blood binary — MUST conform identically to this specification and pass `reference/conformance.py`.
+The [native CLI](../src/main.blood) and the [behavioral oracle](../reference/model.py) share the operation contract below. The oracle models logical state. Files, locking, sync and recovery are exercised against the compiled executable.
+
+The optional global flag `--durability durable|buffered` precedes the command. The default is `durable`. See the [failure policy](durability.md) for per-record sync and ambiguous write errors.
 
 ---
 
@@ -47,16 +48,30 @@ All implementations of BloodDB — both the Python behavioral oracle (`reference
 | `history` | `blooddb history <db> <id>` | Returns all records for `id` in ascending revision order, including tombstones: `{"id","revisions":[{"rev","op":"put"\|"delete","doc":<obj\|null>},...]}`. Fails with `ERR_NOT_FOUND` only if `id` has never existed. | `ERR_INVALID_ID`, `ERR_NOT_FOUND`, `ERR_CORRUPT`, `ERR_IO` |
 | `delete` | `blooddb delete <db> <id>` | Fails with `ERR_NOT_FOUND` if `id` never existed or is already tombstoned. Otherwise appends `TOMBSTONE` at `rev = latest_rev + 1` and returns `{"id","rev","op":"delete"}`. | `ERR_INVALID_ID`, `ERR_NOT_FOUND`, `ERR_CORRUPT`, `ERR_TORN_TAIL`, `ERR_IO` |
 | `restore` | `blooddb restore <db> <id> --rev <R>` | `R` must be integer `>= 1` (else `ERR_INVALID_ARG`) and `<= latest_rev` (else `ERR_REV_OUT_OF_RANGE`). Resolves `id` at `R`; if absent or tombstoned at `R`, fails with `ERR_NOT_FOUND`. Otherwise appends a new `PUT` at `new_rev = latest_rev + 1` with the **exact original validated payload bytes** from the resolved revision. Returns `{"id","rev":new_rev,"restored_from_rev":resolved.rev,"op":"restore"}`. | `ERR_INVALID_ID`, `ERR_INVALID_ARG`, `ERR_REV_OUT_OF_RANGE`, `ERR_NOT_FOUND`, `ERR_CORRUPT`, `ERR_TORN_TAIL`, `ERR_IO` |
-| `import` | `blooddb import <db> <jsonl_path> --id-field <field>` | Splits input strictly on `\n` (stripping trailing `\r` only; NEVER splitting on Unicode `U+2028`/`U+2029` inside JSON strings!). Skips empty/whitespace-only lines. Validates each line's **raw UTF-8 bytes** directly (no re-serialization!), extracts string `<field>`, appends via `put`. On line `K` failure, stops immediately, leaves valid prefix `0..K-1`, reports `{"error":{"code":...,"message":...,"line":K,"imported":K-1}}` on stderr, exits non-zero. | `ERR_INVALID_JSON`, `ERR_INVALID_ID`, `ERR_DUPLICATE_KEY`, `ERR_LIMIT_EXCEEDED`, `ERR_IO` |
+| `import` | `blooddb import <db> <jsonl_path> --id-field <field>` | Splits input strictly on `\n` (stripping trailing `\r` only; NEVER splitting on Unicode `U+2028`/`U+2029` inside JSON strings!). Skips empty/whitespace-only lines. Validates each line's **raw UTF-8 bytes** directly (no re-serialization!), extracts string `<field>`, appends via `put`. On line `K` failure, stops immediately, preserves the accepted prefix and reports physical line `K` and count `imported` of previously accepted nonblank lines on stderr, exits non-zero. | `ERR_INVALID_JSON`, `ERR_INVALID_ID`, `ERR_DUPLICATE_KEY`, `ERR_LIMIT_EXCEEDED`, `ERR_IO` |
 | `export` | `blooddb export <db> --format jsonl [--all-revisions]` | Default: one line per live doc sorted by UTF-8 byte order of `id`: `{"id","rev","doc":<obj>}`. With `--all-revisions`: every record `1..latest_rev` (`{"id","rev","op","doc":<obj\|null>}`). **Note:** `export` is a human/external data interchange format — NOT a history-preserving backup/restore pipe into `import` (lossless history migration requires dedicated P1 `dump` / `load`). | `ERR_CORRUPT`, `ERR_IO` |
 | `batch` | `blooddb batch <db>` (reads JSONL ops on stdin) | Opens `<db>` **once**, executes a stream of JSONL operation objects (`put`, `get`, `history`, `delete`, `restore`), emitting one JSON response object per line on stdout without repeating `O(S)` open scans per call. | Same per-op errors returned inline or non-zero exit on fatal I/O/corruption. |
 | `recover` | `blooddb recover <source.bdb> --output <new.bdb>` | Non-destructive P0 torn-tail recovery: copies verified valid prefix (`0..valid_end_offset`) into new file `<new.bdb>` without touching `<source.bdb>`. Refuses if `<new.bdb>` exists or if source has mid-file / corrupt-CRC errors (`ERR_CORRUPT`). | `ERR_ALREADY_EXISTS`, `ERR_CORRUPT`, `ERR_IO` |
 
 ---
 
+### Streaming details
+
+A batch request is an object containing `op` and `id`. Put requires a `doc` object, restore requires an integer `rev` and get accepts an optional `rev`. The envelope permits no other fields. Doc bytes span the opening and closing braces, preserving internal whitespace. A blank line is ignored. The line limit is 16 MiB plus 64 KiB for the envelope. Exceeding that framing limit ends the stream. Invalid requests within the framing limit return one inline error and leave the session usable.
+
+```jsonl
+{"op":"put","id":"a","doc":{"n":1.2300}}
+{"op":"get","id":"a","rev":1}
+{"op":"history","id":"a"}
+{"op":"delete","id":"a"}
+{"op":"restore","id":"a","rev":1}
+```
+
+Standalone get and restore preserve verbatim input bytes. To keep one physical response per line, batch and export replace literal CR and LF whitespace in payloads with spaces. Escaped sequences in strings are unchanged. Import splits on LF, removes a final CR and skips empty lines and lines consisting of spaces and tabs.
+
 ## 3. CLI I/O & Exit Code Contract
 
-- **stdout:** Strictly machine-readable JSON (single JSON object per command, or JSONL for `export` / `batch`).
+- **stdout:** Data commands emit machine-readable JSON (single JSON object per command, or JSONL for `export` / `batch`).
 - **stderr:** Structured JSON diagnostics (`{"error":{"code":"ERR_...","message":"..."}}`, plus `line`/`imported` on `import` errors). Never dump full user document payloads into error messages.
 - **Stable Exit Codes:**
 

@@ -1,6 +1,6 @@
 # ADR-003: MVP P0 vs. P1 Scope, Safe P0 Recovery, Batch Mode, and Durability Separation
 
-**Status:** Accepted (Updated Post-Audit 2026-12-13; `durable` gated on Stage B `C05` & `C18`)  
+**Accepted.** Default Stable sync and advisory locks verified on macOS arm64. See [durability](../durability.md).
 **Date:** 2026-12-13  
 
 ## Context
