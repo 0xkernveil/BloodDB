@@ -1,6 +1,6 @@
 {
   "meta": {
-    "utc": "2026-12-22T21:15:10.769173+00:00",
+    "utc": "2026-12-22T21:36:29.655184+00:00",
     "cpu": "Apple M4",
     "macos": "26.6.2",
     "arch": "arm64",
@@ -8,6 +8,8 @@
     "filesystem": "APFS",
     "memory_bytes": 17179869184,
     "sources": {
+      "Makefile": "cea5d068f75e72091471b25f79ca1cd9148f1d325c35de193c4d68dbcb3eb147",
+      "scripts/build-native.sh": "1dea251681db6ec0a0e5198b29b057515c6bf5ccfdc4cd6271248595d1469351",
       "package.blood": "026a3a4d072070f9f2065c634679371affd5f6f7a44a9020b55a288a4d85c623",
       "src/api.blood": "79f058e37a5510804208f4d9c912d5e5089137167b4235275fae1932e662c085",
       "src/codec.blood": "fc9a5dbab7d345f1c58e7116074bd764c0e26a68c0347d6fed9c905b5b31e6cb",
@@ -21,7 +23,7 @@
       "src/output.blood": "25861e3d7ae21f9615e7424b46c9ffec44a0e65e6c4c0ca1419a1c9eb91970a2",
       "src/storage.blood": "48e4c6d24864d2fc46cb6f8ed689e5adf152bb363301586e6ea47fca0bbb0f56",
       "src/streams.blood": "640984305bb98c0908d8081ffcf0790e00fad64857fda1033a05a170dffe3324",
-      "benchmarks/run_native.py": "d163227b3e19ca00a4bd2f4f68df0805b1d8c4bc426eb8f0f68fd3bca82b5cb0",
+      "benchmarks/run_native.py": "034080c28465cb2106949c564a185c8530c017603e40951c03583384b0cdf843",
       "benchmarks/measure.blood": "edc746ce08daf3c89e304c42bb1accb409a5e7b6aab977b90d86393cd1e75ba2",
       "benchmarks/generate.py": "a8952bfc19cfcd319ade522b6ac84d6be327532d18842d88348330dcde538ef7",
       "benchmarks/baselines/sqlite_native.c": "7d02df713e87ff1faf3e2de2a76c7c2e0f25be6883ff031b8886a33e6642492f",
@@ -31,7 +33,7 @@
     },
     "sqlite_python": "3.53.1",
     "sqlite_cli": "3.53.1 2026-05-05 10:34:17 c88b22011a54b4f6fbd149e9f8e4de77658ce58143a1af0e3785e4e6475127e9 (64-bit)",
-    "binary_sha256": "b7433890eac72837ff028c53954cc9830a07467759ba84581144745199183aab",
+    "binary_sha256": "8b4d202388ae4802ab646f0870b987a22628b4d4c568da23ea37b22318b8f43c",
     "compiler": "blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)",
     "clang": "Apple clang version 17.0.0 (clang-1700.0.13.3)",
     "inputs": {
@@ -42,7 +44,7 @@
       "mutations.jsonl": "2e20ae3e257f5d62ad58816d27cfd94fa7d5af0ee568844f1641e93156138211",
       "history_queries.json": "eadc926d99ab96e65c86b76950b62701523c822aad89136a0b4c00615d9a3967"
     },
-    "build_flags": "blood build -o build/blooddb",
+    "build_flags": "blood --db <fresh> build -o <temp>/blooddb",
     "cc_flags": "-O3 -Wall -Wextra -Werror",
     "cache": "unflushed, one discarded warmup",
     "seed": 42,
@@ -53,134 +55,134 @@
   "samples": {
     "blooddb/buffered/1": [
       {
-        "wall_s": 0.023901083,
-        "peak_bytes": 3358720,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 0.027040916,
-        "peak_bytes": 3342336,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 0.022842209,
-        "peak_bytes": 3342336,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 0.025943875,
-        "peak_bytes": 3358720,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 0.0372765,
-        "peak_bytes": 3391488,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 0.025158584,
-        "peak_bytes": 3342336,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 0.023334292,
-        "peak_bytes": 3358720,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 0.024774584,
-        "peak_bytes": 3342336,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 0.03493025,
+        "wall_s": 0.023249375,
         "peak_bytes": 3375104,
         "rows": 10000,
         "closed": 4608368
       },
       {
-        "wall_s": 0.045597875,
-        "peak_bytes": 3358720,
+        "wall_s": 0.023412792,
+        "peak_bytes": 3375104,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 0.023325209,
+        "peak_bytes": 3375104,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 0.023237333,
+        "peak_bytes": 3375104,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 0.023667083,
+        "peak_bytes": 3375104,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 0.023191291,
+        "peak_bytes": 3375104,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 0.024660583,
+        "peak_bytes": 3375104,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 0.026283791,
+        "peak_bytes": 3375104,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 0.036827708,
+        "peak_bytes": 3375104,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 0.02360175,
+        "peak_bytes": 3375104,
         "rows": 10000,
         "closed": 4608368
       }
     ],
     "blooddb/durable/1": [
       {
-        "wall_s": 39.668459375,
-        "peak_bytes": 3407872,
+        "wall_s": 39.881272375,
+        "peak_bytes": 3457024,
         "rows": 10000,
         "closed": 4608368
       },
       {
-        "wall_s": 39.355198875,
+        "wall_s": 39.835250625,
         "peak_bytes": 3375104,
         "rows": 10000,
         "closed": 4608368
       },
       {
-        "wall_s": 40.498632708,
-        "peak_bytes": 3375104,
+        "wall_s": 40.998297208,
+        "peak_bytes": 3457024,
         "rows": 10000,
         "closed": 4608368
       },
       {
-        "wall_s": 41.313390625,
-        "peak_bytes": 3309568,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 43.784077167,
+        "wall_s": 41.243681916,
         "peak_bytes": 3407872,
         "rows": 10000,
         "closed": 4608368
       },
       {
-        "wall_s": 39.677909917,
-        "peak_bytes": 3358720,
+        "wall_s": 45.010860417,
+        "peak_bytes": 3407872,
         "rows": 10000,
         "closed": 4608368
       },
       {
-        "wall_s": 36.073236833,
+        "wall_s": 45.570689417,
         "peak_bytes": 3473408,
         "rows": 10000,
         "closed": 4608368
       },
       {
-        "wall_s": 43.258518708,
-        "peak_bytes": 3375104,
-        "rows": 10000,
-        "closed": 4608368
-      },
-      {
-        "wall_s": 43.431205125,
+        "wall_s": 43.332826708,
         "peak_bytes": 3407872,
         "rows": 10000,
         "closed": 4608368
       },
       {
-        "wall_s": 43.671138083,
-        "peak_bytes": 3424256,
+        "wall_s": 56.752349042,
+        "peak_bytes": 3440640,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 55.197364792,
+        "peak_bytes": 3031040,
+        "rows": 10000,
+        "closed": 4608368
+      },
+      {
+        "wall_s": 42.135187708,
+        "peak_bytes": 3407872,
         "rows": 10000,
         "closed": 4608368
       }
     ],
     "sqlite/OFF/1": [
       {
-        "wall_s": 0.07569975,
+        "wall_s": 0.076479709,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.069183,
+        "write_s": 0.070208,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -190,10 +192,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.09478675,
+        "wall_s": 0.076305625,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.088091,
+        "write_s": 0.069534,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -203,10 +205,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.082343958,
+        "wall_s": 0.076418208,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.075102,
+        "write_s": 0.070846,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -216,10 +218,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.078218417,
+        "wall_s": 0.077624625,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.071485,
+        "write_s": 0.070273,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -229,10 +231,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.07711975,
+        "wall_s": 0.077511833,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.070959,
+        "write_s": 0.070397,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -242,10 +244,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.078552709,
+        "wall_s": 0.083958167,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.071893,
+        "write_s": 0.074071,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -255,10 +257,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.075119042,
-        "peak_bytes": 5177344,
+        "wall_s": 0.108621792,
+        "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.068819,
+        "write_s": 0.096391,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -268,10 +270,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.075323042,
+        "wall_s": 0.093511708,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.069512,
+        "write_s": 0.076582,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -281,10 +283,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.076479708,
+        "wall_s": 0.093490042,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.070017,
+        "write_s": 0.071966,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -294,10 +296,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.07825925,
+        "wall_s": 0.075939583,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.068623,
+        "write_s": 0.069852,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -309,10 +311,10 @@
     ],
     "sqlite/OFF/100": [
       {
-        "wall_s": 0.024395166,
+        "wall_s": 0.024252458,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.016942,
+        "write_s": 0.017056,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -322,10 +324,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.044392416,
+        "wall_s": 0.024494333,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.035665,
+        "write_s": 0.017081,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -335,10 +337,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.025174333,
+        "wall_s": 0.024262083,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.01767,
+        "write_s": 0.017121,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -348,10 +350,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024462416,
+        "wall_s": 0.025362541,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.016839,
+        "write_s": 0.017246,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -361,10 +363,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024899,
+        "wall_s": 0.024204583,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017268,
+        "write_s": 0.016866,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -374,10 +376,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.025568917,
+        "wall_s": 0.028957625,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017809,
+        "write_s": 0.01834,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -387,10 +389,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024033708,
-        "peak_bytes": 5177344,
+        "wall_s": 0.0535425,
+        "peak_bytes": 5193728,
         "rows": 10000,
-        "write_s": 0.016772,
+        "write_s": 0.019974,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -400,10 +402,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.0246165,
+        "wall_s": 0.08916175,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017288,
+        "write_s": 0.017447,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -413,10 +415,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.0247765,
+        "wall_s": 0.024098333,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017179,
+        "write_s": 0.01707,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -426,10 +428,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.025050834,
+        "wall_s": 0.0245085,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.016669,
+        "write_s": 0.016914,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -441,10 +443,10 @@
     ],
     "sqlite/OFF/1000": [
       {
-        "wall_s": 0.0230375,
+        "wall_s": 0.023485541,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.016937,
+        "write_s": 0.017264,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -454,10 +456,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.026283041,
+        "wall_s": 0.023670167,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019309,
+        "write_s": 0.017352,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -467,10 +469,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023647834,
+        "wall_s": 0.023213083,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017305,
+        "write_s": 0.017246,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -480,10 +482,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023299416,
+        "wall_s": 0.02398075,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017012,
+        "write_s": 0.017488,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -493,10 +495,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023258875,
+        "wall_s": 0.023575166,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017251,
+        "write_s": 0.017213,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -506,10 +508,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024618,
+        "wall_s": 0.032807209,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017926,
+        "write_s": 0.018374,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -519,10 +521,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.022911791,
-        "peak_bytes": 5177344,
+        "wall_s": 0.056489292,
+        "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.016831,
+        "write_s": 0.025919,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -532,10 +534,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023277709,
+        "wall_s": 0.092584125,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017096,
+        "write_s": 0.017115,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -545,10 +547,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.02289175,
+        "wall_s": 0.022674458,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.016931,
+        "write_s": 0.016829,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -558,10 +560,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.0231055,
+        "wall_s": 0.022766042,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.016947,
+        "write_s": 0.016648,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -573,10 +575,10 @@
     ],
     "sqlite/OFF/10000": [
       {
-        "wall_s": 0.023854666,
+        "wall_s": 0.023601417,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.018031,
+        "write_s": 0.017705,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -586,10 +588,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.025621542,
+        "wall_s": 0.023624375,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019585,
+        "write_s": 0.017992,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -599,10 +601,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.0233905,
+        "wall_s": 0.02329375,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017688,
+        "write_s": 0.017685,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -612,10 +614,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023269459,
+        "wall_s": 0.024340584,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017368,
+        "write_s": 0.018194,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -625,10 +627,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023733708,
+        "wall_s": 0.025390042,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.01815,
+        "write_s": 0.019117,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -638,10 +640,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023578583,
+        "wall_s": 0.023135167,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017837,
+        "write_s": 0.017509,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -651,10 +653,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023664042,
+        "wall_s": 0.029919833,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017803,
+        "write_s": 0.019781,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -664,10 +666,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.028970417,
+        "wall_s": 0.107890959,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.018177,
+        "write_s": 0.021886,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -677,10 +679,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.025308625,
+        "wall_s": 0.0235155,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019432,
+        "write_s": 0.018033,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -690,10 +692,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023622416,
+        "wall_s": 0.022730583,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.017566,
+        "write_s": 0.017115,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -705,10 +707,10 @@
     ],
     "sqlite/NORMAL/1": [
       {
-        "wall_s": 0.118162,
+        "wall_s": 0.116968125,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.112678,
+        "write_s": 0.111627,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -718,10 +720,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.121573125,
+        "wall_s": 0.118561375,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.115502,
+        "write_s": 0.113196,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -731,10 +733,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.1193205,
+        "wall_s": 0.118050041,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.113798,
+        "write_s": 0.112804,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -744,10 +746,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.115947959,
+        "wall_s": 0.117860916,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.110431,
+        "write_s": 0.112083,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -757,10 +759,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.119236542,
+        "wall_s": 0.117957542,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.113574,
+        "write_s": 0.112565,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -770,10 +772,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.117884625,
+        "wall_s": 0.116810209,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.112131,
+        "write_s": 0.111416,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -783,10 +785,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.120576292,
+        "wall_s": 0.163478667,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.114751,
+        "write_s": 0.157581,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -796,10 +798,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.167492375,
-        "peak_bytes": 5177344,
+        "wall_s": 2.264798333,
+        "peak_bytes": 5193728,
         "rows": 10000,
-        "write_s": 0.161726,
+        "write_s": 2.226038,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -809,10 +811,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.117260709,
+        "wall_s": 0.119260792,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.111459,
+        "write_s": 0.113711,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -822,10 +824,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.124296,
+        "wall_s": 0.117275458,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.118868,
+        "write_s": 0.111752,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -837,10 +839,10 @@
     ],
     "sqlite/NORMAL/100": [
       {
-        "wall_s": 0.0264145,
+        "wall_s": 0.026673459,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.018877,
+        "write_s": 0.019216,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -850,10 +852,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.027527708,
+        "wall_s": 0.026500458,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019933,
+        "write_s": 0.019239,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -863,10 +865,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.026766042,
+        "wall_s": 0.026313917,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019264,
+        "write_s": 0.019195,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -876,10 +878,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.027350084,
+        "wall_s": 0.0276825,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019809,
+        "write_s": 0.019844,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -889,10 +891,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.027320959,
+        "wall_s": 0.026031083,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019721,
+        "write_s": 0.018729,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -902,10 +904,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.027047584,
+        "wall_s": 0.02674,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019411,
+        "write_s": 0.019217,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -915,10 +917,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.027460084,
+        "wall_s": 0.033336,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019485,
+        "write_s": 0.023963,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -928,10 +930,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.026137041,
-        "peak_bytes": 5177344,
+        "wall_s": 0.038459917,
+        "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.018917,
+        "write_s": 0.027395,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -941,10 +943,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.026937083,
+        "wall_s": 0.026667792,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019353,
+        "write_s": 0.019346,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -954,10 +956,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.02605175,
+        "wall_s": 0.026438708,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.018727,
+        "write_s": 0.019171,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -969,10 +971,10 @@
     ],
     "sqlite/NORMAL/1000": [
       {
-        "wall_s": 0.024268208,
+        "wall_s": 0.024549625,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019021,
+        "write_s": 0.019166,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -982,10 +984,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023683958,
+        "wall_s": 0.024218084,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.018391,
+        "write_s": 0.018952,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -995,10 +997,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024190875,
+        "wall_s": 0.024481791,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.01882,
+        "write_s": 0.019029,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1008,10 +1010,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024051292,
+        "wall_s": 0.025030792,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.018494,
+        "write_s": 0.019335,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1021,10 +1023,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.025345042,
+        "wall_s": 0.023975709,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019249,
+        "write_s": 0.018836,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1034,10 +1036,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.025025708,
+        "wall_s": 0.024201167,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019607,
+        "write_s": 0.018908,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1047,10 +1049,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024775875,
+        "wall_s": 0.085849208,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.018988,
+        "write_s": 0.0374,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1060,10 +1062,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024325875,
-        "peak_bytes": 5177344,
+        "wall_s": 0.031717,
+        "peak_bytes": 5193728,
         "rows": 10000,
-        "write_s": 0.018861,
+        "write_s": 0.025032,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1073,10 +1075,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.097049042,
+        "wall_s": 0.045633416,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.09145,
+        "write_s": 0.030991,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1086,10 +1088,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.036891459,
+        "wall_s": 0.02365475,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.031524,
+        "write_s": 0.018376,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1101,10 +1103,10 @@
     ],
     "sqlite/NORMAL/10000": [
       {
-        "wall_s": 0.023657958,
+        "wall_s": 0.024175333,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019023,
+        "write_s": 0.019496,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1114,10 +1116,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024286583,
+        "wall_s": 0.024335917,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019428,
+        "write_s": 0.019582,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1127,10 +1129,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024370958,
+        "wall_s": 0.025020209,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019681,
+        "write_s": 0.020284,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1140,10 +1142,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024209333,
+        "wall_s": 0.02469275,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019371,
+        "write_s": 0.019941,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1153,10 +1155,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024696917,
+        "wall_s": 0.024096875,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019728,
+        "write_s": 0.0194,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1166,10 +1168,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024347208,
+        "wall_s": 0.024564041,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.01933,
+        "write_s": 0.019804,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1179,10 +1181,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.026332667,
+        "wall_s": 0.029350708,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.021198,
+        "write_s": 0.024149,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1192,10 +1194,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.024037417,
-        "peak_bytes": 5177344,
+        "wall_s": 0.038545334,
+        "peak_bytes": 5193728,
         "rows": 10000,
-        "write_s": 0.019325,
+        "write_s": 0.032689,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1205,10 +1207,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.033483459,
+        "wall_s": 0.672598291,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.028655,
+        "write_s": 0.057327,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1218,10 +1220,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.023828334,
+        "wall_s": 0.0240195,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.019151,
+        "write_s": 0.019225,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1233,10 +1235,10 @@
     ],
     "sqlite/FULL_FULLFSYNC/1": [
       {
-        "wall_s": 40.249460042,
+        "wall_s": 40.003947209,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 40.216992,
+        "write_s": 39.976156,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -1246,10 +1248,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 40.273669917,
+        "wall_s": 40.523446417,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 40.231884,
+        "write_s": 40.492391,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -1259,10 +1261,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 40.879101666,
+        "wall_s": 40.888748875,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 40.84083,
+        "write_s": 40.855067,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -1272,10 +1274,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 41.000853291,
+        "wall_s": 40.965169917,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 40.971739,
+        "write_s": 40.931004,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -1285,49 +1287,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 41.989080083,
-        "peak_bytes": 4931584,
-        "rows": 10000,
-        "write_s": 41.946148,
-        "sqlite": "3.53.1",
-        "active": 8605296,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 40.301693625,
-        "peak_bytes": 5193728,
-        "rows": 10000,
-        "write_s": 40.266062,
-        "sqlite": "3.53.1",
-        "active": 8605296,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 39.766774125,
-        "peak_bytes": 4947968,
-        "rows": 10000,
-        "write_s": 39.730699,
-        "sqlite": "3.53.1",
-        "active": 8605296,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 42.620207958,
+        "wall_s": 41.505135625,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 42.593091,
+        "write_s": 41.469075,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -1337,10 +1300,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 44.592625709,
+        "wall_s": 44.916499125,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 44.562923,
+        "write_s": 44.881995,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -1350,10 +1313,49 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 44.245837458,
+        "wall_s": 44.539636875,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 44.215936,
+        "write_s": 44.50813,
+        "sqlite": "3.53.1",
+        "active": 8605296,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 38.239540167,
+        "peak_bytes": 5210112,
+        "rows": 10000,
+        "write_s": 38.201963,
+        "sqlite": "3.53.1",
+        "active": 8605296,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 73.146449,
+        "peak_bytes": 5210112,
+        "rows": 10000,
+        "write_s": 72.918398,
+        "sqlite": "3.53.1",
+        "active": 8605296,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 43.264276041,
+        "peak_bytes": 5210112,
+        "rows": 10000,
+        "write_s": 43.227037,
         "sqlite": "3.53.1",
         "active": 8605296,
         "closed": 4521984,
@@ -1365,10 +1367,10 @@
     ],
     "sqlite/FULL_FULLFSYNC/100": [
       {
-        "wall_s": 0.483347459,
+        "wall_s": 0.4218875,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.451001,
+        "write_s": 0.393923,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -1378,10 +1380,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.519245916,
+        "wall_s": 0.508980291,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.484014,
+        "write_s": 0.467947,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -1391,10 +1393,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.544009708,
+        "wall_s": 0.557026,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.50702,
+        "write_s": 0.520966,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -1404,36 +1406,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.456783084,
-        "peak_bytes": 5193728,
-        "rows": 10000,
-        "write_s": 0.426952,
-        "sqlite": "3.53.1",
-        "active": 6737496,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.554093541,
-        "peak_bytes": 5193728,
-        "rows": 10000,
-        "write_s": 0.513563,
-        "sqlite": "3.53.1",
-        "active": 6737496,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.510830708,
+        "wall_s": 0.55039275,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.47493,
+        "write_s": 0.510945,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -1443,10 +1419,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.554121375,
+        "wall_s": 0.567529125,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.52095,
+        "write_s": 0.526989,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -1456,10 +1432,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.458943709,
+        "wall_s": 0.551228708,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.428117,
+        "write_s": 0.511966,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -1469,10 +1445,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.568823458,
+        "wall_s": 0.525305667,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.533176,
+        "write_s": 0.49003,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -1482,10 +1458,36 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.485220041,
+        "wall_s": 0.422547458,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.454757,
+        "write_s": 0.398214,
+        "sqlite": "3.53.1",
+        "active": 6737496,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 1.458778083,
+        "peak_bytes": 5210112,
+        "rows": 10000,
+        "write_s": 0.942809,
+        "sqlite": "3.53.1",
+        "active": 6737496,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.530493417,
+        "peak_bytes": 5193728,
+        "rows": 10000,
+        "write_s": 0.49302,
         "sqlite": "3.53.1",
         "active": 6737496,
         "closed": 4521984,
@@ -1497,62 +1499,10 @@
     ],
     "sqlite/FULL_FULLFSYNC/1000": [
       {
-        "wall_s": 0.093681791,
-        "peak_bytes": 5177344,
-        "rows": 10000,
-        "write_s": 0.070957,
-        "sqlite": "3.53.1",
-        "active": 8475496,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.104665375,
-        "peak_bytes": 5177344,
-        "rows": 10000,
-        "write_s": 0.080917,
-        "sqlite": "3.53.1",
-        "active": 8475496,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.105148209,
-        "peak_bytes": 5177344,
-        "rows": 10000,
-        "write_s": 0.081928,
-        "sqlite": "3.53.1",
-        "active": 8475496,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.107274208,
-        "peak_bytes": 5210112,
-        "rows": 10000,
-        "write_s": 0.081054,
-        "sqlite": "3.53.1",
-        "active": 8475496,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.242494625,
+        "wall_s": 0.101628417,
         "peak_bytes": 5193728,
         "rows": 10000,
-        "write_s": 0.204725,
+        "write_s": 0.078005,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1562,10 +1512,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.090669,
+        "wall_s": 0.108512959,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.067064,
+        "write_s": 0.083797,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1575,10 +1525,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.091082417,
+        "wall_s": 0.106516667,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.066969,
+        "write_s": 0.081923,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1588,10 +1538,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.110102334,
+        "wall_s": 0.107526167,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.08398,
+        "write_s": 0.083095,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1601,23 +1551,75 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.1252255,
-        "peak_bytes": 5210112,
-        "rows": 10000,
-        "write_s": 0.092989,
-        "sqlite": "3.53.1",
-        "active": 8475496,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.105457959,
+        "wall_s": 0.113007042,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.080996,
+        "write_s": 0.087189,
+        "sqlite": "3.53.1",
+        "active": 8475496,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.105509417,
+        "peak_bytes": 5177344,
+        "rows": 10000,
+        "write_s": 0.081991,
+        "sqlite": "3.53.1",
+        "active": 8475496,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.1045395,
+        "peak_bytes": 5177344,
+        "rows": 10000,
+        "write_s": 0.079976,
+        "sqlite": "3.53.1",
+        "active": 8475496,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.088335,
+        "peak_bytes": 5177344,
+        "rows": 10000,
+        "write_s": 0.064991,
+        "sqlite": "3.53.1",
+        "active": 8475496,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.520504625,
+        "peak_bytes": 5193728,
+        "rows": 10000,
+        "write_s": 0.344785,
+        "sqlite": "3.53.1",
+        "active": 8475496,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.118201209,
+        "peak_bytes": 5177344,
+        "rows": 10000,
+        "write_s": 0.091896,
         "sqlite": "3.53.1",
         "active": 8475496,
         "closed": 4521984,
@@ -1629,62 +1631,10 @@
     ],
     "sqlite/FULL_FULLFSYNC/10000": [
       {
-        "wall_s": 0.04727425,
-        "peak_bytes": 5177344,
-        "rows": 10000,
-        "write_s": 0.031965,
-        "sqlite": "3.53.1",
-        "active": 9119744,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.064255875,
-        "peak_bytes": 5177344,
-        "rows": 10000,
-        "write_s": 0.046027,
-        "sqlite": "3.53.1",
-        "active": 9119744,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.077385,
-        "peak_bytes": 5177344,
-        "rows": 10000,
-        "write_s": 0.052244,
-        "sqlite": "3.53.1",
-        "active": 9119744,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.067975708,
-        "peak_bytes": 5177344,
-        "rows": 10000,
-        "write_s": 0.047784,
-        "sqlite": "3.53.1",
-        "active": 9119744,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.072792584,
+        "wall_s": 0.060850125,
         "peak_bytes": 5210112,
         "rows": 10000,
-        "write_s": 0.051275,
+        "write_s": 0.03998,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1694,10 +1644,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.054186166,
+        "wall_s": 0.066258375,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.033058,
+        "write_s": 0.046133,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1707,10 +1657,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.051502042,
+        "wall_s": 0.068353292,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.032023,
+        "write_s": 0.049016,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1720,10 +1670,10 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.073539333,
+        "wall_s": 0.071037917,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.053962,
+        "write_s": 0.052008,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1733,23 +1683,75 @@
         "checkpoint_fullfsync": 0
       },
       {
-        "wall_s": 0.072873,
-        "peak_bytes": 5210112,
-        "rows": 10000,
-        "write_s": 0.052763,
-        "sqlite": "3.53.1",
-        "active": 9119744,
-        "closed": 4521984,
-        "journal_mode": "wal",
-        "synchronous": 2,
-        "fullfsync": 1,
-        "checkpoint_fullfsync": 0
-      },
-      {
-        "wall_s": 0.078611625,
+        "wall_s": 0.073292167,
         "peak_bytes": 5177344,
         "rows": 10000,
-        "write_s": 0.052719,
+        "write_s": 0.053054,
+        "sqlite": "3.53.1",
+        "active": 9119744,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.073198708,
+        "peak_bytes": 5177344,
+        "rows": 10000,
+        "write_s": 0.052246,
+        "sqlite": "3.53.1",
+        "active": 9119744,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.066389125,
+        "peak_bytes": 5177344,
+        "rows": 10000,
+        "write_s": 0.047872,
+        "sqlite": "3.53.1",
+        "active": 9119744,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.051977417,
+        "peak_bytes": 5177344,
+        "rows": 10000,
+        "write_s": 0.033781,
+        "sqlite": "3.53.1",
+        "active": 9119744,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.34336725,
+        "peak_bytes": 5177344,
+        "rows": 10000,
+        "write_s": 0.188522,
+        "sqlite": "3.53.1",
+        "active": 9119744,
+        "closed": 4521984,
+        "journal_mode": "wal",
+        "synchronous": 2,
+        "fullfsync": 1,
+        "checkpoint_fullfsync": 0
+      },
+      {
+        "wall_s": 0.068361667,
+        "peak_bytes": 5177344,
+        "rows": 10000,
+        "write_s": 0.049457,
         "sqlite": "3.53.1",
         "active": 9119744,
         "closed": 4521984,
@@ -1761,5 +1763,5 @@
     ]
   },
   "output_sha256": "7c25b54edd772f864d4f68b25ad73fc28912fa09cd3e6a62545b0e47697ff84e",
-  "finished_utc": "2026-12-22T21:32:02.778791+00:00"
+  "finished_utc": "2026-12-22T21:54:39.406130+00:00"
 }

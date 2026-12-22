@@ -1,6 +1,6 @@
 # Private v0.1 verification record
 
-Local run on 2026-12-23 (Moscow time), Apple M4, macOS 26.6.2 arm64, APFS. The tested implementation is commit `ca4f9ce`. Benchmark tooling is separate from the database. The native CLI was built with Blood 0.0.19 from the [pinned release](../research/blood-capabilities.md). The executable linked only to libSystem according to `otool -L`.
+Local run on 2026-12-23 (Moscow time), Apple M4, macOS 26.6.2 arm64, APFS. The production sources are at `ca4f9ce`, with additional tests at `60d4e7b` and an isolated build at `817e5d9`. Benchmark tooling is separate from the database. The native CLI was built with Blood 0.0.19 from the [pinned release](../research/blood-capabilities.md). The executable linked only to libSystem according to `otool -L`.
 
 ## Reproduce
 
@@ -31,11 +31,17 @@ The CLI suite also covers UTF-8 byte sorting, distinct composed and decomposed I
 
 Counts overlap where a single test loops over many inputs. The oracle checks document semantics. The independent [wire encoder](../tests/wire.py) and byte fixtures check framing. A real temporary child is terminated during buffered import. Both the surviving file and the recovered prefix are compared with expected bytes. See the [fault matrix](durability.md) for precise guarantees.
 
+## Build identity
+
+On this Mac the existing Blood 0.0.19 store produced a 417,604-byte executable and a fresh store produced a 434,116-byte executable from the same package and sources. Repeating the build with two new `--db` directories reproduced the clean result. A compile using the existing store reproduced the first result. Both passed conformance. The compiler-internal reason for the code generation difference is unknown.
+
+[The build script](../scripts/build-native.sh) now scopes a fresh temporary store to each executable build. Two independent Git archive extractions, each with a separate installation from the pinned local release archive, produced the same bytes as `make build` in the working directory. This is a local check on the pinned host and compiler. It does not establish cross-host or upstream compiler reproducibility.
+
 ## G3 checks on this Mac
 
-All three recorded phases used the same executable (SHA-256 `b7433890eac72837ff028c53954cc9830a07467759ba84581144745199183aab`). The measured source hashes match this checkout. Running the summary generator again reproduced both output files byte-for-byte. The native and Python measurements use synthetic seed-42 data. The normalized B2 projection, B3 lookup, B4 history and B4 as-of results also matched the corresponding stored digests in the [December 13 baseline](../benchmarks/results/standard_latest.json). The current CLI and the native SQLite comparator produced matching normalized full histories for both 100k streams.
+All three recorded phases used the same executable (SHA-256 `8b4d202388ae4802ab646f0870b987a22628b4d4c568da23ea37b22318b8f43c`). The measured source hashes match this checkout. Running the summary generator again reproduced both output files byte-for-byte. The native and Python measurements use synthetic seed-42 data. The normalized B2 projection, B3 lookup, B4 history and B4 as-of results also matched the corresponding stored digests in the [December 13 baseline](../benchmarks/results/standard_latest.json). The current CLI and the native SQLite comparator produced matching normalized full histories for both 100k streams.
 
-An exploratory sync matrix overlapped with development work and a separate period of sustained disk activity. Its slowest observed durable 10k run exceeded 100 seconds. That entire pilot used an earlier executable. The recorded series uses the same final executable for all phases, with tests completed before timing and no individual outliers removed.
+An exploratory sync matrix overlapped with development work and a separate period of sustained disk activity. Its slowest observed durable 10k run exceeded 100 seconds. That entire pilot used an earlier executable. A subsequent run on the development store is preserved in commit `6949b0e`. The recorded series uses the same final executable for all phases, with tests completed before timing and no individual outliers removed.
 
 ## Remaining limits
 

@@ -14,7 +14,7 @@ make build
 make demo         # creates and removes a temporary database
 ```
 
-[Bootstrap](scripts/bootstrap-macos.sh) checks pinned SHA-256 digests for the installer, release checksum list, archive and installed executable. It leaves shell profiles and the system installation alone. If this checkout already has the toolchain, start with `make demo`. It shows a restore, two lookups on one open session and recovery of a temporary damaged copy.
+[Bootstrap](scripts/bootstrap-macos.sh) checks pinned SHA-256 digests for the installer, release checksum list, archive and installed executable. It leaves shell profiles and the system installation alone. `make build` uses a fresh [compiler store](scripts/build-native.sh) so development history does not affect the executable on the tested Mac. If this checkout already has the toolchain, start with `make demo`. It shows a restore, two lookups on one open session and recovery of a temporary damaged copy.
 
 ## Undo an edit without losing history
 

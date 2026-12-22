@@ -8,7 +8,7 @@
 
 ## Reproduce the native G3 run
 
-From a checkout with the pinned Blood toolchain, Apple command line tools, Homebrew SQLite with JSONB and a Python build with SQLite JSONB support, run `make benchmark`. This compiles the database and two standalone SQLite C comparators. It creates temporary data under `build/`, verifies seed-42 manifests and records [raw results](../benchmarks/results/native_summary.md). Allow several GiB free. The per-commit sync test takes many minutes and can affect disk latency for other programs. Run it on a quiet machine.
+From a checkout with the pinned Blood toolchain, Apple command line tools, Homebrew SQLite with JSONB and a Python build with SQLite JSONB support, run `make benchmark`. This [builds the database with a fresh compiler store](../scripts/build-native.sh) and compiles two standalone SQLite C comparators. See [build identity](validation.md) for the local comparison with the incremental store. It creates temporary data under `build/`, verifies seed-42 manifests and records [raw results](../benchmarks/results/native_summary.md). Allow several GiB free. The per-commit sync test takes many minutes and can affect disk latency for other programs. Run it on a quiet machine.
 
 The [driver](../benchmarks/run_native.py) accepts `--phase standard`, `--phase open` and `--phase scale` for independent reruns. `--smoke` uses reduced iterations and scale sizes and writes only under `build/`. The original `benchmarks/run_baselines.py` measures earlier baseline-only configurations separately.
 
