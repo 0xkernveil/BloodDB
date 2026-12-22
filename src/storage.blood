@@ -58,7 +58,10 @@ pub fn payload(w: Window, row: Row) -> [u8] from { w } {
 @derive(Copy)
 pub struct OpenOptions { durable: bool, recovery: bool = false }
 
-pub fn scan(fd: std.os.Fd, end: u64, seed: std.crypto.SipKey, opts: OpenOptions) -> Index
+/// The file and index layers know only keys, tombstones and byte slices.
+/// The format-specific caller supplies the mandatory value validator.
+priv fn scan_log(fd: std.os.Fd, end: u64, seed: std.crypto.SipKey, opts: OpenOptions,
+    accept: |[u8]| -> bool) -> Index
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if end < FILE_HEADER { fail err("ERR_CORRUPT") }
     let w = window()
@@ -70,9 +73,7 @@ pub fn scan(fd: std.os.Fd, end: u64, seed: std.crypto.SipKey, opts: OpenOptions)
             Error { code, .. } if opts.recovery && code == "ERR_TORN_TAIL" => break
             _ => ?
         }
-        if !row.h.deleted {
-            let _ = validate(payload(w, row), seed, "") catch { Error { .. } => fail err("ERR_CORRUPT") }
-        }
+        if !row.h.deleted && !accept(payload(w, row)) { fail err("ERR_CORRUPT") }
         let h = row.h
         replay(mut idx, move row.id, h)?
     }

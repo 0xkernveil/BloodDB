@@ -72,23 +72,22 @@ pub fn import_jsonl(fd: std.os.Fd, mut idx: Index, path: str, field: str)
     out("{\"imported\":$count,\"latest_rev\":${idx.latest}}")?
 }
 
-pub fn perform(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, op: str, id: str,
-    rev: Option<u64>, doc: [u8], batch: bool)
+pub fn report_put(id: str, rev: u64) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    out("{\"id\":${std.json.encode(id)},\"rev\":$rev,\"op\":\"put\"}")?
+}
+
+pub fn perform_by_id(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, op: str, id: str,
+    rev: Option<u64>, batch: bool)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
-    let key = std.json.encode(id)
     match op {
-        "put" => {
-            let n = put(fd, mut idx, mut buf, id, doc)?
-            out("{\"id\":$key,\"rev\":$n,\"op\":\"put\"}")?
-        }
         "delete" => {
             let n = remove_doc(fd, mut idx, mut buf, id)?
-            out("{\"id\":$key,\"rev\":$n,\"op\":\"delete\"}")?
+            out("{\"id\":${std.json.encode(id)},\"rev\":$n,\"op\":\"delete\"}")?
         }
         "restore" => {
             let .Some(target) = rev else { fail err("ERR_INVALID_ARG") }
             let (n, old) = restore(fd, mut idx, mut buf, id, target)?
-            out("{\"id\":$key,\"rev\":$n,\"op\":\"restore\",\"restored_from_rev\":$old}")?
+            out("{\"id\":${std.json.encode(id)},\"rev\":$n,\"op\":\"restore\",\"restored_from_rev\":$old}")?
         }
         "get" => show_one(fd, idx, id, rev, batch)?
         "history" => show_history(fd, idx, id, batch)?
@@ -103,7 +102,8 @@ priv fn batch_line(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, data
     let op: Option<str> = .None
     let id: Option<str> = .None
     let rev: Option<u64> = .None
-    let doc: Vec<u8> = []
+    let start: u64 = 0
+    let end: u64 = 0
     while p.next_field_key()? is .Some(raw) {
         let k = std.json.key_str(raw)?
         match k {
@@ -116,7 +116,14 @@ priv fn batch_line(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, data
                 let n = p.read_u64() catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG") }
                 rev = .Some(n)
             }
-            "doc" if doc.is_empty() => doc = std.slice.to_vec(p.read_raw()?)
+            "doc" if end == 0 => {
+                // Consume just this object with the same 64-level limit as standalone put.
+                // Keep offsets into the input line until the rest of the envelope is valid.
+                start = p.offset()
+                let _ = object(mut p, 1, idx.seed, "")?
+                end = p.offset()
+                if end - start > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+            }
             "id" | "op" | "rev" | "doc" => fail err("ERR_DUPLICATE_KEY")
             _ => fail err("ERR_INVALID_ARG")
         }
@@ -124,9 +131,17 @@ priv fn batch_line(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, data
     if !p.at_end() { fail err("ERR_INVALID_JSON") }
     let .Some(action) = op else { fail err("ERR_INVALID_ARG") }
     let .Some(key) = id else { fail err("ERR_INVALID_ID") }
-    if (action == "put") == doc.is_empty() ||
-        (rev.is_some() && action != "get" && action != "restore") { fail err("ERR_INVALID_ARG") }
-    perform(fd, mut idx, mut buf, action, key, rev, doc, true)?
+    if action == "put" {
+        if end == 0 || rev.is_some() { fail err("ERR_INVALID_ARG") }
+        check_id(key)?
+        let n = append(fd, mut idx, mut buf, key, data[start..end])?
+        report_put(key, n)?
+    } else {
+        if end != 0 || (rev.is_some() && action != "get" && action != "restore") {
+            fail err("ERR_INVALID_ARG")
+        }
+        perform_by_id(fd, mut idx, mut buf, action, key, rev, true)?
+    }
 }
 
 pub fn batch_stream(fd: std.os.Fd, mut idx: Index)

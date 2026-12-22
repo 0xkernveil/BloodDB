@@ -42,7 +42,8 @@ pub fn recover_to(src: std.os.Fd, path: str, idx: Index) needs { std.sys.Fs } fa
     let tmp = std.path.join(dir, ".blooddb-$pid-$nonce.tmp")
     if tmp == path { fail err("ERR_INVALID_ARG") }
     let out = create_new(tmp)?
-    errdefer discard_temp(tmp)
+    let owns_tmp = true
+    errdefer { if owns_tmp { discard_temp(tmp) } }
     defer std.sys.Fs.close(move out)?
     std.sys.Fs.lock(out, .ExclusiveNonBlocking)?
     let buf = std.bytes.Bytes.with_capacity(BLOCK)
@@ -59,5 +60,6 @@ pub fn recover_to(src: std.os.Fd, path: str, idx: Index) needs { std.sys.Fs } fa
         _ => ?
     }
     std.sys.Fs.remove(tmp)?
+    owns_tmp = false
     if idx.durable { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))? }
 }

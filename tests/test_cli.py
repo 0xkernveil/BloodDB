@@ -203,6 +203,75 @@ class NativeTests(unittest.TestCase):
             self.assertIn(b"1.2300", data)
         self.call("delete", self.db, "x")
 
+    def test_batch_depth_envelope_and_recovery(self):
+        def envelope(raw, tail=b'"op":"put","id":"doc"'):
+            return b'{"doc": \t' + raw + b'  , ' + tail + b'}\n'
+
+        def nested(count):
+            return b'{"a":' + b'['*count + b']'*count + b'}'
+
+        valid = nested(63)
+        payload = b'{"x" : -0, "n": 1.2300, "object":{"key":"\\"}"}}'
+        data = (envelope(valid) + envelope(nested(64)) + envelope(nested(20000))
+                + envelope(b'{"x":1,"\\u0078":2}') + envelope(b'{"a":"\xff"}')
+                + envelope(b'{}', b'"id":"x","op":"put","rev":1')
+                + envelope(b'{}', b'"id":"x","op":"put","doc":{}')
+                + envelope(payload) + b'{"id":"doc","op":"get"}')
+        lines = self.call("batch", self.db, data=data).splitlines()
+        answers = list(map(json.loads, lines))
+        self.assertEqual(len(answers), 9)
+        self.assertEqual(answers[0]["rev"], 1)
+        self.assertEqual([x["error"]["code"] for x in answers[1:-2]],
+                         ["ERR_LIMIT_EXCEEDED", "ERR_LIMIT_EXCEEDED", "ERR_DUPLICATE_KEY",
+                          "ERR_INVALID_JSON", "ERR_INVALID_ARG", "ERR_DUPLICATE_KEY"])
+        self.assertEqual([x["rev"] for x in answers[-2:]], [2, 2])
+        self.assertIn(payload, lines[-1])
+        first = frame(1, 0, b"doc", valid)
+        self.assertEqual(self.db.read_bytes()[64:], first + frame(2, 64, b"doc", payload))
+
+    def test_batch_differential_json_acceptance(self):
+        from reference.model import parse_and_validate_json_object, BloodDBError
+        import random
+        rng = random.Random(99)
+        samples = []
+        for _ in range(5000):
+            digits = str(rng.randint(10, 10**18))
+            literal = (rng.choice(["", "-"]) + digits[:1] + "." + digits[1:]
+                       + rng.choice(["e", "E"]) + str(rng.randint(-350, 350)))
+            samples.append(b'{"n":' + literal.encode("ascii") + b'}')
+        alphabet = [x for x in range(256) if x not in {10, 13}]
+        for doc in [b"{}", br'{"n":true, "z":[null, 1, 2, {"k":"\uD800\uDC00"}]}',
+                    br'{"str":"\" quote \\\\ backslash"}']:
+            for _ in range(1500):
+                pos = rng.randrange(len(doc))
+                samples.append(doc[:pos] + bytes([rng.choice(alphabet)]) + doc[pos+1:])
+        requests = b"".join(b'{"op":"put","id":"x","doc":' + doc + b'}\n' for doc in samples)
+        output = self.call("--durability", "buffered", "batch", self.db, data=requests)
+        rev = 0
+        for line, doc in zip(output.split(b"\n")[:-1], samples, strict=True):
+            result = json.loads(line)
+            try:
+                parse_and_validate_json_object(doc)
+            except BloodDBError:
+                self.assertIn("error", result, doc)
+            else:
+                rev += 1
+                self.assertEqual(result, dict(op="put", id="x", rev=rev), doc)
+        self.assertGreater(rev, 0)
+        self.assertEqual(json.loads(self.call("get", self.db, "x"))["rev"], rev)
+
+    def test_reordered_unsynced_suffix_cannot_skip_a_gap(self):
+        prefix = header() + frame(1, 0)
+        second = frame(2, 64)
+        third = frame(3, len(prefix))
+        for suffix in [third + second, bytes(len(second)) + third, third,
+                       second[:40] + bytes(len(second)-40) + third]:
+            self.db.write_bytes(prefix + suffix)
+            target = self.dir / "new"
+            self.call("recover", self.db, "--output", target, rc=4, error="ERR_CORRUPT")
+            self.assertFalse(target.exists())
+            self.assertEqual(self.db.read_bytes(), prefix + suffix)
+
     def test_process_kill_mid_import(self):
         self.call("put", self.db, "base", '{"important":true}')
         original = self.db.read_bytes()

@@ -1,7 +1,7 @@
 BLOOD ?= $(if $(wildcard build/toolchain/bin/blood),$(CURDIR)/build/toolchain/bin/blood,blood)
 PYTHON ?= python3
 export PATH := $(CURDIR)/build/toolchain/bin:$(PATH)
-.PHONY: build bootstrap check test demo probes benchmark
+.PHONY: build bootstrap check test demo probes benchmark sanitize
 
 build:
 	@mkdir -p build
@@ -29,3 +29,14 @@ probes:
 
 benchmark: build
 	$(PYTHON) benchmarks/run_native.py
+
+# Apple clang 17's ASan runtime may stall before main on macOS 26.
+# Limit the alternate compiler to the diagnostic builds.
+LLVM_PREFIX ?= /opt/homebrew/opt/llvm@22
+sanitize:
+	@test -x "$(LLVM_PREFIX)/bin/clang" || { echo "Set LLVM_PREFIX to the installed LLVM 22 prefix" >&2; exit 1; }
+	@mkdir -p build
+	CC="$(LLVM_PREFIX)/bin/clang" PATH="$(LLVM_PREFIX)/bin:$$PATH" $(BLOOD) build --asan -o build/blooddb-asan
+	BLOODDB_BIN=build/blooddb-asan $(PYTHON) -m unittest discover -s tests -p test_cli.py
+	$(BLOOD) build --ubsan -o build/blooddb-ubsan
+	BLOODDB_BIN=build/blooddb-ubsan $(PYTHON) -m unittest discover -s tests -p test_cli.py

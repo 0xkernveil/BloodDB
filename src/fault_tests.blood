@@ -211,6 +211,10 @@ priv fn failed_update(sync: bool) -> bool needs { std.sys.Fs } fails { Error, st
     if !failed || !idx.degraded || idx.latest != 1 || idx.end != 121 || head(idx, "k").rev != 1 {
         return false
     }
+    let w = window()
+    let blocked = try { let _ = resolve(fd, idx, mut w, "k", .None)?; false }
+        catch { Error { code, .. } => code == "ERR_IO", _ => ? }
+    if !blocked { return false }
     try { let _ = put(fd, mut idx, mut b, "k", "{}")?; false }
     catch { Error { code, .. } => code == "ERR_IO", _ => ? }
 }
@@ -265,5 +269,37 @@ test "F7 incomplete file header cannot become a usable log" {
         let corrupt = try { let _ = reopen(true)?; false }
             catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
         assert corrupt
+    }
+}
+
+/// Errors before publishing the name may leave no output. After linking, an
+/// error in cleanup, directory sync or close may leave a complete copy.
+priv fn recovery_cut(cut: u64, seed: u64) -> u64
+    needs { std.sys.Fs, std.sim.Disk, Cut } fails { Error, std.sys.IoError } {
+    assert failed_update(false)?
+    let before = std.sys.Fs.read("/log")?
+    Cut.reset(cut)
+    let failed = provide { FaultFs } {
+        try { copy_prefix()?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+    }
+    assert failed == (cut != 0)
+    assert std.sys.Fs.read("/log")? == before
+    let visible = std.sys.Fs.exists("/copy")?
+    if cut == 0 { assert visible }
+    if visible { assert std.sys.Fs.read("/copy")?.view_of().eq(before.view_of()[0..121]) }
+    std.sim.Disk.crash(seed)
+    let survived = std.sys.Fs.exists("/copy")?
+    if cut == 0 { assert survived }
+    if survived { assert std.sys.Fs.read("/copy")?.view_of().eq(before.view_of()[0..121]) }
+    Cut.count()
+}
+
+test "F11 fault every recovery boundary including publish, directory sync and close" {
+    let n = provide { std.sim.SimDisk, std.sys.SimFs, Counting } { recovery_cut(0, 0)? }
+    assert n == 15
+    for cut in 1..=n {
+        for seed in 0..16u64 {
+            provide { std.sim.SimDisk, std.sys.SimFs, Counting } { let _ = recovery_cut(cut, seed)? }
+        }
     }
 }

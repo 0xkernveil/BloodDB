@@ -83,11 +83,16 @@ priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.
             recover_to(fd, a[3], idx)?
             out("{\"source\":${std.json.encode(db)},\"output\":${std.json.encode(a[3])},\"recovered_rev\":${idx.latest},\"valid_bytes\":${idx.end},\"dropped_trailing_bytes\":${size - idx.end}}")?
         }
+        "put" => {
+            let buf = std.bytes.Bytes.new()
+            let doc = put_input(a)?
+            let n = put(fd, mut idx, mut buf, a[2], doc)?
+            report_put(a[2], n)?
+        }
         _ => {
             let buf = std.bytes.Bytes.new()
-            let doc = if op == "put" { put_input(a)? } else { std.bytes.Bytes.new() }
-            let rev: Option<u64> = if op != "put" && a.len == 5 { .Some(parse_rev(a[4])?) } else { .None }
-            perform(fd, mut idx, mut buf, op, a[2], rev, doc, false)?
+            let rev: Option<u64> = if a.len == 5 { .Some(parse_rev(a[4])?) } else { .None }
+            perform_by_id(fd, mut idx, mut buf, op, a[2], rev, false)?
         }
     }
 }
