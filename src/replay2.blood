@@ -13,6 +13,8 @@ priv fn replay_tx(fd: std.os.Fd, mut db: Database, b: [u8]) -> Tx
     if is_commit(cmd.op) { select_branch(fd, mut db, cmd.source)? }
     else { select_branch(fd, mut db, "")? }
     let tx = begin_tx(db, move cmd)?
+    // Header and payload bounds were checked before reserving this exact span.
+    tx.data.reserve(h.size)
     let at: u64 = 0
     for _ in 0..h.count {
         let row = decode_record(raw, at)?

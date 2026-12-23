@@ -27,9 +27,9 @@ demo: build
 probes:
 	$(PYTHON) research/probes/run.py
 
+# Keep the frozen v0.1 and admission evidence intact. Re-runs go in build/.
 benchmark: build
-	$(PYTHON) benchmarks/run_native.py
-	$(PYTHON) benchmarks/summarize_native.py
+	$(PYTHON) benchmarks/run_v4.py --compiler "$(BLOOD)"
 
 # Apple clang 17's ASan runtime may stall before main on macOS 26.
 # Limit the alternate compiler to the diagnostic builds.

@@ -88,7 +88,7 @@ priv fn import2(fd: std.os.Fd, mut db: Database, path: str, field: str)
                 let _ = add_change(fd, db, mut tx, id, 1, r.line)?
                 if tx.count >= 16384 || tx.data.len() >= 8388608 {
                     commit_tx(fd, mut db, tx)?
-                    tx = edit_tx(db)?
+                    next_tx(db, mut tx, Operation { op: EDIT, source: db.selected.clone() })?
                 }
             }
             line += 1

@@ -28,6 +28,16 @@ priv fn begin_tx(db: Database, move cmd: Operation) -> Tx fails { Error } {
     Tx { cmd, base, last: db.current.latest, data: std.bytes.Bytes.new(), delta: std.SecureMap.with_key(db.seed), cache: window() }
 }
 
+/// A stream needs one staging buffer even across thousands of commits.
+/// Reuse its capacity, but rebuild the delta, read cache and target for
+/// every group. Keeping a cache from the old view would risk stale reads.
+priv fn next_tx(db: Database, mut tx: Tx, move cmd: Operation) fails { Error } {
+    let next = begin_tx(db, move cmd)?
+    std.mem.swap(mut next.data, mut tx.data)
+    next.data.clear()
+    tx = move next
+}
+
 priv fn edit_tx(db: Database) -> Tx fails { Error } {
     begin_tx(db, Operation { op: EDIT, source: db.selected.clone() })?
 }

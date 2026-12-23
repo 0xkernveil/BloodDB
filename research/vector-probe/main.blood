@@ -1,0 +1,58 @@
+namespace blooddb
+
+priv const WIDTH: u64 = 768 * 4
+priv const COUNT: u64 = 10000
+
+priv fn exercise() needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let xs = std.bytes.Bytes.with_capacity(WIDTH * COUNT + 1)
+    xs.push_byte(0)
+    let state: u64 = 42
+    for _ in 0..WIDTH / 4 * COUNT {
+        state = (state * 1664525 + 1013904223) & 4294967295
+        let v = (state >> 8).to_f32() / 8388608.0 - 1.0
+        xs.push_u32_le(v.to_bits())
+    }
+    let b = xs.view_of()[1..xs.len()]
+    let max_err: f64 = 0.0
+    let n: u64 = 0
+    for i in 0..COUNT {
+        let row = b[i * WIDTH..(i + 1) * WIDTH]
+        let q = b[0..WIDTH]
+        let diff = (cosine(row, q) - wide_cosine(row, q)).abs()
+        if !diff.is_finite() { fail std.sys.io(.Invalid, "accuracy") }
+        if diff > max_err { max_err = diff }
+        n += 1
+    }
+    for size in [1u64, 3u64, 4u64, 5u64, 7u64, 257u64, 1025u64] {
+        let x = b[0..size * 4]
+        let y = b[WIDTH..WIDTH + size * 4]
+        let diff = (cosine(x, y) - wide_cosine(x, y)).abs()
+        if !diff.is_finite() { fail std.sys.io(.Invalid, "remainder") }
+        if diff > max_err { max_err = diff }
+        n += 1
+    }
+    for bits in [1u32, 0x7f7fffffu32] {
+        let x = std.bytes.Bytes.new()
+        for _ in 0..9u64 { x.push_u32_le(bits) }
+        let diff = (cosine(x, x) - 1.0).abs()
+        if !diff.is_finite() || diff > 1e-12 { fail std.sys.io(.Invalid, "range") }
+        n += 1
+    }
+    std.sys.Stdio.write_out("{\"checks\":$n,\"max_error\":$max_err}\n")?
+    for pass in 0..32u64 {
+        let q = b[pass * WIDTH..(pass + 1) * WIDTH]
+        let sum: f64 = 0.0
+        let start = std.sys.Clock.now()
+        for i in 0..COUNT { sum += cosine(b[i * WIDTH..(i + 1) * WIDTH], q) }
+        let elapsed = std.sys.Clock.now() - start
+        std.sys.Stdio.write_out("{\"pass\":$pass,\"ns\":$elapsed,\"sum\":$sum}\n")?
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { exercise()?; 0 } catch {
+            std.sys.IoError { .. } => 1
+        }
+    }
+}

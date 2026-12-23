@@ -24,12 +24,12 @@ priv fn repack(src: std.os.Fd, current: Database, dst: std.os.Fd, mut db: Databa
         if tx.count > 0 && (h.op != EDIT || cmd.source != tx.cmd.source ||
             h.count + tx.count > 16384 || tx.data.len() + h.size > 8388608) {
             commit_tx(dst, mut db, tx)?
-            tx = edit_tx(db)?
+            next_tx(db, mut tx, Operation { op: EDIT })?
         }
         if tx.count == 0 {
             if is_commit(cmd.op) { select_branch(dst, mut db, cmd.source)? }
             else { select_branch(dst, mut db, "")? }
-            tx = begin_tx(db, move cmd)?
+            next_tx(db, mut tx, move cmd)?
         }
         let pos = TX_HEADER + h.name + h.source
         for _ in 0..h.count {
@@ -40,7 +40,7 @@ priv fn repack(src: std.os.Fd, current: Database, dst: std.os.Fd, mut db: Databa
         }
         if h.op != EDIT {
             commit_tx(dst, mut db, tx)?
-            tx = edit_tx(db)?
+            next_tx(db, mut tx, Operation { op: EDIT })?
         }
     }
     if tx.count != 0 { commit_tx(dst, mut db, tx)? }
@@ -81,7 +81,7 @@ priv fn retain(src: std.os.Fd, current: Database, dst: std.os.Fd, mut db: Databa
         let _ = add_revision(dst, db, mut tx, r.id, r.h.kind, payload(w, r), r.h.rev)?
         if tx.count >= 16384 || tx.data.len() >= 8388608 {
             commit_tx(dst, mut db, tx)?
-            tx = begin_tx(db, Operation { op: RETAIN })?
+            next_tx(db, mut tx, Operation { op: RETAIN })?
         }
     }
     if tx.count > 0 { commit_tx(dst, mut db, tx)? }
