@@ -52,7 +52,7 @@ sanitize:
 	sh scripts/build-native.sh "$(BLOOD)" blooddb-ubsan --ubsan
 	BLOODDB_BIN=build/blooddb-ubsan $(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 
-.PHONY: bindings wasm test-bindings test-wasm test-playground test-all
+.PHONY: bindings wasm test-bindings test-wasm test-playground test-node test-all
 
 bindings:
 	sh scripts/build-bindings.sh "$(BLOOD)" native
@@ -72,5 +72,8 @@ test-wasm: build wasm
 test-playground: test-wasm
 	$(NODE) --no-warnings tests/playground.mjs
 
-test-all: test test-bindings test-wasm
+test-node: build wasm
+	$(NODE) --no-warnings --test tests/node_sdk.test.mjs
+
+test-all: test test-bindings test-wasm test-node
 	$(PYTHON) tests/indexed_history.py

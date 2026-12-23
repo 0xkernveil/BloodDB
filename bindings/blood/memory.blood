@@ -174,7 +174,12 @@ priv fn web_command(argv: [u8]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Rando
     if args[1] != "/memory.bdb" { fail err("ERR_INVALID_ARG") }
     match args[0] {
         "repair" | "recover" | "dump" | "load" | "compact" | "import" => fail err("ERR_INVALID_ARG")
-        "put" => { for arg in args { if arg == "--file" { fail err("ERR_INVALID_ARG") } } }
+        "put" => {
+            // argv[2] is a literal key, including a key named "--file".
+            for i in 0..args.len() {
+                if i >= 3 && args[i] == "--file" { fail err("ERR_INVALID_ARG") }
+            }
+        }
         _ => ()
     }
     command(args, false)?
