@@ -42,9 +42,14 @@ esac
 cd "$pkg"
 "$compiler" --db store check
 if [ "$target" = native ]; then
-    "$compiler" --db store build blooddb --emit cdylib --emit-header blooddb.h -o libblooddb.dylib
+    # The linker only finds -lblooddb under the host's shared-library suffix.
+    case "$(uname -s)" in
+        Darwin) shared=libblooddb.dylib ;;
+        *) shared=libblooddb.so ;;
+    esac
+    "$compiler" --db store build blooddb --emit cdylib --emit-header blooddb.h -o "$shared"
     "$compiler" --db store build blooddb --emit staticlib -o libblooddb.a
-    mv libblooddb.dylib libblooddb.a blooddb.h "$out/"
+    mv "$shared" libblooddb.a blooddb.h "$out/"
 else
     if [ -z "${BLOOD_WASM_LD:-}" ] && [ -x /opt/homebrew/opt/lld@22/bin/wasm-ld ]; then
         export BLOOD_WASM_LD=/opt/homebrew/opt/lld@22/bin/wasm-ld

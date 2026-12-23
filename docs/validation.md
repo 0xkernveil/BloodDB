@@ -1,5 +1,20 @@
 # BloodDB verification record
 
+## Linux x86-64 · 2026-12-24
+
+Tested on an Intel Core i7-1165G7, 16 GB, btrfs, Omarchy (Arch Linux, kernel 7.3.10, glibc 2.44), with clang and LLD 23.1.5, Node 26.14.0, Python 3.14.10 and Google Chrome 159. The pinned compiler reports `blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)`. No product Blood source changed.
+
+| Check | Observed result |
+| --- | --- |
+| `make bootstrap` | A copy of the tree without `build/` downloaded and installed the toolchain. All pinned digests matched and a modified archive was rejected. |
+| `make test-all` | Check passed, zero lint findings, native tests 17/17, Python discovery 73/73, three differential seeds, C static and shared linking, Python ctypes, WebAssembly and indexed history passed. |
+| `make demo` | Both walkthroughs finished. |
+| `make sanitize` | All 73 Python tests passed on the ASan and UBSan builds with `LLVM_PREFIX=/usr`. |
+| `make test-playground` | The offline Chrome suite passed with playwright-core 1.65.1. |
+| Sync calls | An `LD_PRELOAD` shim saw one durable `put` take an exclusive non-blocking `flock` and call `fsync` twice. |
+
+Not run on Linux: the benchmarks and research probes, which assume macOS tools, and any arm64 host. Physical power loss remains untested. All published performance numbers are from the Apple M4.
+
 ## v0.4.1 experimental · 2026-12-23 UTC
 
 Tested locally on Apple M4, 16 GiB, APFS, macOS 26.6.2 arm64. The [pinned compiler](../research/blood-capabilities.md) reports `blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)`. Product storage sources are at `193a539`. The [console and browser checks](../tests/playground.mjs) include the subsequent UI changes. Host checks are local and use synthetic data.

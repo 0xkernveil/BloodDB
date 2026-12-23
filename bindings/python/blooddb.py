@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes as c
 import json
+import sys
 from pathlib import Path
 
 
@@ -28,7 +29,8 @@ class Database:
     def __init__(self, path, *, library=None, buffered=False):
         self.path = str(path)
         self.buffered = buffered
-        default = Path(__file__).resolve().parents[2] / "build" / "libblooddb.dylib"
+        name = "libblooddb.dylib" if sys.platform == "darwin" else "libblooddb.so"
+        default = Path(__file__).resolve().parents[2] / "build" / name
         self.lib = c.CDLL(str(library or default))
         self.lib.blooddb_exec.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t,
                                          c.c_uint32, c.c_void_p, c.c_size_t]

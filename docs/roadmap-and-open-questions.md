@@ -1,6 +1,6 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.4.1 experimental** · Public experimental release (macOS arm64) · 2026-12-23
+**v0.4.1 experimental** · Public experimental release (macOS arm64, Linux x86-64) · 2026-12-23
 
 ---
 
@@ -34,7 +34,7 @@
 
 ### G4: Public experimental release published on GitHub
 
-[BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The tested host is macOS arm64. Files are plaintext and writers share one exclusive lock.
+[BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The tested hosts are macOS arm64 and Linux x86-64. Files are plaintext and writers share one exclusive lock.
 
 ---
 

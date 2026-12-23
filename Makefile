@@ -8,7 +8,7 @@ build:
 	sh scripts/build-native.sh "$(BLOOD)" blooddb
 
 bootstrap:
-	sh scripts/bootstrap-macos.sh
+	sh scripts/bootstrap.sh
 
 check:
 	$(BLOOD) check
@@ -44,9 +44,13 @@ benchmark: build
 
 # Apple clang 17's ASan runtime may stall before main on macOS 26.
 # Limit the alternate compiler to the diagnostic builds.
+ifeq ($(shell uname -s),Darwin)
 LLVM_PREFIX ?= /opt/homebrew/opt/llvm@22
+else
+LLVM_PREFIX ?= /usr
+endif
 sanitize:
-	@test -x "$(LLVM_PREFIX)/bin/clang" || { echo "Set LLVM_PREFIX to the installed LLVM 22 prefix" >&2; exit 1; }
+	@test -x "$(LLVM_PREFIX)/bin/clang" || { echo "Set LLVM_PREFIX to an installed LLVM prefix" >&2; exit 1; }
 	CC="$(LLVM_PREFIX)/bin/clang" PATH="$(LLVM_PREFIX)/bin:$$PATH" sh scripts/build-native.sh "$(BLOOD)" blooddb-asan --asan
 	BLOODDB_BIN=build/blooddb-asan $(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 	sh scripts/build-native.sh "$(BLOOD)" blooddb-ubsan --ubsan
