@@ -177,11 +177,10 @@ class Server:
         elif not self.legacy and method != "ping":
             raise RPCError(-32600, "Initialize first or provide MCP request metadata")
 
-        if method == "ping":
+        if method == "ping" and not modern:
             result = {}
         elif method == "server/discover" and modern:
-            result = {"supportedVersions": [MODERN], "capabilities": CAPABILITIES,
-                      "_meta": {NS + "serverInfo": INFO}, **CACHE}
+            result = {"supportedVersions": [MODERN], "capabilities": CAPABILITIES, **CACHE}
         elif method == "tools/list":
             if params.get("cursor") is not None:
                 raise RPCError(-32602, "Unknown cursor")
@@ -201,6 +200,7 @@ class Server:
             raise RPCError(-32601, "Method not found")
         if modern:
             result["resultType"] = "complete"
+            result["_meta"] = {NS + "serverInfo": INFO}
         return result
 
     def respond(self, raw):

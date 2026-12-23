@@ -108,8 +108,10 @@ class Protocol(StdioCase):
         self.assertEqual(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "blooddb")
         self.assertIn("tools", result["capabilities"])
         self.assertEqual(result["cacheScope"], "private")
+        self.rpc("ping", {"_meta": META}, -32601)  # removed in 2026-07-28
         listing = self.rpc("tools/list", {"_meta": META})
         self.assertEqual(listing["resultType"], "complete")
+        self.assertEqual(listing["_meta"], result["_meta"])
         self.assertEqual(listing["ttlMs"], 0)
         self.assertEqual({t["name"] for t in listing["tools"]}, {"blooddb_" + k for k in TOOLS.split()})
         for tool in listing["tools"]:
@@ -119,7 +121,10 @@ class Protocol(StdioCase):
         call = {"name": "blooddb_init"}
         self.rpc("tools/call", call, -32600)  # discovery does not create a session
         self.assertFalse(self.db.exists())
-        self.assertFalse(self.rpc("tools/call", {**call, "_meta": META})["isError"])
+        created = self.rpc("tools/call", {**call, "_meta": META})
+        self.assertFalse(created["isError"])
+        self.assertEqual(created["_meta"], result["_meta"])
+        self.assertEqual(created["resultType"], "complete")
 
     def test_legacy_errors_notifications_and_recovery(self):
         self.start("--db", self.db, initialize=False)
