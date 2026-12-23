@@ -66,6 +66,7 @@ test-bindings: build bindings
 
 test-wasm: build wasm
 	$(NODE) --no-warnings tests/wasm.mjs
+	$(NODE) --no-warnings --test tests/playground_guides.test.mjs
 
 # Optional browser QA. See docs/embedding.md for the pinned Playwright setup.
 test-playground: test-wasm

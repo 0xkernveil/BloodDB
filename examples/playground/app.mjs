@@ -345,10 +345,17 @@ on("reset", "click", async () => {
   if (await ask("Replace all in-memory data with the original example?", "Reset")) await reset();
 });
 
+setTheme(matchMedia("(prefers-color-scheme: dark)").matches);
+on("theme", "click", () => setTheme(document.documentElement.dataset.theme !== "dark"));
+on("guide-tab", "click", () => setMode(true));
+on("workbench-tab", "click", () => setMode(false));
+
 try {
   engine = await WebAssembly.compile(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
   await reset();
+  await mountGuide(engine);
 } catch (error) {
+  guideError(error);
   el("state").classList.add("error");
   show("state", "Failed to start");
   complain(error);

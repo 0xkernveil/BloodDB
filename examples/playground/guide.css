@@ -1,0 +1,159 @@
+/* The guided demos and editor share a theme, but keep separate volumes. */
+.topbar, .mode, .brand, .intro, .lab-top, .lab-bottom, #demo-actions, .choices, .edge, .ranking {
+  display: flex;
+  align-items: center;
+}
+.topbar {
+  height: var(--bar);
+  gap: 1.4rem;
+  padding-inline: max(4%, (100vw - 1140px) / 2);
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.brand { font-size: 1.63rem; font-weight: 780; letter-spacing: -.05em; line-height: 1 }
+.brand span, .brand svg { color: var(--accent) }
+.brand svg { margin-right: .55rem; width: 1.55rem }
+.topbar button, #guide button { font: inherit; font-size: 14px; font-weight: 600; line-height: 1.35; padding: 10px 15px }
+.mode { background: var(--pale); border-radius: 9px; gap: 2px; padding: 3px }
+.mode button { border-color: transparent; padding: 7px 14px; background: transparent; color: var(--muted) }
+.mode [aria-pressed="true"] { color: var(--ink); background: var(--paper); border-color: var(--line); box-shadow: 0 1px 3px #1011140c }
+#theme { display: grid; place-items: center; padding: 8px; border-radius: 50% }
+#theme[aria-pressed="true"] .moon, #theme[aria-pressed="false"] .sun { display: none }
+.runtime { margin-left: auto; font-size: 13px; color: var(--muted) }
+.runtime::before, #proof:not(:empty)::before {
+  display: inline-block;
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 100%;
+  margin: 0 8px 1px 0;
+  background: var(--good);
+}
+#guide { margin: 0 auto; width: min(92%, 1140px); font-size: 16px; line-height: 1.48 }
+.intro { justify-content: space-between; gap: 16px; margin: clamp(24px, 4.5vh, 60px) 0 26px }
+.intro h1 { font-size: clamp(29px, 4vw, 52px); line-height: 1.1; letter-spacing: -.055em; font-weight: 740 }
+.intro em { font-style: normal; color: var(--accent) }
+.intro p, #demo-copy { color: var(--muted); margin-top: 9px }
+.rail { width: 23%; flex-shrink: 0 }
+.scenarios { display: grid; grid-template-columns: 1fr 1.1fr 1.34fr; gap: 12px; margin-bottom: 16px }
+#guide .scenarios button {
+  text-align: left;
+  border-radius: 13px;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  font-size: clamp(15px, 1.43vw, 18px);
+  font-weight: 650;
+  letter-spacing: -.025em;
+  padding: 19px clamp(13px, 1.65vw, 22px);
+}
+.scenarios svg { flex: none; width: 25px; height: 25px; stroke: var(--muted); stroke-width: 1.65; stroke-linecap: round; fill: none }
+.scenarios small, #demo-kicker, .demo-label {
+  display: block;
+  margin-bottom: 5px;
+  font: 600 11px/1.4 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: .065em;
+  color: var(--muted);
+}
+#guide .scenarios button[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); box-shadow: inset 0 0 0 .4px var(--accent) }
+.scenarios [aria-pressed="true"] small { color: var(--accent) }
+.scenarios [aria-pressed="true"] svg { stroke: var(--accent) }
+.lab {
+  --pad: clamp(18px, 2.7vw, 36px);
+  background: var(--paper);
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  padding: 16px var(--pad) 0;
+  box-shadow: 0 5px 16px #0f101607;
+  overflow-wrap: anywhere;
+}
+.lab-top, .lab-bottom { justify-content: space-between; gap: 10px; flex-wrap: wrap }
+#demo-kicker { color: var(--accent); margin: 0 }
+#guide #restart, #guide #inspect { border: 0; padding: 8px 0; background: transparent; font-size: 14px; color: var(--muted) }
+#guide #restart:hover, #guide #inspect { color: var(--ink) }
+#guide #inspect:hover { color: var(--accent) }
+#demo-title { font-size: clamp(22px, 2.35vw, 30px); line-height: 1.2; margin-top: 3px; letter-spacing: -.04em }
+#demo-copy { font-size: 16px; max-width: 85ch }
+#demo-view { margin: 22px 0 }
+#demo-actions, .choices { gap: 10px; flex-wrap: wrap }
+#demo-actions { margin: 20px 0 24px }
+#demo-actions:empty { display: none }
+#guide .primary { color: #fff; background: var(--button); border-color: var(--button); font-weight: 650 }
+#guide .primary:hover:not(:disabled) { background: #991331 }
+#demo-error { color: var(--accent); padding-bottom: 14px }
+.lab-bottom { border-top: 1px solid var(--line); min-height: 55px; padding: 9px 0 }
+#proof { font-size: 13px; color: var(--muted) }
+.demo-table { width: 100%; table-layout: fixed; border-spacing: 0; font: 14px/1.45 var(--mono) }
+.demo-table td, .demo-table th { padding: 10px 16px; border-bottom: 1px solid var(--line); text-align: left }
+.demo-table thead th { background: var(--canvas); font-size: 12px; color: var(--muted) }
+.demo-table thead th:first-child { border-radius: 9px 0 0 0 }
+.demo-table thead th:last-child { border-radius: 0 9px 0 0 }
+.demo-table tbody th { color: var(--muted); font-weight: 500 }
+.demo-table td.warn { background: var(--tint); color: var(--accent); font-weight: 650 }
+.demo-table td.keep, .demo-note { background: var(--success); color: var(--good); font-weight: 650 }
+.demo-table td.own { color: var(--cool); font-weight: 650 }
+.demo-note { padding: 10px 14px; border-radius: 9px; font-size: 14px; margin-top: 16px }
+.choices { margin: 0 0 16px; max-height: 145px; overflow-y: auto; padding: 4px }
+#guide .choices button { font: 13px/1.4 var(--mono); padding: 8px 12px }
+#guide .choices button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--tint) }
+.demo-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px }
+.demo-pane { border: 1px solid var(--line); border-radius: 12px; padding: 20px }
+.demo-pane h3 { margin: 6px 0 12px; font-size: 20px; letter-spacing: -.02em }
+.demo-pane p { color: var(--muted); font-size: 14px }
+.ranking { gap: 16px; font: 14px/2.1 var(--mono); justify-content: space-between }
+.ranking span { min-width: 5ch }
+.ranking meter { flex: 1; width: 0; min-width: 0; height: 15px }
+.ranking meter::-webkit-meter-bar { background: var(--pale); border: none }
+.ranking meter::-webkit-meter-optimum-value { background: var(--cool); border-radius: 8px }
+.demo-pane:last-child meter::-webkit-meter-optimum-value { background: var(--lavender) }
+.ranking meter::-moz-meter-bar { background: var(--cool) }
+.demo-pane:last-child meter::-moz-meter-bar { background: var(--lavender) }
+.edge { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 14px; gap: 12px; font: 14px var(--mono); flex-wrap: wrap }
+.edge small { color: var(--muted) }
+.transcript { margin-top: 14px; border-radius: 12px; background: var(--paper); border: 1px solid var(--line); padding: 0 20px }
+.transcript summary { padding: 15px 0; font-size: 14px; font-weight: 600; cursor: pointer }
+.transcript p, .fineprint { font-size: 13px; color: var(--muted) }
+#trace { font: 13px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; margin: 14px 0 18px }
+.fineprint { padding: 20px 0 32px; text-align: center }
+@media (max-width: 930px) {
+  .scenarios { gap: 8px }
+  #guide .scenarios button { gap: 9px }
+  .scenarios svg { width: 20px }
+  .scenarios small { font-size: 10px }
+  .rail { width: 20% }
+}
+@media (max-width: 720px) {
+  .runtime, .rail { display: none }
+  .topbar { justify-content: space-between; gap: 6px }
+  .brand { font-size: 20px }
+  .brand svg { width: 17px; margin-right: 5px }
+  .mode button { font-size: 13px; padding: 7px 9px }
+  #theme { padding: 6px }
+  .intro { margin: 24px 0 18px }
+  .intro p, #demo-copy { font-size: 15px }
+  .scenarios { grid-template-columns: minmax(0, 1fr); gap: 7px }
+  #guide .scenarios button { padding: 12px 14px; border-radius: 10px; gap: 12px }
+  .scenarios small { display: none }
+  .lab { padding-top: 9px }
+  #demo-kicker, .demo-label { font-size: 10px }
+  #demo-title { margin-top: 6px }
+  #guide #restart { font-size: 13px }
+  #demo-view { margin: 16px 0 }
+  .demo-table { font-size: clamp(11px, 3.2vw, 14px) }
+  .demo-table td, .demo-table th { padding: 9px 3px }
+  .demo-table thead th { font-size: 11px }
+  .demo-pair { grid-template-columns: minmax(0, 1fr); gap: 10px }
+  .demo-pane { padding: 14px }
+  .lab-bottom { gap: 0 }
+  #demo-actions button { flex: 1 1 160px }
+}
+@media (max-width: 380px) {
+  .brand svg { display: none }
+  .brand { font-size: 17px }
+  .mode button { font-size: 12px; padding: 6px }
+  .lab { --pad: 12px }
+  .demo-table td, .demo-table th { padding-inline: 2px }
+  #workbench .document { gap: 5px }
+  #workbench .document button { font-size: 12px; padding-inline: 6px }
+}

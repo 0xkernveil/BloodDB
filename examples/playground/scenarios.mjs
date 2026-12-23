@@ -1,0 +1,125 @@
+// Run against a fresh WASM volume. All values, revisions, rankings and guards
+// shown in the tours come from BloodDB, including the final verification.
+export function startScenario(kind, volume) {
+  const commands = [];
+  function run(args, edits) {
+    const data = edits?.map(row => JSON.stringify(row)).join("\n");
+    const result = edits || args[0] === "edge" ? volume.rows(args, data) : volume.json(args);
+    const line = args.map(s => /^[\w:/@.-]+$/.test(s) ? s : JSON.stringify(s)).join(" ");
+    commands.push(data ? line + "\n" + data : line);
+    // Keep an interactive session bounded even if the user explores for hours.
+    if (commands.length > 40) commands.shift();
+    return result;
+  }
+  run(["init", "--memory"]);
+  const scenario = {agent: agentReview, time: revisionBrowser, memory: memoryComparison}[kind];
+  if (!scenario) throw new RangeError("Unknown demo");
+  const steps = scenario(run);
+  return {kind, commands, ...steps, verify: () => volume.json(["verify"])};
+}
+
+function agentReview(run) {
+  const key = "order/1042";
+  const branch = "agent-1";
+  const receipt = "receipt/1042";
+  const initial = {refund: "pending", owner: "Sam", priority: "normal"};
+  run(["put", key, JSON.stringify(initial)]);
+  const base = run(["snapshot", "create", "baseline"]);
+  run(["branch", "create", branch, "--snapshot", "baseline"]);
+  run(["batch", "--atomic", "--branch", branch, "--if-head", String(base.commit)], [
+    {op: "put", id: key, doc: {...initial, refund: "paid", owner: "Jo"}},
+    {op: "put", id: receipt, doc: {ref: "FAKE-42"}}
+  ]);
+  run(["put", key, JSON.stringify({...initial, priority: "urgent"}), "--if-head", String(base.commit)]);
+  const baseline = run(["get", key, "--snapshot", "baseline"]);
+  let stage = "review";
+  let diff = run(["diff", "snapshot:baseline", branch, "--values"]);
+  let preview;
+  const merge = ["merge", branch, "--branch", "main", "--json-fields"];
+  function view() {
+    return {stage, key, baseline, diff, preview, main: run(["get", key, "--branch", "main"])};
+  }
+  function clean() {
+    if (stage !== "review") throw new Error("Restart to review the original proposal");
+    const proposal = diff.changes.find(row => row.id === key).after.doc;
+    run(["batch", "--atomic", "--branch", branch, "--if-head", String(diff.to)], [
+      {op: "put", id: key, doc: {...baseline.doc, owner: proposal.owner}},
+      {op: "delete", id: receipt}
+    ]);
+    diff = run(["diff", "snapshot:baseline", branch, "--values"]);
+    preview = run([...merge, "--dry-run"]);
+    stage = "preview";
+  }
+  function accept() {
+    if (stage !== "preview" || preview.conflicts.length) throw new Error("Review a clean merge first");
+    run([...merge, "--if-head", String(preview.ours), "--if-source", String(preview.theirs)]);
+    stage = "merged";
+  }
+  function rollback() {
+    if (!["review", "preview"].includes(stage)) throw new Error("Restart before dropping a branch");
+    run(["branch", "drop", branch]);
+    stage = "dropped";
+  }
+  return {view, clean, accept, rollback};
+}
+
+function revisionBrowser(run) {
+  const key = "launch/banner";
+  for (const [headline, action] of [
+    ["Private beta", "Request access"], ["Open beta", "Try it now"], ["Sold out", "Join waitlist"]
+  ]) run(["put", key, JSON.stringify({headline, action})]);
+  let selected = run(["history", key]).revisions[0].rev;
+  let restored;
+  let head;
+  function view() {
+    const {revisions} = run(["history", key]);
+    const current = revisions.at(-1);
+    const prior = run(["get", key, "--rev", String(selected)]);
+    head = run(["status"]).commit;
+    return {key, revisions, current, prior, restored};
+  }
+  function select(rev) {
+    selected = rev;
+    restored = undefined;
+  }
+  function restore() {
+    if (head === undefined) throw new Error("Select a previous revision");
+    restored = run(["restore", key, "--rev", String(selected), "--if-head", String(head)]);
+    head = undefined;
+  }
+  return {view, select, restore};
+}
+
+function memoryComparison(run) {
+  const branch = "experiment";
+  const initial = [
+    {op: "put", id: "guide", doc: {title: "Quick start"}},
+    {op: "vector", id: "guide", vector: [1, 0, 0]},
+    {op: "put", id: "faq", doc: {title: "Troubleshooting"}},
+    {op: "vector", id: "faq", vector: [0.6, 0.8, 0]},
+    {op: "put", id: "api", doc: {title: "API reference"}},
+    {op: "vector", id: "api", vector: [0, 1, 0]},
+    {op: "edge", from: "guide", relation: "links", to: "api"}
+  ];
+  const batch = run(["batch", "--atomic"], initial);
+  const base = run(["branch", "create", branch]);
+  run(["batch", "--atomic", "--branch", branch, "--if-head", String(base.commit)], [
+    {op: "put", id: "guide", doc: {title: "Developer guide"}},
+    {op: "vector", id: "guide", vector: [0.28, 0.96, 0]},
+    {op: "unedge", from: "guide", relation: "links", to: "api"},
+    {op: "edge", from: "guide", relation: "links", to: "faq"}
+  ]);
+  const queries = [[1, 0, 0], [0, 1, 0], [0.6, 0.8, 0]];
+  let index = 0;
+  function view() {
+    const views = ["main", branch].map(name => {
+      const flags = ["--branch", name];
+      const result = run(["vector", "search", JSON.stringify(queries[index]), "--limit", "3", ...flags]);
+      const links = run(["edge", "list", "guide", ...flags]);
+      const title = run(["get", "guide", ...flags]).doc.title;
+      return {name, result, links, title};
+    });
+    return {views, queries, index, edits: batch.length, commit: base.commit};
+  }
+  return {view, select(i) { index = i; }};
+}

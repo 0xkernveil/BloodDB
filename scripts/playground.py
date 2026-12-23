@@ -1,17 +1,38 @@
-"""Package the verified WASM and local UI as one offline HTML file."""
+"""Package the WASM engine and UI as one offline page and a Pages artifact."""
 from base64 import b64encode
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[1]
-src = root / "examples/playground"
-build = root / "build"
-html = (src / "index.html").read_text()
-for token, value in {
-    "/* CSS */": (src / "style.css").read_text(),
-    "/* VOLUME */": (root / "bindings/wasm/volume.mjs").read_text(),
-    "/* APP */": (src / "app.mjs").read_text(),
-    "WASM_BASE64": b64encode((build / "blooddb.wasm").read_bytes()).decode(),
-}.items():
-    assert html.count(token) == 1
-    html = html.replace(token, value)
-(build / "playground.html").write_text(html)
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "examples/playground"
+BUILD = ROOT / "build"
+
+
+def page():
+    html = (SRC / "index.html").read_text(encoding="utf-8")
+    module = (BUILD / "blooddb.wasm").read_bytes()
+    if not module.startswith(b"\0asm\x01\0\0\0"):
+        raise ValueError("Expected a WebAssembly 1 binary. Run make wasm.")
+    for token, value in {
+        "/* CSS */": "\n".join((SRC / name).read_text(encoding="utf-8")
+                                for name in ("style.css", "guide.css")),
+        "/* VOLUME */": (ROOT / "bindings/wasm/volume.mjs").read_text(encoding="utf-8"),
+        "/* SCENARIOS */": (SRC / "scenarios.mjs").read_text(encoding="utf-8"),
+        "/* GUIDE */": (SRC / "guide.mjs").read_text(encoding="utf-8"),
+        "/* APP */": (SRC / "app.mjs").read_text(encoding="utf-8"),
+        "WASM_BASE64": b64encode(module).decode("ascii"),
+    }.items():
+        if html.count(token) != 1:
+            raise ValueError(f"Missing or duplicate placeholder {token}")
+        if "</script" in value.lower() or "</style" in value.lower():
+            raise ValueError(f"Unsafe embedded content for {token}")
+        html = html.replace(token, value)
+    return html.encode("utf-8")
+
+
+if __name__ == "__main__":
+    data = page()
+    for path in (BUILD / "playground.html", ROOT / "site/index.html"):
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(data)
+        print(f"Wrote {path.relative_to(ROOT)} ({len(data):,} bytes)")
