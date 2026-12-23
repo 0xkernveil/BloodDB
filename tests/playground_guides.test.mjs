@@ -7,6 +7,7 @@ import {createBloodDB} from "../bindings/wasm/volume.mjs";
 import {startScenario} from "../examples/playground/scenarios.mjs";
 
 const html = readFileSync("site/index.html", "utf8");
+const inline = html.split('<script type="module">')[1].split("</script>")[0];
 const encoded = html.match(/const encoded = "([a-zA-Z0-9+/=]+)";/)[1];
 const bytes = Buffer.from(encoded, "base64");
 const engine = await WebAssembly.compile(bytes);
@@ -23,12 +24,90 @@ test("offline and Pages artifacts contain the same local code, CSS and WASM", ()
   }
   const ids = [...html.matchAll(/ id="([^"]+)"/g)].map(m => m[1]);
   assert.equal(new Set(ids).size, ids.length);
-  const inline = html.split('<script type="module">')[1].split("</script>")[0];
   for (const [, id] of inline.matchAll(/\b(?:el|on|show)\("([^"]+)"/g)) {
     assert.ok(ids.includes(id), "Missing control " + id);
   }
   const parsed = spawnSync(process.execPath, ["--input-type=module", "--check"], {input: inline});
   assert.equal(parsed.status, 0, parsed.stderr.toString().slice(-300));
+});
+
+// Exercise the published module and its event handlers with small stand-ins for
+// the controls. This does not test browser rendering, focus order or CSP enforcement.
+test("the bundled controls switch demos and require confirmation to replace the editor", async t => {
+  class Control {
+    children = [];
+    dataset = {};
+    attrs = {};
+    listeners = {};
+    classList = {add() {}, toggle() {}};
+    constructor(tag) { this.tag = tag; }
+    append(...items) { this.children.push(...items); }
+    replaceChildren(...items) { this.children = items; }
+    setAttribute(key, value) { this.attrs[key] = value; }
+    querySelectorAll() { return []; }
+    querySelector(selector) {
+      return this.children.find(item => selector === "button" ? item.tag === "button" :
+        selector === ".choices" ? item.className === "choices" : item.attrs["aria-pressed"] === "true");
+    }
+    child(tag) { const node = new Control(tag); this.append(node); return node; }
+    createTHead() { return this.child("thead"); }
+    createTBody() { return this.child("tbody"); }
+    insertRow() { return this.child("tr"); }
+    addEventListener(event, callback) { this.listeners[event] = callback; }
+    click() { assert.ok(!this.disabled); return (this.onclick ?? this.listeners.click)({}); }
+    focus() {}
+    showModal() { this.open = true; }
+    close(value) { assert.ok(this.open); this.open = false; this.returnValue = value; this.listeners.close(); }
+  }
+  const controls = Object.fromEntries([...html.matchAll(/<(\w+)[^>]*? id="([^"]+)"/g)]
+    .map(([, tag, id]) => [id, new Control(tag)]));
+  const demos = [...html.matchAll(/<button data-demo="([^"]+)"/g)]
+    .map(([, demo]) => Object.assign(new Control("button"), {dataset: {demo}}));
+  const document = {
+    documentElement: new Control("html"),
+    getElementById: id => controls[id],
+    createElement: tag => new Control(tag),
+    createDocumentFragment: () => new Control("fragment"),
+    querySelectorAll: selector => selector === "[data-demo]" ? demos : []
+  };
+  for (const [key, value] of Object.entries({document, Option: Control, matchMedia: () => ({matches: false})})) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => old ? Object.defineProperty(globalThis, key, old) : delete globalThis[key]);
+    Object.defineProperty(globalThis, key, {configurable: true, value});
+  }
+  await import("data:text/javascript;base64," + Buffer.from(inline).toString("base64"));
+  const view = controls["demo-view"], actions = controls["demo-actions"];
+  assert.match(controls.proof.textContent, /Verified/);
+  assert.equal(view.children[0].tag, "table");
+  actions.children[0].click();
+  assert.equal(actions.children[0].textContent, "Merge with guards");
+  actions.children[0].click();
+  assert.match(controls["demo-title"].textContent, /Merged/);
+  await controls.restart.click();
+  actions.children[1].click();
+  assert.match(controls["demo-title"].textContent, /dropped/);
+  await demos[1].click();
+  view.children[0].children[1].click();
+  actions.children[0].click();
+  assert.match(controls["demo-kicker"].textContent, /4 revisions/);
+  await Promise.all([demos[0].click(), demos[2].click()]);
+  view.children[0].children[1].click();
+  assert.match(controls.trace.textContent, /vector search/);
+  await controls.theme.click();
+  assert.equal(document.documentElement.dataset.theme, "dark");
+  const original = controls.key.textContent;
+  for (const answer of ["cancel", "ok"]) {
+    const done = controls.inspect.click();
+    controls.dialog.close(answer);
+    await done;
+    assert.equal(controls.key.textContent, answer === "ok" ? "guide" : original);
+    assert.ok(controls["demo-error"].hidden);
+  }
+  assert.equal(controls.guide.hidden, true);
+  await controls["guide-tab"].click();
+  await demos[1].click();
+  await controls["workbench-tab"].click();
+  assert.equal(controls.key.textContent, "guide");
 });
 
 test("drop the rogue branch, retaining main and the baseline", async () => {
