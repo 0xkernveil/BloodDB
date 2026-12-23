@@ -1,6 +1,6 @@
 # BloodDB product specification
 
-**v0.4.1 experimental** · Local Mac build · 2026-12-23
+**v0.4.1 experimental** · Public experimental release (macOS arm64) · 2026-12-23
 
 BloodDB helps an application review and undo changes to local data. A developer can keep a known-good snapshot, let a script or agent edit a branch, inspect the difference and accept selected changes. The same operations work for JSON documents, prompt text, binary values, embeddings and directed links. All history lives in a single database file.
 
@@ -31,4 +31,4 @@ There is no SQL planner, query language for joins, general transaction scripting
 | **G3 — Credible Differentiation** | Honest apples-to-apples benchmarks against SQLite (TEXT & JSONB) and JSONL demonstrate concrete ergonomic, safety, or performance differentiation. |
 | **G4 — Public Alpha** | README, limitations, security model, reproducible benchmark artifacts, license choice, demo walkthrough, and explicit owner release approval. |
 
-G0 through G3 have [local evidence](validation.md). See the [compiler audit](../research/blood-capabilities.md), [original comparison](../benchmarks/results/native_summary.md) and [current measurements](../benchmarks/results/v041.md). The [roadmap](roadmap-and-open-questions.md) records remaining risks. G4 is pending. No package or public release is authorized by these results.
+G0 through G3 have [verified evidence](validation.md). See the [compiler audit](../research/blood-capabilities.md), [original comparison](../benchmarks/results/native_summary.md) and [current measurements](../benchmarks/results/v041.md). The [roadmap](roadmap-and-open-questions.md) records remaining risks. G4 is complete for the public `v0.4.1` experimental GitHub release (`0xkernveil/BloodDB`).

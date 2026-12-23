@@ -1,6 +1,6 @@
 # Local memory admission criteria
 
-Decision scope is a **private, opt-in** vector and directed-edge module on the existing engine. The architecture decision is [ADR-006](../docs/decisions/ADR-006-embedded-versioned-evolution-path-c.md). These test budgets were chosen here for the development Mac before implementing the module. They are engineering targets for a small local collection. They do not establish an SLA or performance on another machine.
+Decision scope is an **opt-in** vector and directed-edge module on the existing engine. The architecture decision is [ADR-006](../docs/decisions/ADR-006-embedded-versioned-evolution-path-c.md). These test budgets were chosen here for the development Mac before implementing the module. They are engineering targets for a small local collection. They do not establish an SLA or performance on another machine.
 
 | Check | Requirement |
 | --- | --- |

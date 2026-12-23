@@ -1,13 +1,13 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.4.1 experimental** · Private Mac build · 2026-12-23
+**v0.4.1 experimental** · Public experimental release (macOS arm64) · 2026-12-23
 
 ---
 
 ## 1. Phased Roadmap
 
 ### Stage A — Pre-Release Preparation (`Gate G0`: COMPLETE 2026-12-13)
-- Product spec, layered architecture, normative semantics, DRAFT v0 wire format, durability/DST matrix, security model, ADRs `001–005`.
+- Product spec, layered architecture, normative semantics, initial v0 wire format, durability/DST matrix, security model, ADRs `001–005`.
 - 13-system verified competitor audit (`research/competitors.md`) + 20-capability Stage B audit runbook (`research/blood-capabilities.md`).
 - Zero-dependency Python behavioral oracle (`reference/model.py`), language-agnostic conformance + differential fuzzer (`reference/conformance.py`), golden/edge/corrupt fixtures, 250-step property tests.
 - Deterministic dataset generator (`benchmarks/generate.py`, including unique, history, and repetitive profiles) + verified Apple M4 baselines (SQLite 3.53.1 TEXT & JSONB + JSONL, SHA-256 parity proven).
@@ -16,11 +16,10 @@
 
 [Blood 0.0.19 audit](../research/blood-capabilities.md) and [captured probes](../research/probes/macos-arm64.txt) support two **GO WITH LIMITATIONS** decisions. The append-only core can proceed under the documented I/O and parser constraints. The page and ownership probes support further experiments only. [v0](file-format.md) is locked. The public compiler is still pre-alpha.
 
-### Stage C — private v0.1
+### Stage C — v0.1 prototype
 
 - **G2 passed locally.** [Production code](../src/README.md) implements the JSON CLI, checked append log, RAM index, batch stream, JSONL import/export and non-destructive recovery. `make test` runs conformance, native fault and process tests. [Fault coverage](durability.md) excludes F13, which requires atomic batches.
 - **G3 measured locally.** The [M4 results](../benchmarks/results/native_summary.md) separate prepared SQLite C, CLI process costs, Python automation, JSONL and per-record sync. The product case is the document history and restore workflow. No general engine speed claim.
-- **G4 pending.** The owner must review the artifact, limitations and suitability for public release. No alpha tag, external publication or announcement has been made.
 
 ### v0.2 through v0.4.1 on the Mac
 
@@ -31,7 +30,11 @@
 | v0.4 · `54ebbd0` | Three-way merge, explicit conflict choices, compaction, retention, [native and browser hosts](embedding.md) | C ABI, Python via ctypes, JavaScript plus WebAssembly. Browsers use a volatile single-file adapter. |
 | v0.4.1 · `0e96b8a`, `9042e8c`, `193a539` | [Versioned vectors and edges](memory.md), bounded bulk staging, balanced page splits and coalesced pending reads | [Local admission checks](../research/vector-readiness.md) passed for an opt-in module. Search is exhaustive. Applications supply their own embeddings. |
 
-[ADR-006](decisions/ADR-006-embedded-versioned-evolution-path-c.md) remains the design decision. The implementation introduced publication slots and grouped CoW pages in the v0.2 storage work, then added branch operations in v0.3. See [validation](validation.md) and [repeated measurements](../benchmarks/results/v041.md). G4 remains pending. The private development commits have no public release tag.
+[ADR-006](decisions/ADR-006-embedded-versioned-evolution-path-c.md) remains the design decision. The implementation introduced publication slots and grouped CoW pages in the v0.2 storage work, then added branch operations in v0.3. See [validation](validation.md) and [repeated measurements](../benchmarks/results/v041.md).
+
+### G4: Public experimental release published on GitHub
+
+[BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The tested host is macOS arm64. Files are plaintext and writers share one exclusive lock.
 
 ---
 
@@ -57,4 +60,4 @@
 5. **Compatibility.** Keep known file layouts deterministic. Unknown required features must fail closed. Use dump/load for lossless transfer and compare revisions across readers. A new compaction output may have different commit IDs.
 6. **Embedding.** Exercise additional operating systems, toolchains and host lifetimes. Native callers currently execute one command per open. The browser has a 64 MiB image limit and requires an explicit save.
 7. **Application validation.** Compare search quality and throughput on representative local collections with an explicit embedding model and scale. Synthetic top-K accuracy alone cannot establish real retrieval quality. Keep numerical checks and the exact implementation as a reference.
-8. **Release decision.** Review the public surface, documentation, rights, archive contents, unsupported environments and compatibility expectations with the owner before changing visibility or distributing a package.
+8. **Distribution.** Review rights, archive contents, supported environments and compatibility expectations with the owner before distributing packages.

@@ -76,5 +76,5 @@ All GitHub metadata and versions below were queried live via GitHub API on **202
 
 - **Locked Name:** `BloodDB` (with explicit non-affiliation disclaimer: *"Not officially affiliated with Anomaly or the Blood language team"*).
 - **Locked License:** `MIT` ([`LICENSE`](../LICENSE)).
-- **Publication Status:** Strictly local until owner approves public release (Gate G4).
+- **Publication Status:** Published as public experimental release (`v0.4.1`, MIT) at `https://github.com/0xkernveil/BloodDB` (Gate G4 complete).
 - **Availability Check (read-only 2026-12-13, nothing reserved):** `0xkernveil/blooddb` (404), npm (404), PyPI (404), crates.io (404), Homebrew Core (404). Global GitHub search returned 17 low-activity 0–1 ★ repos (mostly student blood-bank homework); no competing database engine.

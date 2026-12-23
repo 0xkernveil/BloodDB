@@ -34,3 +34,6 @@ Thumbs.db
 
 # Local Blood compiler store
 .blood/
+
+# Local-only social media drafts and promo video renders
+marketing/

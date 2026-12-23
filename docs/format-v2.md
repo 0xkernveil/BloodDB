@@ -1,6 +1,6 @@
 # BloodDB format 2
 
-This is the private experimental successor to [format 1](file-format.md). The default `init` creates format 2. Use `init DB --format v0` only for compatibility. Both readers remain available. No existing file is upgraded on open. The old reader rejects format 2. All integers below are unsigned and little-endian. Lengths count bytes. CRC means the same CRC32C as in format 1.
+This is the experimental successor to [format 1](file-format.md). The default `init` creates format 2. Use `init DB --format v0` only for compatibility. Both readers remain available. No existing file is upgraded on open. The old reader rejects format 2. All integers below are unsigned and little-endian. Lengths count bytes. CRC means the same CRC32C as in format 1.
 
 ## Layout and publication
 

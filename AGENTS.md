@@ -2,7 +2,7 @@
 
 ## Project Status & Role
 BloodDB is a local, versioned store for JSON, text and bytes implemented in **Blood** (`anomalyco/blood`).
-The private v0.4.1 experimental build runs on macOS arm64. [Format 2](docs/format-v2.md) supports branches, snapshots, merge and optional versioned memory. Format 1 remains supported. Stage B is recorded in [the capability audit](research/blood-capabilities.md). Both G1 decisions were GO WITH LIMITATIONS on Blood 0.0.19. See the [roadmap](docs/roadmap-and-open-questions.md) for subsequent gates.
+The [public v0.4.1 experimental release](https://github.com/0xkernveil/BloodDB) is available under the [MIT license](LICENSE). The tested host is macOS arm64 with the pre-alpha Blood 0.0.19 compiler. Files are plaintext, writes use a single exclusive lock and physical power-loss durability is unverified. [Format 2](docs/format-v2.md) supports branches, snapshots, merge and optional versioned memory. Format 1 remains supported. Stage B is recorded in [the capability audit](research/blood-capabilities.md). Both G1 decisions were GO WITH LIMITATIONS on Blood 0.0.19. See the [roadmap](docs/roadmap-and-open-questions.md) for subsequent gates.
 
 ## Non-Negotiable Engineering Rules
 

@@ -4,7 +4,7 @@
 **Date:** 2026-12-13  
 
 ## Context
-Following an independent architectural debate between Neon and Astra 6.3 High (`c823452`), we evaluated pivoting BloodDB from a flat append-only JSON log toward a full **Embedded & Versioned Database** (native snapshots, writable branches, diff, explicit 3-way merge, compiler-enforced page/transaction invariants).
+During an independent architectural review (`c823452`), we evaluated pivoting BloodDB from a flat append-only JSON log toward a full **Embedded & Versioned Database** (native snapshots, writable branches, diff, explicit 3-way merge, compiler-enforced page/transaction invariants).
 
 Modeling a naive per-commit append-only 4 KiB CoW B+tree on our synthetic corpora showed **10.2×–26.9× disk write amplification** (`781–1,141 MiB` of index pages for `44–85 MiB` of values), and writable branches invalidate linear `rev <= R` semantics unless backed by a proper Commit DAG. At the same time, keeping a permanent flat-log-only architecture leaves BloodDB vulnerable to `O(S)` CLI open latency and weak differentiation against thin SQLite JSONB wrappers.
 

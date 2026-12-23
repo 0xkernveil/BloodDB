@@ -1,27 +1,49 @@
-# BloodDB для разработчиков локальных приложений
+# BloodDB Positioning & Pitch
 
-**Черновик для обсуждения.** На 23 декабря 2026 года доступна локальная экспериментальная сборка v0.4.1 для Mac.
+**Release:** `v0.4.1 experimental` · MIT License · Written in [Blood](https://github.com/anomalyco/blood) (`0.0.19`)
 
-BloodDB хранит данные и историю правок в одном файле. Можно дать агенту отдельную ветку, посмотреть, что он поменял, и принять только согласованные изменения. Снимок сохранит исходное состояние.
+---
 
-## Пример
+## One-Liner
 
-Приложение хранит справочник. У статьи есть текст, вектор для поиска и ссылки на связанные статьи. Редактор исправил заголовок, пока агент обновлял описание. Сначала приложение смотрит разницу между ветками. Если изменились разные поля JSON, оно может объединить их по явному правилу. Если обе стороны переписали один текст, разработчик выбирает версию. Перед записью можно проверить номера обоих коммитов, чтобы за время проверки данные не успели измениться.
+> **BloodDB — SQLite's simplicity meets Git's safety. A single-file, branchable embedded database and versioned memory store for AI agents, written from scratch in Blood.**
 
-После слияния можно выполнить тот же поиск по текущей базе и по снимку. Приложение само создаёт векторы и отвечает за их соответствие тексту. BloodDB хранит их версии и вычисляет косинусную близость. [Демо](../examples/agent_memory.py) запускается через `make demo-memory` на синтетических данных.
+---
 
-## Для кого
+## The Core Story
 
-- Автору приложения с локальными настройками, шаблонами и артефактами удобно показать историю конкретного объекта и вернуть прошлую версию.
-- Автор инструмента для агентов может отделить черновые правки от принятой версии и проверить конфликт перед записью.
-- Разработчик тестов может создать снимок исходных данных, применить разные преобразования и сравнить результат.
+AI agents are great at generating changes and terrible at knowing when they broke something. Yet almost every local storage layer forces an awkward choice:
 
-Доступны CLI, C ABI и обёртка Python на macOS. JavaScript запускает тот же движок через WebAssembly. В браузере изменения живут в памяти до сохранения файла. Подробнее в [инструкции](embedding.md).
+- **SQLite / JSON files:** simple, fast, single-file — zero native branching, diffing, 3-way merge, or rollback.
+- **Dolt / TerminusDB / SirixDB:** real version control — heavy server/runtime footprint.
+- **Local vector stores:** semantic search — no transactional Git workflow across documents, embeddings, and graph edges.
 
-## Ограничения
+**BloodDB closes that gap in one `.bdb` file:**
+1. **Pin a baseline** (`snapshot create baseline` — `4.5 KiB` on a `1 GiB` DB).
+2. **Sandbox an agent** (`branch create agent-1`) where it writes JSON, text, bytes, `f32` embeddings, and directed graph edges atomically (`batch --atomic`).
+3. **Review and merge** (`diff --values`, `merge --dry-run`, `merge --json-fields --if-head ... --if-source ...`).
+4. **Search across time** — run exact SIMD cosine search on `main`, a draft branch, or any past snapshot in **14.08 ms p95** (`10k × 768d`, `3.11 MiB` RAM).
 
-Один писатель на файл. Поиск перебирает векторы выбранной версии. История занимает место, особенно при частых отдельных записях. Удалённое значение доступно в старых ревизиях. Файл не зашифрован. [Замеры](../benchmarks/results/v041.md) относятся к конкретному Mac и синтетическим данным. Проверка при физическом отключении питания пока не проводилась. Публикация требует отдельного решения владельца.
+---
 
-## English summary
+## Target Audiences
 
-BloodDB keeps local data and revision history in one file. Give an agent a branch, review its edits, merge accepted changes and run the same search against a saved snapshot.
+1. **AI Agent Builders & Toolmakers:** Give agents safe scratchpads and versioned long-term memory (docs + vectors + knowledge graph) with a drop-in [`skills/blooddb/SKILL.md`](../skills/blooddb/SKILL.md) and zero-subprocess Python bindings.
+2. **Local-First & CLI Developers:** Ship undo history, snapshots, and safe config/artifact merges in one `.bdb` file — accessible from CLI, C ABI, Python, and offline WebAssembly.
+3. **Systems & Blood Language Enthusiasts:** One of the first real-world embedded storage engines built on Blood `0.0.19` — featuring dual superblocks, 4 KiB CoW pages, CRC32C framing, `f32` SIMD cosine search, and deterministic fault-injection testing.
+
+---
+
+## Non-Negotiable Messaging Guardrails
+
+- **Independent project:** Always state clearly that BloodDB is an independent MIT project built in Blood, not officially affiliated with Anomaly.
+- **Honest benchmarks only:** Quote verified Apple M4 numbers (`2.01 ms` p95 on `1 GiB`, `14.08 ms` p95 on `10k × 768d`, `4.5 KiB` snapshots, `248k/s` buffered history mutations) and never hide where SQLite, Dolt, or ANN vector DBs win.
+- **Explicit experimental status:** Blood `0.0.19` is pre-alpha; current builds are verified on macOS arm64; physical power-loss testing is not yet done; storage is plaintext local files.
+
+---
+
+## Краткое описание (RU)
+
+**BloodDB** — встраиваемая однофайловая версионная БД на языке **Blood** (`v0.4.1 experimental`, MIT).
+
+Даёт простоту SQLite (один файл `.bdb`, ноль серверов) и безопасность Git (мгновенные снимки за 4,5 КиБ, изолированные ветки для AI-агентов, `diff`, трёхстороннее слияние `--json-fields` и откат без потери истории), плюс опциональную версионную память (векторный SIMD-поиск и граф связей в тех же атомарных транзакциях). Доступна как CLI, C ABI, Python-клиент и оффлайн WebAssembly, с готовым агентским скиллом [`skills/blooddb/SKILL.md`](../skills/blooddb/SKILL.md).

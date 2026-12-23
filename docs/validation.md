@@ -22,7 +22,7 @@ A clean Git archive at `a47bb79` built with the pinned compiler passed `make tes
 
 The retained v0.4.0 executable verified a new append to an original format 2 file. Separate runs appended with v0.4.1 to a 600-edit file from v0.4.0 and to an earlier memory file, then verified both with the originating builds. Both old readers rejected the packed compaction outputs with `ERR_UNSUPPORTED_VERSION`. Format 1 golden files are also exercised by the [migration suite](../tests/test_v2.py).
 
-The [measurements](../benchmarks/results/v041.md) include all three raw result files and unfavorable cases. They use the SHA-256 of the current native executable. See [how to reproduce](benchmark-methodology.md), [native embedding and browser prerequisites](embedding.md), and [limitations](roadmap-and-open-questions.md). The browser is volatile. Physical power loss, other operating systems and multi-writer throughput remain unverified. G4 requires owner review.
+The [measurements](../benchmarks/results/v041.md) include all three raw result files and unfavorable cases. They use the SHA-256 of the current native executable. See [how to reproduce](benchmark-methodology.md), [native embedding and browser prerequisites](embedding.md), and [limitations](roadmap-and-open-questions.md). The browser is volatile. Physical power loss, other operating systems and multi-writer throughput remain unverified. These results apply to the [public v0.4.1 experimental release](https://github.com/0xkernveil/BloodDB) on the tested host.
 
 ---
 
@@ -77,4 +77,4 @@ An exploratory sync matrix overlapped with development work and a separate perio
 - The Apple Clang 17 AddressSanitizer runtime stalled during initialization before main. `make sanitize` scopes Homebrew LLVM 22 to the ASan build. The ordinary executable still uses the default compiler.
 - Checksums cannot detect exact truncation at a valid record boundary. A failed write or a lost acknowledgement requires checking the reopened file before retrying.
 - The [G3 measurements](../benchmarks/results/native_summary.md) include startup, full replay, and the per-record sync cost. The next index design must keep an explicit full verification path.
-- Public alpha approval is pending. No data migration from future formats, transaction protocol, snapshots, branches or production durability guarantee is included.
+- The historical v0.1 build included no data migration from future formats, transaction protocol, snapshots, branches or production durability guarantee.
