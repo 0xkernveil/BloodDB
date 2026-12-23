@@ -18,6 +18,7 @@ priv fn by_generation(fd: std.os.Fd, db: Database, id: u64) -> Link
         let s = state_at(fd, point, end)?
         if s.gen != gen { fail err("ERR_CORRUPT") }
         if gen == id {
+            if s.latest < db.floor { fail err("ERR_HISTORY_PRUNED") }
             if is_commit(s.op) { return point }
             break
         }
@@ -96,7 +97,7 @@ priv fn log_history(fd: std.os.Fd, db: Database, a: [str])
         let p = commit_at(fd, s.parent, s.start)?.gen
         let q = commit_at(fd, s.other, s.start)?.gen
         let parents = if q > 0 { "[$p,$q]" } else if p > 0 { "[$p]" } else { "[]" }
-        let op = if s.op == MERGE { "merge" } else if s.op == DECLARE { "index" } else { "edit" }
+        let op = if s.op == RETAIN { "retained" } else if s.op == MERGE { "merge" } else if s.op == DECLARE { "index" } else { "edit" }
         out("{\"commit\":${s.gen},\"parents\":$parents,\"op\":\"$op\",\"rev\":${s.latest},\"changes\":${s.count}}")?
         schedule(mut walk, s.parent, 1)?
         schedule(mut walk, s.other, 1)?
@@ -119,7 +120,7 @@ priv fn candidate_keys(fd: std.os.Fd, db: Database, a: Link, b: Link, starts: st
         let at = s.rows
         for i in 0..s.count {
             let row = read_value(fd, mut w, at, s.limit, true, true)?
-            if row.h.rev != s.latest - s.count + i + 1 { fail err("ERR_CORRUPT") }
+            if s.op != RETAIN && row.h.rev != s.latest - s.count + i + 1 { fail err("ERR_CORRUPT") }
             if std.text.starts_with(row.id, starts) { seen.insert(move row.id, true) }
             at += row.h.size
         }

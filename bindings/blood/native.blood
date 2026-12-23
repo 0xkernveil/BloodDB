@@ -1,0 +1,16 @@
+namespace blooddb
+
+@export("blooddb_exec")
+pub fn blooddb_exec(argv: [u8], input: [u8], buffered: u32, mut output: [u8]) -> u64 {
+    provide { std.sys.SystemFs, std.sys.Random.Live, std.sys.Stdio.Capture } {
+        try {
+            if buffered > 1 { fail err("ERR_INVALID_ARG") }
+            run_embedded(argv, input, buffered == 0)?
+            let result = std.sys.Stdio.CaptureControl.stdout_bytes()
+            copy_result(0, result, mut output)
+        } catch {
+            Error { code, line, imported, details } => embedded_error(code, line, imported, details, mut output)
+            std.sys.IoError { .. } | std.os.Errno { .. } => embedded_error("ERR_IO", 0, 0, "", mut output)
+        }
+    }
+}

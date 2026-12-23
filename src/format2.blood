@@ -20,8 +20,9 @@ priv const MERGE: u8 = 5
 priv const UNPIN: u8 = 6
 priv const DROP_BRANCH: u8 = 7
 priv const DECLARE: u8 = 8
+priv const RETAIN: u8 = 9
 
-priv fn is_commit(op: u8) -> bool { op == EDIT || op == MERGE || op == DECLARE }
+priv fn is_commit(op: u8) -> bool { op == EDIT || op == MERGE || op == DECLARE || op == RETAIN }
 
 priv fn valid_name(name: str) -> bool {
     !name.is_empty() && name.len() <= MAX_NAME && !name.contains("\x00") &&
@@ -36,11 +37,12 @@ priv fn crc_ok(b: [u8]) -> bool {
     b.len >= 4 && std.hash.crc32c(b[0..b.len - 4]) == std.bytes.load_u32_le(b, b.len - 4)
 }
 
-priv fn header2(uuid: [u8]) -> std.bytes.Bytes fails { Error } {
+priv fn header2(uuid: [u8], floor: u64) -> std.bytes.Bytes fails { Error } {
     let b = file_header(uuid)?
     b.truncate(60)
     b.put_u16_le(8, 2)
-    b.put_u32_le(12, V2_FEATURES)
+    b.put_u32_le(12, if floor == 0 { V2_FEATURES } else { V2_FEATURES | 8 })
+    b.put_u64_le(33, floor)
     seal(mut b)
     b
 }
@@ -48,7 +50,8 @@ priv fn header2(uuid: [u8]) -> std.bytes.Bytes fails { Error } {
 priv fn header_tag(b: [u8]) -> u32 fails { Error } {
     if b.len < FILE_HEADER || !b[0..8].eq(MAGIC) || !crc_ok(b[0..FILE_HEADER]) { fail err("ERR_CORRUPT") }
     if std.bytes.load_u16_le(b, 8) != 2 || std.bytes.load_u16_le(b, 10) != 64 ||
-        std.bytes.load_u32_le(b, 12) != V2_FEATURES || b[16] != 1 || !zero(b[33..60]) {
+        std.bytes.load_u32_le(b, 12) != (if std.bytes.load_u64_le(b, 33) == 0 { V2_FEATURES } else { V2_FEATURES | 8 }) ||
+        b[16] != 1 || !zero(b[41..60]) {
         fail err("ERR_UNSUPPORTED_VERSION")
     }
     std.bytes.load_u32_le(b, 60)
@@ -87,7 +90,11 @@ priv fn parse_slot(b: [u8], file_tag: u32, side: u64) -> Option<Slot> {
 }
 
 priv fn initial_bytes(uuid: [u8]) -> std.bytes.Bytes fails { Error } {
-    let b = header2(uuid)?
+    initial_at(uuid, 0)?
+}
+
+priv fn initial_at(uuid: [u8], floor: u64) -> std.bytes.Bytes fails { Error } {
+    let b = header2(uuid, floor)?
     let tag = header_tag(b)?
     let slot = slot_bytes(Slot { file_tag: tag, tag })
     b.resize(PAGE, 0)
@@ -140,7 +147,7 @@ priv fn prefix(cmd: Operation, seq: u64, before: u64, count: u64, rows: [u8]) ->
 
 priv fn tx_header(b: [u8]) -> TxHeader fails { Error } {
     if b.len < TX_HEADER || !b[0..4].eq("TXN2") || !crc_ok(b[0..TX_HEADER]) { fail err("ERR_CORRUPT") }
-    if !zero(b[5..8]) || !zero(b[56..60]) || b[4] < EDIT || b[4] > DECLARE { fail err("ERR_UNSUPPORTED_VERSION") }
+    if !zero(b[5..8]) || !zero(b[56..60]) || b[4] < EDIT || b[4] > RETAIN { fail err("ERR_UNSUPPORTED_VERSION") }
     let h = TxHeader {
         op: b[4], seq: std.bytes.load_u64_le(b, 8), before: std.bytes.load_u64_le(b, 16),
         count: std.bytes.load_u64_le(b, 24), size: std.bytes.load_u64_le(b, 32),
@@ -242,7 +249,7 @@ priv fn decode_state(b: [u8], addr: Link) -> State fails { Error } {
         root: get_link(b, 128), refs: get_link(b, 140), scalar: get_link(b, 152),
         active: checked_utf8(b[164..164 + n])?, field: checked_utf8(b[164 + n..164 + n + m])?
     }
-    if s.op < EDIT || s.op > DECLARE || s.gen == 0 || !valid_name(s.active) || s.start < START ||
+    if s.op < EDIT || s.op > RETAIN || s.gen == 0 || !valid_name(s.active) || s.start < START ||
         s.start >= s.rows || s.rows - s.start < TX_HEADER || s.rows - s.start > TX_HEADER + 2 * MAX_NAME + 2 ||
         s.rows > s.limit || s.limit > addr.at || (addr.at - s.limit) % PAGE != 0 ||
         s.limit - s.rows > MAX_BATCH || s.count > MAX_ROWS || s.count > s.latest ||

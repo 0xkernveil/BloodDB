@@ -1,0 +1,155 @@
+namespace blooddb
+
+/// Bits 1 and 2 mean reachable from ours and theirs. Bit 4 means strictly
+/// below a common ancestor already encountered in descending address order.
+/// Each undominated common ancestor is a possible merge base.
+priv fn merge_bases(fd: std.os.Fd, db: Database, ours: Link, theirs: Link) -> Vec<Link>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let bases: Vec<Link> = []
+    let walk = frontier()
+    schedule(mut walk, ours, 1)?
+    schedule(mut walk, theirs, 2)?
+    while !walk.queue.is_empty() {
+        let mark = take_mark(mut walk)?
+        let mask = mark.mask
+        if mask == 3 { bases.push(mark.link); mask = 7 }
+        if mask == 7 && walk.queue.is_empty() { break }
+        let state = commit_at(fd, mark.link, db.slot.end)?
+        schedule(mut walk, state.parent, mask)?
+        schedule(mut walk, state.other, mask)?
+    }
+    if bases.is_empty() { bases.push(Link {}) }
+    bases
+}
+
+priv struct MergeOptions {
+    source: str
+    dry: bool = false
+    fields: bool = false
+    policy: str = ""
+    base: Option<u64> = .None
+    source_head: Option<u64> = .None
+    choices: std.SecureMap<str, str>
+}
+
+priv fn merge_options(a: [str], seed: std.crypto.SipKey) -> MergeOptions fails { Error } {
+    if a.len < 3 || !valid_name(a[2]) { fail err("ERR_INVALID_ARG") }
+    let opts = MergeOptions { source: a[2].clone(), choices: std.SecureMap.with_key(seed) }
+    let i: u64 = 3
+    while i < a.len {
+        match a[i] {
+            "--dry-run" if !opts.dry => opts.dry = true
+            "--json-fields" if !opts.fields => opts.fields = true
+            "--ours" if opts.policy.is_empty() => opts.policy = "ours"
+            "--theirs" if opts.policy.is_empty() => opts.policy = "theirs"
+            "--if-source" if i + 1 < a.len && opts.source_head.is_none() => {
+                opts.source_head = .Some(commit_number(a[i + 1])?)
+                i += 1
+            }
+            "--base" if i + 1 < a.len && opts.base.is_none() => {
+                opts.base = .Some(commit_number(a[i + 1])?)
+                i += 1
+            }
+            "--resolve" if i + 2 < a.len => {
+                let key = a[i + 1]
+                let choice = a[i + 2]
+                if (choice != "ours" && choice != "theirs") || opts.choices.contains_str(key) {
+                    fail err("ERR_INVALID_ARG")
+                }
+                check_id(key)?
+                opts.choices.insert(key.clone(), choice.clone())
+                i += 2
+            }
+            _ => fail err("ERR_INVALID_ARG")
+        }
+        i += 1
+    }
+    opts
+}
+
+priv fn choose_base(fd: std.os.Fd, db: Database, target: Link, source: Link, requested: Option<u64>) -> Link
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let bases = merge_bases(fd, db, target, source)?
+    if requested.is_none() && bases.len() == 1 { return bases[0] }
+    let ids = ""
+    for p in bases {
+        let gen = commit_at(fd, p, db.slot.end)?.gen
+        if requested is .Some(n) && gen == n { return p }
+        if !ids.is_empty() { ids.push(",") }
+        ids.push("$gen")
+    }
+    if requested.is_some() { fail err("ERR_INVALID_ARG") }
+    fail Error { code: "ERR_AMBIGUOUS_BASE", details: ",\"bases\":[$ids]" }
+}
+
+priv fn copy_cell(fd: std.os.Fd, db: Database, mut tx: Tx, key: str, c: Cell, w: Window)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if c.row is .Some(r) { let _ = stage(fd, db, mut tx, key, r.h.kind, payload(w, r))? }
+    else { let _ = stage(fd, db, mut tx, key, 2, "")? }
+}
+
+priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let opts = merge_options(a, db.seed)?
+    let name = std.text.strip_prefix(db.selected, "b/") ?? db.current.active.clone()
+    if name == opts.source { fail err("ERR_INVALID_ARG") }
+    let point = lookup_ref(fd, db, "b/${opts.source}")?
+    if opts.source_head is .Some(expected) {
+        let actual = commit_at(fd, point, db.slot.end)?.gen
+        if expected != actual {
+            fail Error { code: "ERR_HEAD_CHANGED", details: ",\"source\":${std.json.encode(opts.source)},\"actual\":$actual" }
+        }
+    }
+    let common = choose_base(fd, db, db.view.point, point, opts.base)?
+    let base = load_view(fd, common, db.slot.end, db.seed)?
+    let other = load_view(fd, point, db.slot.end, db.seed)?
+    let keys = candidate_keys(fd, db, common, point, "")?
+    let tx = begin_tx(db, Operation { op: MERGE, name: opts.source.clone(), source: db.selected.clone() })?
+    let ca = window()
+    let cb = window()
+    let cc = window()
+    let x = window()
+    let y = window()
+    let z = window()
+    let conflicts = ""
+    let unresolved: u64 = 0
+    let resolved: u64 = 0
+    for key in keys {
+        let old = read_cell(fd, base, key, mut ca, mut x)?
+        let theirs = read_cell(fd, other, key, mut cc, mut z)?
+        if equal_cell(old, x, theirs, z) { continue }
+        let ours = read_cell(fd, db.view, key, mut cb, mut y)?
+        if equal_cell(ours, y, theirs, z) { continue }
+        if equal_cell(ours, y, old, x) {
+            copy_cell(fd, db, mut tx, key, theirs, z)?
+            continue
+        }
+        if opts.fields {
+            if reconcile_json(old, x, ours, y, theirs, z, db.seed)? is .Some(result) {
+                let _ = stage(fd, db, mut tx, key, 1, result)?
+                resolved += 1
+                continue
+            }
+        }
+        let policy = opts.choices.remove(key) ?? opts.policy.clone()
+        if policy == "ours" { resolved += 1; continue }
+        if policy == "theirs" {
+            copy_cell(fd, db, mut tx, key, theirs, z)?
+            resolved += 1
+            continue
+        }
+        if unresolved > 0 { conflicts.push(",") }
+        conflicts.push("{\"id\":${std.json.encode(key)},\"base\":${cell_summary(old)},\"ours\":${cell_summary(ours)},\"theirs\":${cell_summary(theirs)}}")
+        unresolved += 1
+    }
+    if opts.choices.len() != 0 { fail err("ERR_INVALID_ARG") }
+    let details = "\"base\":${base.state.gen},\"ours\":${db.view.state.gen},\"theirs\":${other.state.gen},\"changes\":${tx.count},\"resolved\":$resolved,\"conflicts\":[$conflicts]"
+    if opts.dry {
+        out("{\"dry_run\":true,$details}")?
+        return
+    }
+    if unresolved > 0 { fail Error { code: "ERR_CONFLICT", details: ",$details" } }
+    let unchanged = same_link(common, point)
+    if !unchanged { commit_tx(fd, mut db, tx)? }
+    out("{\"commit\":${db.view.state.gen},\"up_to_date\":$unchanged,$details}")?
+}

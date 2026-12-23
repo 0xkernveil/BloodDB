@@ -1,6 +1,6 @@
 namespace blooddb
 
-priv const HELP: str = "BloodDB 0.3.0 experimental • local versioned storage
+priv const HELP: str = "BloodDB 0.4.0 experimental • local versioned storage
 Usage: blooddb [--durability durable|buffered] COMMAND DB [arguments]
 
   init [--format v2|v0]
@@ -15,11 +15,14 @@ Usage: blooddb [--durability durable|buffered] COMMAND DB [arguments]
   branch create NAME [--from BRANCH | --snapshot NAME] | branch list | branch drop NAME
   use BRANCH | status | log [--branch NAME | --snapshot NAME] [--limit N]
   diff [FROM] TO [--values] [--prefix KEY]    BRANCH, snapshot:NAME, commit:N or @
+  merge SOURCE [--dry-run] [--json-fields] [--ours | --theirs] [--resolve ID ours|theirs] [--base N] [--if-source N]
+  compact --output NEW_DB [--keep-last N]
   index create --field FIELD | find --field FIELD --eq JSON_SCALAR
   verify | dump --output ARCHIVE | load ARCHIVE
   recover --output NEW_DB | repair [--backup PATH]
 
 Reads also accept --commit N. Write to a named branch with --branch NAME.
+Add --if-head N to require a specific commit before a write.
 All commands take DB immediately after the verb. Default durable uses Stable
 sync. Buffered skips sync. Back up important files separately."
 
@@ -112,6 +115,7 @@ priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.
         if op == "recover" { recover2(fd, size, seed, durable, a[3], "")?; return }
         if op == "repair" { recover2(fd, size, seed, true, db, backup)?; return }
         let store = open2(fd, size, seed, durable, false)?
+        if op == "compact" { compact_file(fd, store, a, std.sys.Random.bytes(16)?)?; return }
         execute2(fd, mut store, a)?
         return
     }
@@ -152,7 +156,7 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random }
         args.push(move text)
     }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { out(HELP)?; return }
-    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.3.0-experimental")?; return }
+    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.4.0-experimental")?; return }
     if args.len() >= 2 && args[0] == "--durability" {
         if args[1] != "durable" && args[1] != "buffered" { fail err("ERR_INVALID_ARG") }
         command(args.view_of()[2..args.len()], args[1] == "durable")?
@@ -162,9 +166,9 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random }
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         try { run()?; 0 } catch {
-            Error { code, line, imported } => {
+            Error { code, line, imported, details } => {
                 let rc = exit_code(code)
-                std.sys.Stdio.eprintln(diagnostic(Error { code, line, imported }))
+                std.sys.Stdio.eprintln(diagnostic(Error { code, line, imported, details }))
                 rc
             }
             std.sys.IoError { .. } | std.os.Errno { .. } => {

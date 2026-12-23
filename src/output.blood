@@ -2,7 +2,8 @@ namespace blooddb
 
 pub fn exit_code(code: str) -> u8 {
     match code {
-        "ERR_NOT_FOUND" | "ERR_REV_OUT_OF_RANGE" | "ERR_NO_INDEX" => 3
+        "ERR_CONFLICT" | "ERR_PINNED" | "ERR_AMBIGUOUS_BASE" | "ERR_HEAD_CHANGED" => 5
+        "ERR_NOT_FOUND" | "ERR_HISTORY_PRUNED" | "ERR_REV_OUT_OF_RANGE" | "ERR_NO_INDEX" => 3
         "ERR_CORRUPT" | "ERR_TORN_TAIL" | "ERR_UNSUPPORTED_VERSION" => 4
         "ERR_INVALID_ARG" | "ERR_INVALID_TEXT" | "ERR_INVALID_ID" | "ERR_INVALID_JSON" |
         "ERR_DUPLICATE_KEY" | "ERR_LIMIT_EXCEEDED" | "ERR_ALREADY_EXISTS" => 2
@@ -12,6 +13,11 @@ pub fn exit_code(code: str) -> u8 {
 
 pub fn diagnostic(e: Error) -> str {
     let msg = match e.code {
+        "ERR_HISTORY_PRUNED" => "Requested revision predates the retained window"
+        "ERR_PINNED" => "Retention would remove other branches or snapshots"
+        "ERR_CONFLICT" => "Resolve the listed keys before merging"
+        "ERR_AMBIGUOUS_BASE" => "Choose one of the common ancestors with --base"
+        "ERR_HEAD_CHANGED" => "The selected branch has advanced"
         "ERR_INVALID_TEXT" => "Expected valid UTF-8 text"
         "ERR_NO_INDEX" => "No index on this field in the selected view"
         "ERR_INVALID_ID" => "Expected a nonempty ID without NUL, CR or LF"
@@ -29,7 +35,7 @@ pub fn diagnostic(e: Error) -> str {
         _ => "Internal error"
     }
     let details = if e.line == 0 { "" } else { ",\"line\":${e.line},\"imported\":${e.imported}" }
-    "{\"error\":{\"code\":\"${e.code}\",\"message\":\"$msg\"$details}}"
+    "{\"error\":{\"code\":\"${e.code}\",\"message\":\"$msg\"$details${e.details}}}"
 }
 
 pub fn out(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {

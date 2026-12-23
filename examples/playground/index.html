@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>BloodDB · Playground</title>
+  <style>/* CSS */</style>
+</head>
+<body>
+  <header>
+    <strong class="wordmark">Blood<span>DB</span></strong>
+    <span class="title">Playground</span>
+    <div class="actions">
+      <button id="open">Open file</button><input id="file" type="file" accept=".bdb,.db" hidden>
+      <button id="download">Save file</button>
+      <button id="reset">Reset</button>
+    </div>
+  </header>
+  <aside>
+    <div class="branch">
+      <svg viewBox="0 0 24 30" width="23" height="30" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="6" cy="4" r="2.6"/><circle cx="6" cy="26" r="2.6"/>
+        <circle cx="19" cy="9" r="2.6"/><path d="M6 7v16m13-11c0 8-13 2-13 9"/>
+      </svg>
+      <label class="picker"><select id="branch" aria-label="Active branch"></select></label>
+      <button class="add" id="fork" title="Create branch" aria-label="Create branch">+</button>
+    </div>
+    <section>
+      <h2>Keys</h2>
+      <nav id="keys" aria-label="Keys"></nav>
+    </section>
+    <section>
+      <h2>Snapshots <button class="add" id="snap" title="Create snapshot" aria-label="Create snapshot">+</button></h2>
+      <nav id="snapshots" aria-label="Snapshots"></nav>
+    </section>
+  </aside>
+  <main>
+    <div class="document">
+      <h1 id="key">…</h1><span id="rev"></span>
+      <div class="actions"><button id="history">History</button><button id="delete">Delete</button></div>
+    </div>
+    <div class="source">
+      <div class="gutter" aria-hidden="true"><pre id="numbers"></pre></div>
+      <div class="editor">
+        <pre id="highlight" aria-hidden="true"></pre>
+        <textarea id="content" spellcheck="false" wrap="off" autocomplete="off" aria-label="Value"></textarea>
+      </div>
+    </div>
+    <div class="tools">
+      <label class="picker"><select id="type" aria-label="Content type">
+        <option value="json">JSON</option><option value="text">Text</option><option value="bytes">Base64</option>
+      </select></label>
+      <button id="save">Save revision</button>
+    </div>
+    <section class="console">
+      <div class="console-title"><h2>Console</h2><button id="examples">Examples</button></div>
+      <form id="command">
+        <i aria-hidden="true"></i>
+        <input id="query" spellcheck="false" autocomplete="off" aria-label="Command" value="get task/42">
+        <button id="run">Run</button>
+      </form>
+      <div id="output" role="status" aria-live="polite">
+        <p id="context"></p>
+        <pre id="result"></pre>
+      </div>
+    </section>
+  </main>
+  <footer><span id="state">Starting…</span><span>WebAssembly</span></footer>
+  <dialog id="dialog">
+    <form method="dialog" id="dialog-form">
+      <h2 id="question"></h2>
+      <input id="name" autocomplete="off" aria-label="Name">
+      <div id="choices"></div>
+      <div class="actions">
+        <button formnovalidate value="cancel" id="cancel">Cancel</button>
+        <button value="ok" id="ok">Create</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module">/* VOLUME */
+  const encoded = "WASM_BASE64";
+  /* APP */
+  </script>
+</body>
+</html>

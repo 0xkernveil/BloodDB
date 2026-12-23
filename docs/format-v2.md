@@ -6,7 +6,7 @@ This is the private experimental successor to [format 1](file-format.md). The de
 
 | File offset | Object |
 | --- | --- |
-| 0 | 64-byte BLDB header, version 2, required features 7 (typed rows, pages, commit graph), UUID, CRC. Other bits fail closed. |
+| 0 | 64-byte BLDB header, version 2, required features 7 (typed rows, pages, commit graph) or 15 (also retained history), UUID, retention floor, CRC. Other bits fail closed. |
 | 4096, 8192 | Alternating 64-byte SUP2 slots in separate zero-padded 4 KiB regions |
 | 12288 onward | Append-only groups of TXN2, names, immutable REC1 frames, zero or more 4096-byte PAG2 pages and a 384-byte END2 seal |
 
@@ -19,6 +19,8 @@ The write lock covers validation, staging, the entire append, a Stable barrier, 
 The 64-byte TXN2 prefix contains magic, opcode, three zeros, generation, previous global revision, row count and total row bytes (four u64), argument and source lengths (two u16), CRCs of row bytes, name and source (three u32), four zeros and the prefix CRC. The two UTF-8 argument strings and then exactly the declared rows follow it. The [codec](../src/format2.blood) defines the field offsets and [operation constants](../src/format2.blood). Transactions are limited to 65,536 frames and 32 MiB of encoded row data. A single value is limited to 16 MiB. A normal import flushes after 16,384 rows or 8 MiB. When a line fails input validation the valid prefix is committed.
 
 REC1 reuses the 40-byte [v0 record header](file-format.md) and trailing CRC. Flag byte 5 must equal 1. Kinds 1, 2, 3 and 4 encode a validated JSON object, tombstone, UTF-8 text and bytes. Empty text and bytes are valid. Previous offsets follow the same key on the selected first-parent path, including earlier changes in the same atomic batch. Every value or tombstone consumes one global revision. Metadata consumes none. A commit ID is its unique generation within the file. Metadata generations can produce gaps in the sequence of commit IDs.
+
+The header's u64 at offset 33 is zero for full history. A nonzero value requires feature bit 8 and gives the earliest supported revision. Bytes 41–59 are reserved zero. Opcode 9 (RETAIN) accepts strictly increasing sparse original revisions in a retained file. A zero-row RETAIN with the decimal global high-water mark as argument preserves a gap at the end. See [retention and commit identity](branches.md#compaction-and-retention).
 
 ## Persistent trees and open cost
 

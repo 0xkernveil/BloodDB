@@ -15,6 +15,7 @@ priv struct Database {
     poisoned: bool = false
     // selected is this handle's write target. Alternate names the latest
     // scoped commit, whose self-pointer is implicit until the next publication.
+    floor: u64 = 0
     selected: str = ""
     alternate: str = ""
 }
@@ -143,10 +144,14 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
     if slot.end > size { fail err("ERR_CORRUPT") }
     if slot.end < size && !recovery { fail err("ERR_TORN_TAIL") }
     let db = empty_db(seed, durable, slot.file_tag)
-    if slot.gen == 0 { return db }
+    db.floor = std.bytes.load_u64_le(b, 33)
+    if slot.gen == 0 {
+        if db.floor != 0 { fail err("ERR_CORRUPT") }
+        return db
+    }
     let last = Link { at: slot.end - FOOT, tag: slot.tag }
     let s = state_at(fd, last, slot.end)?
-    if s.gen != slot.gen { fail err("ERR_CORRUPT") }
+    if s.gen != slot.gen || s.latest < db.floor { fail err("ERR_CORRUPT") }
     let side = 1 - slot.gen % 2
     let pos = (1 + side) * PAGE
     if parse_slot(b.view_range(pos, pos + 64), slot.file_tag, side) is .Some(old) {

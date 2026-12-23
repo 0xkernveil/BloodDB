@@ -17,7 +17,8 @@ priv fn replay_tx(fd: std.os.Fd, mut db: Database, b: [u8]) -> Tx
     for _ in 0..h.count {
         let row = decode_record(raw, at)?
         let value = raw[at + 40 + row.h.id_len..at + row.h.size - 4]
-        let n = stage(fd, db, mut tx, row.id, row.h.kind, value)?
+        check_value(row.h.kind, value, db.seed)?
+        let n = add_revision(fd, db, mut tx, row.id, row.h.kind, value, row.h.rev)?
         if n != row.h.rev { fail err("ERR_CORRUPT") }
         at += row.h.size
     }
@@ -63,12 +64,12 @@ priv fn same_at(fd: std.os.Fd, at: u64, expected: [u8])
 
 priv fn slot_location(gen: u64) -> u64 { (1 + gen % 2) * PAGE }
 
-@derive(Copy)
 priv struct Replay {
     slot: Slot
     older: Slot
     repairs: u64 = 0
     page_count: u64 = 0
+    rows: u64 = 0
 }
 
 /// Normal verification compares every derived byte against a deterministic
@@ -82,9 +83,11 @@ priv fn replay_file(src: std.os.Fd, target: std.os.Fd, size: u64, seed: std.cryp
     let chosen = choose_slot(initial, !recover)?
     if chosen.end > size { fail err("ERR_CORRUPT") }
     if !recover && chosen.end != size { fail err("ERR_TORN_TAIL") }
-    let expected = initial_bytes(initial.view_range(17, 33))?
+    let floor = std.bytes.load_u64_le(initial, 33)
+    let expected = initial_at(initial.view_range(17, 33), floor)?
     if rebuild { write_full(target, 0, expected)? }
     let db = empty_db(seed, false, chosen.file_tag)
+    db.floor = floor
     let report = Replay { slot: db.slot, older: db.slot }
     let bytes = std.bytes.Bytes.new()
     let out_at = FILE_HEADER + 8
@@ -109,6 +112,7 @@ priv fn replay_file(src: std.os.Fd, target: std.os.Fd, size: u64, seed: std.cryp
             report.repairs += 1
         }
         if save { write_full(archive, out_at, bytes)?; out_at += bytes.len() }
+        report.rows += tx.count
         report.page_count += pubn.pages.len() / PAGE
         report.older = db.slot
         if rebuild { publish(target, mut db, tx, pubn)? }
@@ -118,7 +122,7 @@ priv fn replay_file(src: std.os.Fd, target: std.os.Fd, size: u64, seed: std.cryp
         }
         report.slot = db.slot
     }
-    if db.slot.end < chosen.end { fail err("ERR_CORRUPT") }
+    if db.slot.end < chosen.end || db.current.latest < floor { fail err("ERR_CORRUPT") }
     for s in [report.older, report.slot] {
         let bytes = slot_bytes(s)
         expected.copy_from_slice(slot_location(s.gen), bytes, 0, bytes.len())

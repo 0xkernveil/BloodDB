@@ -1,0 +1,42 @@
+namespace blooddb
+
+/// The caller owns all buffers. No C string, borrowed result or global
+/// handle crosses the boundary. The upper 32 bits are the command status.
+/// The lower 32 bits are the required number of output bytes.
+priv fn result_word(code: u8, size: u64) -> u64 {
+    if size > 4294967295 { return 4294967295 }
+    (code.to_u64() << 32) | size
+}
+
+priv fn copy_result(code: u8, data: [u8], mut dst: [u8]) -> u64 {
+    if data.len <= dst.len { let _ = std.slice.copy_bytes(mut dst, data) }
+    result_word(code, data.len)
+}
+
+priv fn argv_json(b: [u8]) -> Vec<str> fails { Error, std.json.Bad } {
+    if b.len > MAX_BATCH { fail err("ERR_LIMIT_EXCEEDED") }
+    let p = std.json.Pull.with_surrogates(b, .Reject)
+    let args: Vec<str> = []
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(kind) {
+        if !(kind is .Str) || args.len() >= 4096 { fail err("ERR_INVALID_ARG") }
+        let arg = p.read_str()?
+        if arg.contains("\x00") { fail err("ERR_INVALID_ARG") }
+        args.push(move arg)
+    }
+    if !p.at_end() || args.len() < 2 { fail err("ERR_INVALID_ARG") }
+    args
+}
+
+priv fn run_embedded(argv: [u8], input: [u8], durable: bool)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Stdio.CaptureControl }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let args = argv_json(argv) catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG"), _ => ? }
+    std.sys.Stdio.CaptureControl.feed(input)
+    command(args, durable)?
+}
+
+priv fn embedded_error(code: str, line: u64, imported: u64, details: str, mut dst: [u8]) -> u64 {
+    let message = diagnostic(Error { code: code.clone(), line, imported, details: details.clone() })
+    copy_result(exit_code(code), message, mut dst)
+}

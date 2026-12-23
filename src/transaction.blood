@@ -6,6 +6,7 @@ priv struct Tx {
     cmd: Operation
     base: u64
     count: u64 = 0
+    last: u64 = 0
     data: std.bytes.Bytes
     delta: std.SecureMap<str, Link>
     cache: Window
@@ -24,7 +25,7 @@ priv fn begin_tx(db: Database, move cmd: Operation) -> Tx fails { Error } {
     if db.slot.gen == std.u64.MAX || db.slot.end > std.u64.MAX - 4294967296 { fail err("ERR_LIMIT_EXCEEDED") }
     if cmd.name.len() > MAX_NAME || cmd.source.len() > MAX_NAME + 2 { fail err("ERR_INVALID_ARG") }
     let base = db.slot.end + TX_HEADER + cmd.name.len() + cmd.source.len()
-    Tx { cmd, base, data: std.bytes.Bytes.new(), delta: std.SecureMap.with_key(db.seed), cache: window() }
+    Tx { cmd, base, last: db.current.latest, data: std.bytes.Bytes.new(), delta: std.SecureMap.with_key(db.seed), cache: window() }
 }
 
 priv fn edit_tx(db: Database) -> Tx fails { Error } {
@@ -44,12 +45,20 @@ priv fn check_value(kind: u8, raw: [u8], seed: std.crypto.SipKey) fails { Error 
 
 priv fn add_change(fd: std.os.Fd, db: Database, mut tx: Tx, key: str, kind: u8, raw: [u8])
     -> u64 needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if tx.last == std.u64.MAX { fail err("ERR_LIMIT_EXCEEDED") }
+    let next = tx.last + 1
+    add_revision(fd, db, mut tx, key, kind, raw, next)?
+}
+
+priv fn add_revision(fd: std.os.Fd, db: Database, mut tx: Tx, key: str, kind: u8, raw: [u8], rev: u64)
+    -> u64 needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if rev <= tx.last || (tx.cmd.op != RETAIN && rev - tx.last != 1) { fail err("ERR_CORRUPT") }
     check_id(key)?
     if raw.len > MAX_DOC || tx.count >= MAX_ROWS || 44 + key.len() + raw.len > MAX_BATCH - tx.data.len() ||
         tx.count >= std.u64.MAX - db.current.latest { fail err("ERR_LIMIT_EXCEEDED") }
     let prev = if tx.delta.get_cloned_str(key) is .Some(old) { old }
         else { find_link(fd, db.view, key, mut tx.cache)? }
-    if kind == 2 {
+    if kind == 2 && !(tx.cmd.op == RETAIN && prev.at == 0 && rev <= db.floor) {
         if prev.at == 0 { fail err("ERR_NOT_FOUND") }
         if prev.at >= tx.base {
             if tx.data.byte(prev.at - tx.base + 4) == 2 { fail err("ERR_NOT_FOUND") }
@@ -60,7 +69,7 @@ priv fn add_change(fd: std.os.Fd, db: Database, mut tx: Tx, key: str, kind: u8, 
         }
     }
     tx.count += 1
-    let rev = db.current.latest + tx.count
+    tx.last = rev
     let at = tx.base + tx.data.len()
     encode_value(mut tx.data, rev, prev.at, key, kind, raw, true)
     let tag = std.bytes.load_u32_le(tx.data, tx.data.len() - 4)
@@ -135,6 +144,15 @@ priv fn prepare_data(fd: std.os.Fd, db: Database, tx: Tx, mut s: State, mut run:
     }
     if s.op == EDIT {
         if tx.count == 0 || !tx.cmd.name.is_empty() { fail err("ERR_INVALID_ARG") }
+    } else if s.op == RETAIN {
+        if db.floor == 0 || !tx.cmd.source.is_empty() || (db.current.gen != 0 && db.current.op != RETAIN) {
+            fail err("ERR_CORRUPT")
+        }
+        if tx.count == 0 {
+            let end = parse_rev(tx.cmd.name)?
+            if end <= s.latest { fail err("ERR_CORRUPT") }
+            s.latest = end
+        } else if !tx.cmd.name.is_empty() { fail err("ERR_CORRUPT") }
     } else if s.op == MERGE {
         if !valid_name(tx.cmd.name) || (db.selected.is_empty() && tx.cmd.name == s.active) || db.selected == "b/${tx.cmd.name}" { fail err("ERR_INVALID_ARG") }
         s.other = lookup_ref(fd, db, "b/${tx.cmd.name}")?
@@ -166,7 +184,7 @@ priv fn prepare(fd: std.os.Fd, db: Database, tx: Tx) -> Publication
     let header = prefix(tx.cmd, gen, db.current.latest, tx.count, tx.data)
     if db.slot.end + header.len() != tx.base { fail err("ERR_INTERNAL") }
     let s = State {
-        gen, op: tx.cmd.op, latest: db.current.latest + tx.count, count: tx.count, start: db.slot.end,
+        gen, op: tx.cmd.op, latest: tx.last, count: tx.count, start: db.slot.end,
         rows: tx.base, limit: tx.base + tx.data.len(), prev_tag: db.slot.tag, refs: db.current.refs,
         logical: std.hash.crc32c_from(std.hash.crc32c(header), tx.data), active: db.current.active.clone()
     }

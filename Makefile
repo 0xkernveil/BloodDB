@@ -1,5 +1,6 @@
 BLOOD ?= $(if $(wildcard build/toolchain/bin/blood),$(CURDIR)/build/toolchain/bin/blood,blood)
 PYTHON ?= python3
+NODE ?= node
 export PATH := $(CURDIR)/build/toolchain/bin:$(PATH)
 .PHONY: build bootstrap check test demo probes benchmark sanitize
 
@@ -36,6 +37,27 @@ LLVM_PREFIX ?= /opt/homebrew/opt/llvm@22
 sanitize:
 	@test -x "$(LLVM_PREFIX)/bin/clang" || { echo "Set LLVM_PREFIX to the installed LLVM 22 prefix" >&2; exit 1; }
 	CC="$(LLVM_PREFIX)/bin/clang" PATH="$(LLVM_PREFIX)/bin:$$PATH" sh scripts/build-native.sh "$(BLOOD)" blooddb-asan --asan
-	BLOODDB_BIN=build/blooddb-asan $(PYTHON) -m unittest discover -s tests -p test_cli.py
+	BLOODDB_BIN=build/blooddb-asan $(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 	sh scripts/build-native.sh "$(BLOOD)" blooddb-ubsan --ubsan
-	BLOODDB_BIN=build/blooddb-ubsan $(PYTHON) -m unittest discover -s tests -p test_cli.py
+	BLOODDB_BIN=build/blooddb-ubsan $(PYTHON) -m unittest discover -s tests -p 'test_*.py'
+
+.PHONY: bindings wasm test-bindings test-wasm test-playground test-all
+
+bindings:
+	sh scripts/build-bindings.sh "$(BLOOD)" native
+
+wasm:
+	LLVM_PREFIX="$(LLVM_PREFIX)" sh scripts/build-bindings.sh "$(BLOOD)" memory
+	$(PYTHON) scripts/playground.py
+
+test-bindings: build bindings
+	PYTHON="$(PYTHON)" sh scripts/test-bindings.sh
+
+test-wasm: build wasm
+	$(NODE) --no-warnings tests/wasm.mjs
+
+# Optional browser QA. See docs/embedding.md for the pinned Playwright setup.
+test-playground: test-wasm
+	$(NODE) --no-warnings tests/playground.mjs
+
+test-all: test test-bindings test-wasm

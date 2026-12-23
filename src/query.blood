@@ -19,6 +19,7 @@ priv fn resolve2(fd: std.os.Fd, db: Database, mut cache: Window, mut w: Window, 
     check_id(id)?
     let target = rev ?? db.current.latest
     if rev.is_some() && target == 0 { fail err("ERR_INVALID_ARG") }
+    if target < db.floor { fail err("ERR_HISTORY_PRUNED") }
     if target > db.current.latest { fail err("ERR_REV_OUT_OF_RANGE") }
     let link = find_link(fd, db.view, id, mut cache)?
     if link.at == 0 { fail err("ERR_NOT_FOUND") }
@@ -106,7 +107,7 @@ priv fn export2(fd: std.os.Fd, db: Database, all: bool, starts: str)
             let at = s.rows
             for j in 0..s.count {
                 let row = read_value(fd, mut w, at, s.limit, true, true)?
-                if row.h.rev != s.latest - s.count + j + 1 { fail err("ERR_CORRUPT") }
+                if s.op != RETAIN && row.h.rev != s.latest - s.count + j + 1 { fail err("ERR_CORRUPT") }
                 if std.text.starts_with(row.id, starts) { emit_entry(mut b, w, row, true)? }
                 at += row.h.size
             }

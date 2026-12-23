@@ -1,0 +1,181 @@
+:root {
+  --ink: #101013;
+  --accent: #bd0023;
+  --line: #c9c9cd;
+  --pale: #f1f1f3;
+  --muted: #69696e;
+  --mono: "SFMono-Regular", Menlo, Consolas, monospace;
+  font: clamp(12px, min(1.042vw, 1.5625vh), 17px)/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  color: var(--ink);
+  background: #fff;
+}
+* { box-sizing: border-box }
+body, h1, h2, p, pre { margin: 0 }
+body {
+  height: 100dvh;
+  min-height: 47rem;
+  display: grid;
+  grid-template: 5.125rem minmax(0, 1fr) 2.75rem / clamp(18rem, 21.6vw, 26rem) minmax(0, 1fr);
+}
+button, input, select {
+  font: inherit;
+  font-size: 1.25rem;
+  background: #fff;
+  border: 1px solid #96969a;
+  border-radius: .48rem;
+  color: inherit;
+  padding: .38rem 1.25rem;
+  min-width: 0;
+}
+button, select { cursor: pointer; transition: background-color .12s, border-color .12s }
+button:hover:not(:disabled), select:hover { background-color: #f5f5f6; border-color: #626269 }
+:focus-visible { outline: 2px solid #a00024; outline-offset: 2px }
+button:disabled, select:disabled { opacity: .46; cursor: default }
+header, footer, .document, .tools, .console-title, .actions, .branch, aside h2, #command {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+header, footer { grid-column: 1 / -1 }
+header, .document, .tools { padding: 0 1rem 0 1.4rem; border-bottom: 1px solid var(--line) }
+header { padding: 0 1rem .53rem 1.8rem; gap: 2.45rem; border-color: #b6b6bb }
+.wordmark { font-weight: 800; font-size: 2.62rem; letter-spacing: -.02rem; line-height: 1 }
+.wordmark span { color: var(--accent) }
+.title { font-size: 1.86rem; letter-spacing: -.01rem; padding-left: 1.95rem; border-left: 1px solid #89898b }
+.actions { margin-left: auto }
+header button { padding: .5rem 1.30rem }
+aside {
+  background: var(--pale);
+  padding: 1.6rem .88rem;
+  overflow: auto;
+  border-right: 1px solid #bcbcc0;
+}
+.branch { margin: 0 .32rem }
+.branch svg { width: 1.45rem; flex-shrink: 0 }
+.picker { position: relative; display: block }
+.branch .picker { flex: 1; min-width: 0 }
+.picker::after {
+  content: "";
+  position: absolute;
+  top: 44%;
+  right: 1rem;
+  width: .56rem;
+  height: .56rem;
+  border-right: .15rem solid currentColor;
+  border-bottom: .15rem solid currentColor;
+  transform: translateY(-50%) rotate(45deg);
+  pointer-events: none;
+}
+select { appearance: none; width: 100%; padding: .36rem 2.45rem .36rem .9rem; text-overflow: ellipsis }
+.add { display: grid; place-items: center; padding: 0; width: 2.32rem; height: 2.32rem; font-size: 1.82rem; line-height: 1; font-weight: 400 }
+aside section { margin-top: 1.6rem }
+aside h2 { justify-content: space-between; padding: 0 .34rem; min-height: 2.16rem; font-size: 1.22rem; letter-spacing: .03rem; color: var(--muted); text-transform: uppercase }
+aside h2 button { color: var(--ink) }
+nav { margin-top: .2rem }
+nav button {
+  display: block;
+  width: 100%;
+  border: 0;
+  font: 1.29rem/1.45 var(--mono);
+  text-align: left;
+  padding: .32rem 1rem;
+  margin-top: .28rem;
+  background: transparent;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+nav button[aria-current="true"], nav button[aria-current="true"]:hover:not(:disabled) {
+  background: #f1e2e5;
+  color: #b4000b;
+  font-weight: 600;
+}
+main { min-height: 0; display: grid; grid-template-rows: 5.38rem minmax(12rem, 1fr) 5.5rem minmax(17rem, 39.4%); min-width: 0 }
+.document { gap: 1.6rem }
+.document button { padding-inline: 1rem }
+h1 { font: 700 2.15rem/1.15 var(--mono); overflow: hidden; white-space: pre; text-overflow: ellipsis }
+#rev { color: #818186; font: 1.55rem/1 var(--mono); white-space: nowrap }
+.source { display: grid; grid-template-columns: 3.75rem minmax(0, 1fr); min-height: 0; border-bottom: 1px solid var(--line) }
+.editor, .gutter { position: relative; overflow: hidden }
+.gutter { background: #fbfbfc; color: var(--muted); text-align: right; border-right: 1px solid #eee }
+.editor pre, .gutter pre, textarea {
+  position: absolute;
+  inset: 0;
+  padding: 1.05rem .85rem;
+  border: none;
+  overflow: auto;
+  white-space: pre;
+  margin: 0;
+  font: 1.42rem/1.41 var(--mono);
+  tab-size: 2;
+  letter-spacing: 0;
+}
+.editor pre, .gutter pre { overflow: hidden; pointer-events: none }
+textarea { resize: none; background: transparent; color: transparent; caret-color: var(--ink); -webkit-text-fill-color: transparent; border-radius: 0 }
+textarea:focus { outline: none; box-shadow: inset 0 0 0 2px #bd00232b }
+textarea::selection { background: #acc9ff91 }
+.field { color: #b80008 }
+.literal { color: #082bbf }
+.tools, .console-title, footer { justify-content: space-between }
+.tools .picker { width: 11.3rem }
+#save, #ok { font-weight: 550; color: #fff; background: var(--accent); border: 1px solid var(--accent); padding: .56rem 1.95rem; font-size: 1.4rem }
+#save:hover:not(:disabled), #ok:hover { background: #9f001e }
+.console {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: .84rem 1rem 1rem 1.4rem;
+  border-top: 1px solid #a4a4ab;
+}
+.console h2 { font-size: 1.82rem; letter-spacing: -.055rem }
+#examples { color: var(--accent); text-decoration: underline; padding: .24rem .12rem; border: 0; font-size: 1.32rem }
+#command { margin-top: 1.05rem; padding: .37rem .55rem .37rem 1.04rem; border: 1px solid #aaaab1; border-radius: .55rem; background: var(--pale); gap: 1rem }
+#command:focus-within { border-color: var(--accent) }
+#command i { flex: none; width: .66rem; height: .66rem; border-top: .16rem solid var(--accent); border-right: .16rem solid var(--accent); transform: rotate(45deg) }
+#query { font: 1.38rem/1.33 var(--mono); border: 0; flex: 1; padding: 0; outline: 0; background: transparent }
+#run { background: #303035; color: #fff; font-weight: 500; border: none; padding: .36rem 1.5rem }
+#run:hover { background: #121214 }
+#output { margin-top: 1rem; overflow: auto; font: 1.32rem/1.37 var(--mono); overflow-wrap: anywhere }
+#context { color: var(--muted) }
+#result, #context { font: inherit; white-space: pre-wrap }
+#output.error pre { color: var(--accent) }
+footer { border-top: 1px solid #aaaab0; padding: 0 1rem 0 1.45rem; font-size: 1.17rem }
+#state:before { content: ""; display: inline-block; width: .9rem; height: .9rem; margin-right: .85rem; border-radius: 50%; background: #15932c; vertical-align: -.03em }
+#state.error:before { background: var(--accent) }
+dialog { width: min(36rem, 92vw); border-radius: .85rem; border: 1px solid var(--line); padding: 1.5rem; color: var(--ink) }
+dialog::backdrop { background: #14141c54 }
+dialog h2 { font-size: 1.55rem; overflow-wrap: anywhere; margin-bottom: 1.25rem }
+dialog input { width: 100% }
+dialog .actions { justify-content: flex-end; margin-top: 1.5rem }
+#choices { display: grid; gap: .48rem; max-height: 54dvh; overflow-y: auto }
+#choices button { font: 1.13rem/1.55 var(--mono); white-space: pre-wrap; text-align: left; overflow-wrap: anywhere }
+@media (max-width: 720px) {
+  :root { font-size: 13px }
+  body { height: auto; min-height: 100dvh; grid-template: auto auto minmax(40rem, 1fr) 3rem / minmax(0,1fr) }
+  header { gap: 1rem; padding: 1rem; flex-wrap: wrap }
+  .wordmark { font-size: 2rem }
+  .title { font-size: 1.35rem; padding-left: 1rem }
+  header .actions { width: 100%; justify-content: flex-start }
+  .actions { gap: .6rem }
+  button, select, header button { font-size: 1.08rem; padding: .55rem .78rem; min-height: 2.55rem }
+  select { padding-right: 2.3rem }
+  aside { padding: .82rem 1rem; border-right: 0; border-bottom: 1px solid var(--line) }
+  .branch { margin: 0 }
+  aside section { margin-top: .6rem; display: flex; align-items: center; gap: .6rem }
+  aside h2 { font-size: .9rem; padding: 0; gap: .4rem }
+  aside nav { display: flex; overflow: auto; margin: 0 }
+  nav button { width: auto; max-width: 65vw; flex: none; padding: .38rem .65rem; margin: 0; font-size: 1.02rem }
+  main { grid-template-rows: 4.1rem minmax(15rem, 1fr) 4.3rem 19.6rem }
+  .document button { padding-inline: .78rem }
+  .document, .console, .tools { padding-left: .9rem; padding-right: .9rem; gap: .65rem }
+  h1 { font-size: 1.25rem }
+  #rev { font-size: 1rem }
+  .source { grid-template-columns: 2.8rem auto }
+  .editor pre, .gutter pre, textarea { font-size: 1.13rem; padding: .8rem .55rem }
+  #command { margin-top: 0 }
+  .console h2 { font-size: 1.45rem }
+  #query, #output, #examples, #save { font-size: 1.13rem }
+  #save { padding: .58rem 1rem }
+  #output { margin-top: .2rem }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none } }

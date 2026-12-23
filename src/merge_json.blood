@@ -1,0 +1,58 @@
+namespace blooddb
+
+/// The optional field policy is deliberately shallow. Nested JSON values
+/// and numeric spellings remain opaque byte strings. Absence is distinct from
+/// null. Only the envelope and field order are re-encoded on success.
+priv fn split_fields(raw: [u8], seed: std.crypto.SipKey, mut names: std.SecureMap<str, bool>)
+    -> std.SecureMap<str, str> fails { Error, std.json.Bad } {
+    let fields: std.SecureMap<str, str> = std.SecureMap.with_key(seed)
+    let p = std.json.Pull.with_surrogates(raw, .Reject)
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        let name = std.json.key_str(k)?
+        let field = checked_utf8(p.read_raw()?)?
+        names.insert(name.clone(), true)
+        fields.insert(move name, move field)
+        if names.len() > MAX_ROWS { fail err("ERR_LIMIT_EXCEEDED") }
+    }
+    fields
+}
+
+priv fn combine_fields(base: [u8], ours: [u8], theirs: [u8], seed: std.crypto.SipKey)
+    -> Option<std.bytes.Bytes> fails { Error, std.json.Bad } {
+    let names: std.SecureMap<str, bool> = std.SecureMap.with_key(seed)
+    let x = split_fields(base, seed, mut names)?
+    let y = split_fields(ours, seed, mut names)?
+    let z = split_fields(theirs, seed, mut names)?
+    let keys = names.keys()
+    keys.sort()
+    let b = std.bytes.Bytes.new()
+    b.push_byte('{')
+    for key in keys {
+        let before = x.get_cloned_str(key) ?? ""
+        let a = y.get_cloned_str(key) ?? ""
+        let c = z.get_cloned_str(key) ?? ""
+        if a != c && a != before && c != before { return .None }
+        let value = if a == before { c } else { a }
+        if value.is_empty() { continue }
+        if b.len() > 1 { b.push_byte(',') }
+        b.push_str(std.json.encode(key))
+        b.push_byte(':')
+        b.push_str(value)
+        if b.len() >= MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    }
+    b.push_byte('}')
+    .Some(move b)
+}
+
+priv fn reconcile_json(base: Cell, x: Window, ours: Cell, y: Window, theirs: Cell, z: Window,
+    seed: std.crypto.SipKey) -> Option<std.bytes.Bytes> fails { Error } {
+    let .Some(a) = base.row else { return .None }
+    let .Some(b) = ours.row else { return .None }
+    let .Some(c) = theirs.row else { return .None }
+    if a.h.kind != 1 || b.h.kind != 1 || c.h.kind != 1 { return .None }
+    combine_fields(payload(x, a), payload(y, b), payload(z, c), seed) catch {
+        std.json.Bad { .. } => fail err("ERR_CORRUPT")
+        _ => ?
+    }
+}

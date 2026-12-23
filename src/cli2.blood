@@ -113,6 +113,7 @@ priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str])
 priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     match a[0] {
+        "merge" => merge_command(fd, mut db, a)?
         "log" => log_history(fd, db, a)?
         "diff" => diff_views(fd, db, a)?
         "put" => put_command(fd, mut db, a)?
@@ -133,7 +134,7 @@ priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
         }
         "status" if a.len == 2 => {
             let v = db.view.state
-            out("{\"format\":2,\"branch\":${std.json.encode(db.current.active)},\"commit\":${v.gen},\"head_rev\":${v.latest},\"latest_rev\":${db.current.latest},\"bytes\":${db.slot.end},\"tail_rows\":${v.pending},\"tail_bytes\":${v.pending_bytes},\"index_field\":${std.json.encode(v.field)}}")?
+            out("{\"format\":2,\"branch\":${std.json.encode(db.current.active)},\"commit\":${v.gen},\"head_rev\":${v.latest},\"latest_rev\":${db.current.latest},\"bytes\":${db.slot.end},\"retained_from\":${db.floor},\"tail_rows\":${v.pending},\"tail_bytes\":${v.pending_bytes},\"index_field\":${std.json.encode(v.field)}}")?
         }
         _ => fail err("ERR_INVALID_ARG")
     }
@@ -141,13 +142,39 @@ priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
 
 priv fn execute2(fd: std.os.Fd, mut db: Database, a: [str])
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
-    let scoped = match a[0] { "put" | "delete" | "restore" | "import" | "batch" | "merge" => true, _ => false }
-    if scoped && a.len >= 4 && a[a.len - 2] == "--branch" {
-        let name = a[a.len - 1]
-        if !valid_name(name) { fail err("ERR_INVALID_ARG") }
-        if name != db.current.active { select_branch(fd, mut db, "b/$name")? }
-        dispatch2(fd, mut db, a[0..a.len - 2])?
-    } else { dispatch2(fd, mut db, a)? }
+    let first: u64 = match a[0] {
+        "batch" => 2
+        "put" | "delete" | "merge" => 3
+        "restore" | "import" => 5
+        _ => a.len
+    }
+    if a.len <= first { dispatch2(fd, mut db, a)?; return }
+    let expected: Option<u64> = .None
+    let named = false
+    let args: Vec<str> = []
+    let i: u64 = 0
+    while i < a.len {
+        if i >= first && i + 1 < a.len && a[i] == "--branch" && !named {
+            let name = a[i + 1]
+            if !valid_name(name) { fail err("ERR_INVALID_ARG") }
+            if name != db.current.active { select_branch(fd, mut db, "b/$name")? }
+            named = true
+            i += 2
+        } else if i >= first && i + 1 < a.len && a[i] == "--if-head" && expected.is_none() {
+            expected = .Some(commit_number(a[i + 1])?)
+            i += 2
+        } else {
+            let n: u64 = if i < first { 1 } else if a[i] == "--resolve" { 3 }
+                else if a[i] == "--file" || a[i] == "--type" || a[i] == "--base" || a[i] == "--if-source" { 2 } else { 1 }
+            for _ in 0..n {
+                if i < a.len { args.push(a[i].clone()); i += 1 }
+            }
+        }
+    }
+    if expected is .Some(gen) && gen != db.view.state.gen {
+        fail Error { code: "ERR_HEAD_CHANGED", details: ",\"actual\":${db.view.state.gen}" }
+    }
+    dispatch2(fd, mut db, args)?
 }
 
 priv fn select_read_view(fd: std.os.Fd, mut db: Database, flag: str, name: str)

@@ -10,6 +10,7 @@ pub struct Error {
     code: str
     line: u64 = 0
     imported: u64 = 0
+    details: str = ""
 }
 
 pub fn err(code: str) -> Error { Error { code: code.clone() } }

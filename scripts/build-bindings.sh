@@ -1,0 +1,59 @@
+#!/bin/sh
+# Stage exactly the product sources with the requested exports. The normal
+# CLI manifest keeps its smaller capability set and contains no C imports.
+set -eu
+compiler=$1
+target=$2
+out=$PWD/build
+mkdir -p "$out"
+pkg=$(mktemp -d "$out/bindings.XXXXXX")
+trap 'rm -rf "$pkg"' EXIT
+mkdir "$pkg/src"
+for file in src/*.blood; do
+    case $file in
+        *_tests.blood) continue ;;
+        *) cp "$file" "$pkg/src/" ;;
+    esac
+done
+cp bindings/blood/bridge.blood "$pkg/src/"
+case "$target" in
+    native)
+        ffi='Ffi { symbols: ["blooddb_exec"] }' ;;
+    memory)
+        ffi='Ffi {
+        symbols: ["blooddb_mem_exec", "bdb_size", "bdb_read", "bdb_write", "bdb_input", "bdb_output", "bdb_random"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }' ;;
+    *) exit 2 ;;
+esac
+cp "bindings/blood/$target.blood" "$pkg/src/"
+cat >"$pkg/package.blood" <<EOF
+Package {
+    name: "blooddb"
+    src: "src"
+    caps: [.Env, .Stdio, .Fs, .Random]
+    ffi: $ffi
+}
+EOF
+case "$compiler" in
+    /*) ;;
+    */*) compiler=$PWD/$compiler ;;
+esac
+cd "$pkg"
+"$compiler" --db store check
+if [ "$target" = native ]; then
+    "$compiler" --db store build blooddb --emit cdylib --emit-header blooddb.h -o libblooddb.dylib
+    "$compiler" --db store build blooddb --emit staticlib -o libblooddb.a
+    mv libblooddb.dylib libblooddb.a blooddb.h "$out/"
+else
+    if [ -z "${BLOOD_WASM_LD:-}" ] && [ -x /opt/homebrew/opt/lld@22/bin/wasm-ld ]; then
+        export BLOOD_WASM_LD=/opt/homebrew/opt/lld@22/bin/wasm-ld
+    fi
+    llvm=${LLVM_PREFIX:-/opt/homebrew/opt/llvm@22}
+    if [ -x "$llvm/bin/clang" ]; then
+        CC=$llvm/bin/clang
+        export CC BLOOD_CC=$CC PATH="$llvm/bin:$PATH"
+    fi
+    "$compiler" --db store build blooddb --target wasm32-unknown-unknown --emit cdylib -o blooddb.wasm
+    mv blooddb.wasm "$out/"
+fi

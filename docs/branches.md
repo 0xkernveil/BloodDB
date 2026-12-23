@@ -1,0 +1,48 @@
+# Working with histories
+
+A database has one active branch, initially `main`. Branches point to writable heads. A named snapshot keeps the view it was given until dropped. All names, data and indexes live in the same file. These commands use format 2.
+
+```sh
+b=./build/blooddb
+db=example.bdb
+"$b" init "$db"
+"$b" put "$db" config '{"mode":"review","limit":1}'
+"$b" snapshot "$db" create base
+"$b" branch "$db" create agent --snapshot base
+"$b" put "$db" config '{"mode":"review","limit":2}' --branch agent
+"$b" put "$db" config '{"mode":"live","limit":1}'
+"$b" diff "$db" main agent --values
+"$b" merge "$db" agent --dry-run
+"$b" merge "$db" agent --json-fields --if-head 5 --if-source 4
+"$b" get "$db" config
+"$b" get "$db" config --snapshot base
+"$b" log "$db"
+"$b" verify "$db"
+```
+
+The dry run reports a conflict on `config`. The field merge combines independent changes, yielding `{"limit":2,"mode":"live"}`. The snapshot still has the original. The head numbers in this example assume a fresh file. In a client, take `ours` and `theirs` from the preview.
+
+## Choosing a view
+
+- `branch DB create NAME` forks the current view. An optional `--from BRANCH` or `--snapshot NAME` selects another starting view. `use DB NAME` changes the file's active branch for every caller. Separate clients can avoid that shared state by supplying `--branch NAME` to individual operations. `branch DB list` marks the active branch. It cannot be dropped.
+- `snapshot DB create NAME` pins the active view. `snapshot DB list` shows revision and commit. `snapshot DB drop NAME` or `branch DB drop NAME` removes a name. Old commits are still in the file. Neither operation securely erases data.
+- `get`, `history`, `scan`, `export` and `find` accept one of `--branch NAME`, `--snapshot NAME` and `--commit N`. Commit 0 is the empty view. `log DB [--branch NAME | --snapshot NAME] [--limit N]` follows both parents, newest first, once per commit. Explicit commit lookup walks the seal history.
+- `put`, `delete`, `restore`, `batch`, `import` and `merge` accept `--branch NAME` and `--if-head N`. The latter checks the selected destination after the file lock is acquired. A stale head returns `ERR_HEAD_CHANGED` with the actual commit and exit 5. The check is per invocation. Use `batch --atomic` for all-or-nothing publication. Lock contention still returns immediately.
+- Revisions count value edits and tombstones across the file. A transaction can contain several revisions. Commits identify published views within one database. Metadata consumes generations, so commit numbers can have gaps. `get DB ID --rev R` follows the selected first-parent history up to R. It cannot cross into a sibling. A merge copies accepted values into fresh revisions on the target and links both parents. `history DB ID` shows the key's first-parent chain.
+
+## Comparing and merging
+
+`diff DB [FROM] TO [--values] [--prefix KEY]` compares visible values. It accepts a branch name, `branch:NAME`, `snapshot:NAME`, `commit:N` and `@` for the active view (the default FROM). Missing and deleted keys compare equal. Both the type and the exact payload bytes must match. Values are omitted by default. Candidate keys come from the divergent first-parent paths.
+
+`merge DB SOURCE [--branch TARGET]` uses the maximal common ancestor of both heads in the commit DAG. If there are multiple maximal bases, `ERR_AMBIGUOUS_BASE` lists them. Supply `--base N` to choose one of those candidates. No arbitrary older revision can be forced as a base.
+
+1. Unchanged source keys and equal values need no edits. A source change with an unchanged target is accepted, including deletion.
+2. By default, different concurrent changes on one key are conflicts, including delete versus edit. `--json-fields` can combine disjoint changes to top-level properties when all three versions are JSON objects. Field names are decoded, sorted and re-encoded. Raw tokens, including number spellings, arrays and nested objects, compare as units. An absent field differs from JSON null.
+3. `--dry-run` reports proposed changes, both heads, the base and sorted conflicts. It writes nothing. `--resolve ID ours|theirs` resolves one conflict. Repeat for more keys. `--ours` or `--theirs` supplies a default for remaining conflicts. Unused or duplicate explicit choices are errors. `--if-source N` can guard the other reviewed head too.
+4. Any unresolved conflict aborts the whole operation with `ERR_CONFLICT` and exit 5. Successful publication appends one two-parent commit, even if only ancestry changed. Re-merging an ancestor is a no-op. The destination keeps its own index declaration. The operation must fit a single transaction.
+
+## Compaction and retention
+
+`compact DB --output NEW_DB` verifies the source, combines adjacent edit groups on the same branch, rebuilds derived pages, then verifies and publishes a new file under an unused name. The original is unchanged. The new UUID and commit IDs are local to the result. Named snapshots, branches, merges, original revisions and the visible content of each named history survive. Saved commit IDs and prior transaction boundaries need not survive. Size can increase. Use `dump` and `load` when precise commit numbers matter.
+
+`--keep-last N` requests a rolling window of positive global revision numbers. If this would trim any history, all other branches and all snapshots must have been dropped explicitly, otherwise `ERR_PINNED` aborts. The new database has one `main` branch based on the active view, with the original high-water mark, index field, changes after the floor and one anchor per key at or before it. This includes tombstones. An anchor can be older than the floor. Reads and restores by revision below the floor return `ERR_HISTORY_PRUNED`. `status` exposes `retained_from`. The retained output is not a secure erase of earlier data. Old files, archives and backups remain separate.
