@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Local BloodDB MCP server. Only newline-delimited JSON-RPC goes to stdout."""
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import json
+import math
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+from blooddb_tools import InvalidInput, catalog, command, encode, validate
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bindings/python"))
+from blooddb import BloodDBError, Database, ResponseTooLarge  # noqa: E402
+
+MODERN = "2026-07-28"
+LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+NS = "io.modelcontextprotocol/"
+INFO = {"name": "blooddb", "version": "0.5.0-dev"}
+CAPABILITIES = {"tools": {}}
+CACHE = {"cacheScope": "private", "ttlMs": 0}
+MAX_FRAME = 4 * 1024 * 1024
+MAX_OUTPUT = 2 * 1024 * 1024
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return result
+
+
+def finite_number(token):
+    number = float(token)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite number")
+    return number
+
+
+def decode(raw):
+    # Reject ambiguous objects, invalid UTF-8 and non-JSON numeric extensions.
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
+                      parse_float=finite_number, parse_constant=finite_number)
+
+
+def database_path(root, filename, pinned):
+    if filename is None:
+        filename = pinned
+    # Stay in a single trusted directory. No model-specified parent directories,
+    # even if a symlink happens to resolve back inside the root.
+    if (not filename or Path(filename).name != filename or "\\" in filename
+            or not filename.isprintable() or filename.startswith((".", "-", "~"))
+            or Path(filename).suffix != ".bdb" or len(filename.encode()) > 255
+            or (pinned and filename != pinned)):
+        raise InvalidInput("Expected a permitted .bdb filename without a directory")
+    path = root / filename
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return path
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise InvalidInput("Database must be a regular file without links")
+    return path
+
+
+class Engine:
+    """Choose a backend before execution. Never replay a failed or oversized write."""
+
+    def __init__(self, mode, cli, library):
+        self.cli = cli.resolve()
+        self.library = library
+        self.native = mode != "cli"
+        if self.native:
+            try:
+                # The constructor binds symbols only. No database is opened.
+                Database("", library=library)
+            except (OSError, AttributeError):
+                if mode == "native":
+                    raise InvalidInput("Cannot load BloodDB library. Run make bindings.")
+                self.native = False
+        if not self.native and not self.cli.is_file():
+            raise InvalidInput("Cannot find BloodDB CLI. Run make build or make bindings.")
+
+    def execute(self, path, argv, data):
+        op, *args = argv
+        if self.native:
+            db = Database(path, library=self.library)
+            return db.execute(op, *args, data=data, capacity=MAX_OUTPUT)
+        # Bound Python memory even for a long history. TemporaryFile is private
+        # and unlinked on POSIX. Keep diagnostics separate from partial results.
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as diagnostic:
+            proc = subprocess.run([self.cli, op, path, *args], input=data, timeout=60,
+                                  stdout=output, stderr=diagnostic)
+            stream = diagnostic if proc.returncode else output
+            size = stream.tell()
+            if size > MAX_OUTPUT:
+                raise ResponseTooLarge(proc.returncode, size)
+            stream.seek(0)
+            raw = stream.read()
+        if proc.returncode:
+            raise BloodDBError(proc.returncode, decode(raw)["error"])
+        return raw
+
+
+class RPCError(Exception):
+    def __init__(self, code, message, **data):
+        self.error = {"code": code, "message": message}
+        if data:
+            self.error["data"] = data
+
+
+def tool_result(value, failed=False):
+    return {"content": [{"type": "text", "text": encode(value)}],
+            "structuredContent": value, "isError": failed}
+
+
+def failure(code, message, **details):
+    return tool_result({"error": {"code": code, "message": message, **details}}, True)
+
+
+class Server:
+    def __init__(self, engine, root, pinned):
+        self.engine, self.root, self.pinned = engine, root, pinned
+        self.tools = catalog(pinned)
+        self.legacy = None
+        self.recent = deque()
+
+    def call(self, name, args):
+        now = time.monotonic()
+        while self.recent and self.recent[0] <= now - 1:
+            self.recent.popleft()
+        if len(self.recent) >= 100:
+            return failure("ERR_RATE_LIMIT", "Limit of 100 tool calls per second. Try later.")
+        self.recent.append(now)
+        try:
+            validate(args, self.tools[name]["inputSchema"])
+            path = database_path(self.root, args.get("db"), self.pinned)
+            argv, data, rows = command(name, args)
+            raw = self.engine.execute(path, argv, data)
+            value = {rows: [decode(line) for line in raw.split(b"\n") if line]} if rows else decode(raw)
+            return tool_result(value)
+        except InvalidInput as exc:
+            return failure("ERR_INVALID_ARG", str(exc))
+        except BloodDBError as exc:
+            return tool_result({"error": exc.error, "status": exc.status}, True)
+        except ResponseTooLarge as exc:
+            return failure("ERR_RESPONSE_TOO_LARGE", "Command ran. Do not retry writes. "
+                           "Use the CLI for large responses.", status=exc.status, size=exc.size)
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            return failure("ERR_BACKEND", "Cannot confirm the result. Check status and verify "
+                           "before retrying a write.")
+
+    def dispatch(self, method, params):
+        meta = params.get("_meta", {})
+        if not isinstance(meta, dict):
+            raise RPCError(-32602, "Invalid _meta")
+        modern = NS + "protocolVersion" in meta
+        if modern:
+            version = meta[NS + "protocolVersion"]
+            if version != MODERN:
+                raise RPCError(-32022, "Unsupported protocol version",
+                               supported=[MODERN], requested=version)
+            if not isinstance(meta.get(NS + "clientCapabilities"), dict):
+                raise RPCError(-32602, "Missing client capabilities")
+        elif method == "initialize":
+            version = params.get("protocolVersion")
+            if not isinstance(version, str):
+                raise RPCError(-32602, "Expected protocolVersion")
+            self.legacy = version if version in LEGACY else LEGACY[0]
+            return {"protocolVersion": self.legacy, "serverInfo": INFO, "capabilities": CAPABILITIES}
+        elif not self.legacy and method != "ping":
+            raise RPCError(-32600, "Initialize first or provide MCP request metadata")
+
+        if method == "ping":
+            result = {}
+        elif method == "server/discover" and modern:
+            result = {"supportedVersions": [MODERN], "capabilities": CAPABILITIES,
+                      "_meta": {NS + "serverInfo": INFO}, **CACHE}
+        elif method == "tools/list":
+            if params.get("cursor") is not None:
+                raise RPCError(-32602, "Unknown cursor")
+            result = {"tools": list(self.tools.values())}
+            if modern:
+                result.update(CACHE)
+        elif method == "tools/call":
+            name, args = params.get("name"), params.get("arguments", {})
+            if not isinstance(name, str) or name not in self.tools:
+                raise RPCError(-32602, "Unknown tool")
+            if not isinstance(args, dict):
+                raise RPCError(-32602, "Expected an arguments object")
+            result = self.call(name, args)
+            if not modern and self.legacy in ("2024-11-05", "2025-03-26"):
+                result.pop("structuredContent")
+        else:
+            raise RPCError(-32601, "Method not found")
+        if modern:
+            result["resultType"] = "complete"
+        return result
+
+    def respond(self, raw):
+        response = {"jsonrpc": "2.0", "id": None}
+        try:
+            if len(raw) > MAX_FRAME:
+                raise RPCError(-32600, "Request exceeds 4 MiB")
+            try:
+                request = decode(raw)
+                # json.loads permits lone escaped surrogates. Reject them before
+                # using an ID, constructing argv, or executing a write.
+                encode(request).encode()
+            except (ValueError, RecursionError):
+                raise RPCError(-32700, "Parse error")
+            if (not isinstance(request, dict) or request.get("jsonrpc") != "2.0"
+                    or not isinstance(request.get("method"), str)
+                    or "result" in request or "error" in request):
+                raise RPCError(-32600, "Invalid request")
+            if "id" not in request:
+                return None  # Notifications cannot trigger writes.
+            if type(request["id"]) not in (str, int):
+                raise RPCError(-32600, "Invalid request id")
+            response["id"] = request["id"]
+            params = request.get("params", {})
+            if not isinstance(params, dict):
+                raise RPCError(-32602, "Expected an object for params")
+            response["result"] = self.dispatch(request["method"], params)
+        except RPCError as exc:
+            response["error"] = exc.error
+        except Exception:
+            # Do not expose paths, contents or tracebacks to the client.
+            response["error"] = {"code": -32603, "message": "Internal error. Check state before retrying."}
+        return response
+
+    def serve(self, source, sink):
+        while raw := source.readline(MAX_FRAME + 1):
+            if len(raw) > MAX_FRAME and not raw.endswith(b"\n"):
+                while tail := source.readline(65536):
+                    if tail.endswith(b"\n"):
+                        break
+            reply = self.respond(raw)
+            if reply is not None:
+                sink.write(encode(reply).encode() + b"\n")
+                sink.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--db", type=Path, help="Pin one .bdb path (parent must exist).")
+    scope.add_argument("--root", type=Path, help="Allow .bdb filenames here (default: cwd).")
+    parser.add_argument("--backend", choices=("auto", "native", "cli"), default="auto")
+    parser.add_argument("--cli", type=Path, default=ROOT / "build/blooddb")
+    parser.add_argument("--library", type=Path, help="Trusted local libblooddb path.")
+    opts = parser.parse_args()
+    pinned = opts.db.name if opts.db else None
+    root = (opts.db.parent if opts.db else opts.root or Path.cwd()).resolve()
+    if not root.is_dir():
+        parser.error("Database directory does not exist")
+    try:
+        if opts.db:
+            database_path(root, pinned, pinned)
+        engine = Engine(opts.backend, opts.cli, opts.library.resolve() if opts.library else None)
+    except (InvalidInput, OSError) as exc:
+        parser.error(str(exc))
+    try:
+        Server(engine, root, pinned).serve(sys.stdin.buffer, sys.stdout.buffer)
+    except BrokenPipeError:
+        pass
+
+
+if __name__ == "__main__":
+    main()
