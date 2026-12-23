@@ -1,0 +1,132 @@
+namespace blooddb
+
+priv fn show_refs(fd: std.os.Fd, db: Database, snapshots: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let starts = if snapshots { "s/" } else { "b/" }
+    let stored = tree_scan(fd, db.current.refs, db.slot.end, starts)?
+    let rows = if snapshots { move stored } else {
+        let active = [Entry { key: "b/${db.current.active}", link: ref_value(db.view.point) }]
+        overlay(stored, active)
+    }
+    let label = if snapshots { "snapshots" } else { "branches" }
+    let output = "{\"$label\":["
+    for i in 0..rows.len() {
+        let e = rows[i]
+        let name = std.text.strip_prefix(e.key, starts) ?? ""
+        let point = if e.link.at == 1 { Link {} } else { e.link }
+        let s = commit_at(fd, point, db.slot.end)?
+        if i > 0 { output.push(",") }
+        let current = if !snapshots && db.current.active == name { ",\"active\":true" } else { "" }
+        output.push("{\"name\":${std.json.encode(name)},\"commit\":${s.gen},\"rev\":${s.latest}$current}")
+    }
+    output.push("]}")
+    out(output)?
+}
+
+priv fn command_ref(fd: std.os.Fd, mut db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let snap = a[0] == "snapshot"
+    let names = snap || a[0] == "branch"
+    if names && a.len == 3 && a[2] == "list" { show_refs(fd, db, snap)?; return }
+    let cmd = if a[0] == "use" && a.len == 3 {
+        Operation { op: SWITCH, name: a[2].clone() }
+    } else if names && a.len == 4 && a[2] == "drop" {
+        Operation { op: if snap { UNPIN } else { DROP_BRANCH }, name: a[3].clone() }
+    } else if names && a.len == 4 && a[2] == "create" {
+        Operation { op: if snap { SNAP } else { FORK }, name: a[3].clone() }
+    } else if a[0] == "branch" && a.len == 6 && a[2] == "create" && (a[4] == "--snapshot" || a[4] == "--from") {
+        let source = if a[4] == "--snapshot" { "s/${a[5]}" } else { "b/${a[5]}" }
+        Operation { op: FORK, name: a[3].clone(), source }
+    } else if a[0] == "index" && a.len == 5 && a[2] == "create" && a[3] == "--field" {
+        Operation { op: DECLARE, name: a[4].clone() }
+    } else { fail err("ERR_INVALID_ARG") }
+    let tx = begin_tx(db, move cmd)?
+    commit_tx(fd, mut db, tx)?
+    let point = if tx.cmd.op == FORK { lookup_ref(fd, db, "b/${tx.cmd.name}")? } else { db.view.point }
+    let state = commit_at(fd, point, db.slot.end)?
+    out("{\"name\":${std.json.encode(tx.cmd.name)},\"commit\":${state.gen},\"rev\":${state.latest},\"branch\":${std.json.encode(db.current.active)}}")?
+}
+
+priv fn kind_for(label: str) -> u8 fails { Error } {
+    match label { "json" => 1, "text" => 3, "bytes" => 4, _ => fail err("ERR_INVALID_ARG") }
+}
+
+priv fn put_command(fd: std.os.Fd, mut db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let args: Vec<str> = []
+    let i: u64 = 0
+    let kind: u8 = 0
+    while i < a.len {
+        if i >= 3 && a[i] == "--type" && kind == 0 && i + 1 < a.len {
+            kind = kind_for(a[i + 1])?
+            i += 2
+        } else { args.push(a[i].clone()); i += 1 }
+    }
+    check_args(args)?
+    let buf = put_input(args)?
+    let tx = edit_tx(db)?
+    let n = stage(fd, db, mut tx, args[2], if kind == 0 { 1 } else { kind }, buf)?
+    commit_tx(fd, mut db, tx)?
+    report_put(args[2], n)?
+}
+
+priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let op = a[0]
+    let by_id = op == "get" || op == "history"
+    if by_id && a.len < 3 { fail err("ERR_INVALID_ARG") }
+    let i: u64 = if by_id { 3 } else { 2 }
+    let selector = ""
+    let raw = false
+    let all = false
+    let jsonl = false
+    let rev: Option<u64> = .None
+    let starts: Option<str> = .None
+    while i < a.len {
+        if a[i] == "--raw" && op == "get" && !raw { raw = true; i += 1; continue }
+        if a[i] == "--all-revisions" && op == "export" && !all { all = true; i += 1; continue }
+        if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
+        match a[i] {
+            "--snapshot" if selector.is_empty() => selector = "s/${a[i + 1]}"
+            "--branch" if selector.is_empty() => selector = "b/${a[i + 1]}"
+            "--rev" if op == "get" && rev.is_none() => rev = .Some(parse_rev(a[i + 1])?)
+            "--prefix" if !by_id && starts.is_none() => starts = .Some(a[i + 1].clone())
+            "--format" if op == "export" && a[i + 1] == "jsonl" && !jsonl => jsonl = true
+            _ => fail err("ERR_INVALID_ARG")
+        }
+        i += 2
+    }
+    if !selector.is_empty() {
+        let point = lookup_ref(fd, db, selector)?
+        db.view = load_view(fd, point, db.slot.end, db.seed)?
+    }
+    let cache = window()
+    if op == "get" { query_one(fd, db, mut cache, a[2], rev, raw, false)? }
+    else if op == "history" { query_history(fd, db, a[2], false)? }
+    else if op == "scan" || jsonl { export2(fd, db, all, starts ?? "")? }
+    else { fail err("ERR_INVALID_ARG") }
+}
+
+priv fn execute2(fd: std.os.Fd, mut db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    match a[0] {
+        "put" => put_command(fd, mut db, a)?
+        "get" | "history" | "export" | "scan" => read_command(fd, mut db, a)?
+        "delete" | "restore" => {
+            check_args(a)?
+            let rev: Option<u64> = if a.len == 5 { .Some(parse_rev(a[4])?) } else { .None }
+            let r = Request { op: a[0].clone(), id: a[2].clone(), rev, data: std.bytes.Bytes.new() }
+            let cache = window()
+            run_request(fd, mut db, mut cache, r, false)?
+        }
+        "batch" if a.len == 2 || (a.len == 3 && a[2] == "--atomic") => batch2(fd, mut db, a.len == 3)?
+        "import" => { check_args(a)?; import2(fd, mut db, a[2], a[4])? }
+        "snapshot" | "branch" | "index" | "use" => command_ref(fd, mut db, a)?
+        "find" if a.len == 6 && a[2] == "--field" && a[4] == "--eq" => find_field(fd, db, a[3], a[5])?
+        "status" if a.len == 2 => {
+            let v = db.view.state
+            out("{\"format\":2,\"branch\":${std.json.encode(db.current.active)},\"commit\":${v.gen},\"head_rev\":${v.latest},\"latest_rev\":${db.current.latest},\"bytes\":${db.slot.end},\"tail_rows\":${v.pending},\"tail_bytes\":${v.pending_bytes},\"index_field\":${std.json.encode(v.field)}}")?
+        }
+        _ => fail err("ERR_INVALID_ARG")
+    }
+}

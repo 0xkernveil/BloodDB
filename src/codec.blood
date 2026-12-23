@@ -21,6 +21,7 @@ pub struct Frame {
     size: u64
     id_len: u64
     deleted: bool
+    kind: u8 = 1
 }
 
 priv fn seal(mut b: std.bytes.Bytes) {
@@ -71,23 +72,34 @@ pub fn encode_frame(mut b: std.bytes.Bytes, rev: u64, prev: u64, id: str, payloa
     if payload.len > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
     if payload.len == 1 || rev == 0 { fail err("ERR_INTERNAL") }
     b.clear()
+    encode_value(mut b, rev, prev, id, if payload.len == 0 { 2 } else { 1 }, payload, false)
+}
+
+priv fn encode_value(mut b: std.bytes.Bytes, rev: u64, prev: u64, id: str, kind: u8, payload: [u8], typed: bool) {
+    let start = b.len()
     b.push_str("REC1")
-    b.push_byte(if payload.len == 0 { 2 } else { 1 })
-    b.push_byte(0)
+    b.push_byte(kind)
+    b.push_byte(if typed { 1 } else { 0 })
     b.push_u16_le(0)
     b.push_u64_le(rev)
     b.push_u64_le(prev)
     b.push_u32_le(id.len().to_u32())
     b.push_u32_le(payload.len.to_u32())
     b.push_u32_le((44 + id.len() + payload.len).to_u32())
-    seal(mut b)
+    let header = std.hash.crc32c(b.view_of()[start..b.len()])
+    b.push_u32_le(header)
     b.push_str(id)
     b.push_bytes(payload)
-    seal(mut b)
+    let crc = std.hash.crc32c(b.view_of()[start..b.len()])
+    b.push_u32_le(crc)
 }
 
 /// remaining counts the file bytes at this offset, not just the current read window.
 pub fn decode_header(b: [u8], remaining: u64) -> Frame fails { Error } {
+    frame_header(b, remaining, false)?
+}
+
+priv fn frame_header(b: [u8], remaining: u64, typed: bool) -> Frame fails { Error } {
     if remaining < RECORD_HEADER {
         if b.len < remaining || remaining == 0 { fail err("ERR_CORRUPT") }
         let n = std.num.min(remaining, 4)
@@ -98,16 +110,21 @@ pub fn decode_header(b: [u8], remaining: u64) -> Frame fails { Error } {
         std.hash.crc32c(b[0..36]) != std.bytes.load_u32_le(b, 36) {
         fail err("ERR_CORRUPT")
     }
-    if !zero(b[5..8]) || b[4] == 3 || b[4] == 4 { fail err("ERR_UNSUPPORTED_VERSION") }
-    if b[4] != 1 && b[4] != 2 { fail err("ERR_CORRUPT") }
+    if typed {
+        if b[5] != 1 || !zero(b[6..8]) || b[4] > 4 { fail err("ERR_UNSUPPORTED_VERSION") }
+        if b[4] == 0 { fail err("ERR_CORRUPT") }
+    } else {
+        if !zero(b[5..8]) || b[4] == 3 || b[4] == 4 { fail err("ERR_UNSUPPORTED_VERSION") }
+        if b[4] != 1 && b[4] != 2 { fail err("ERR_CORRUPT") }
+    }
     let id_len = std.bytes.load_u32_le(b, 24).to_u64()
     let len = std.bytes.load_u32_le(b, 28).to_u64()
     let size = std.bytes.load_u32_le(b, 32).to_u64()
     let deleted = b[4] == 2
     if id_len < 1 || id_len > MAX_ID || len > MAX_DOC || size != 44 + id_len + len ||
-        (deleted && len != 0) || (!deleted && len < 2) { fail err("ERR_CORRUPT") }
+        (deleted && len != 0) || (b[4] == 1 && len < 2) { fail err("ERR_CORRUPT") }
     if size > remaining { fail err("ERR_TORN_TAIL") }
-    Frame { rev: std.bytes.load_u64_le(b, 8), prev: std.bytes.load_u64_le(b, 16), size, id_len, deleted }
+    Frame { rev: std.bytes.load_u64_le(b, 8), prev: std.bytes.load_u64_le(b, 16), size, id_len, deleted, kind: b[4] }
 }
 
 pub fn decode_body(b: [u8], h: Frame) -> str fails { Error } {

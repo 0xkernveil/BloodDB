@@ -1,0 +1,107 @@
+namespace blooddb
+
+priv fn stage_request(fd: std.os.Fd, db: Database, mut tx: Tx, r: Request) -> str
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let extra = ""
+    let rev = match r.op {
+        "put" => add_change(fd, db, mut tx, r.id, r.kind, r.data)?
+        "delete" => add_change(fd, db, mut tx, r.id, 2, "")?
+        "restore" => {
+            let .Some(target) = r.rev else { fail err("ERR_INVALID_ARG") }
+            let w = window()
+            let row = resolve2(fd, db, mut tx.cache, mut w, r.id, .Some(target))?
+            extra = ",\"restored_from_rev\":${row.h.rev}"
+            stage(fd, db, mut tx, r.id, row.h.kind, payload(w, row))?
+        }
+        _ => fail err("ERR_INVALID_ARG")
+    }
+    "{\"id\":${std.json.encode(r.id)},\"rev\":$rev,\"op\":\"${r.op}\"$extra}"
+}
+
+priv fn run_request(fd: std.os.Fd, mut db: Database, mut cache: Window, r: Request, one_line: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    match r.op {
+        "get" => query_one(fd, db, mut cache, r.id, r.rev, false, one_line)?
+        "history" => query_history(fd, db, r.id, one_line)?
+        _ => {
+            let tx = edit_tx(db)?
+            let result = stage_request(fd, db, mut tx, r)?
+            commit_tx(fd, mut db, tx)?
+            out(result)?
+        }
+    }
+}
+
+priv fn typed_request(line: [u8], seed: std.crypto.SipKey) -> Request fails { Error } {
+    request(line, seed, true) catch { std.json.Bad { .. } => fail err("ERR_INVALID_JSON"), _ => ? }
+}
+
+priv fn batch2(fd: std.os.Fd, mut db: Database, atomic: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let r = lines()
+    let cache = window()
+    let tx = edit_tx(db)?
+    let answers = std.bytes.Bytes.new()
+    let line: u64 = 0
+    while next_line(mut r, fd, true, MAX_BATCH)? {
+        line += 1
+        if blank(r.line) { continue }
+        try {
+            let req = typed_request(r.line, db.seed)?
+            if atomic {
+                let response = stage_request(fd, db, mut tx, req)?
+                answers.push_str(response)
+                answers.push_byte('\n')
+            } else { run_request(fd, mut db, mut cache, req, true)? }
+        } catch {
+            Error { code, .. } if atomic => fail Error { code, line }
+            Error { code, .. } if exit_code(code) == 2 || exit_code(code) == 3 => out(diagnostic(err(code)))?
+            _ => ?
+        }
+    }
+    if atomic && tx.count != 0 {
+        commit_tx(fd, mut db, tx)?
+        std.sys.Stdio.write_out(answers)?
+    }
+}
+
+priv fn check_input(fd: std.os.Fd, input: std.os.Fd) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if std.sys.Fs.stat_fd(input)?.file_id() is .Some(a) {
+        if std.sys.Fs.stat_fd(fd)?.file_id() is .Some(b) && a == b { fail err("ERR_INVALID_ARG") }
+    }
+}
+
+priv fn import2(fd: std.os.Fd, mut db: Database, path: str, field: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if field.is_empty() { fail err("ERR_INVALID_ARG") }
+    let input = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close(move input)?
+    check_input(fd, input)?
+    let before = db.current.latest
+    let line: u64 = 1
+    let r = lines()
+    let tx = edit_tx(db)?
+    try {
+        while next_line(mut r, input, false, MAX_DOC)? {
+            if !blank(r.line) {
+                let id = validate(r.line, db.seed, field)?
+                let _ = add_change(fd, db, mut tx, id, 1, r.line)?
+                if tx.count >= 16384 || tx.data.len() >= 8388608 {
+                    commit_tx(fd, mut db, tx)?
+                    tx = edit_tx(db)?
+                }
+            }
+            line += 1
+        }
+        if tx.count > 0 { commit_tx(fd, mut db, tx)? }
+    } catch {
+        Error { code, .. } => {
+            // Preserve the valid prefix on parse/limit errors. Never retry
+            // a publication whose I/O status is unknown.
+            if !db.poisoned && tx.count > 0 && exit_code(code) == 2 { commit_tx(fd, mut db, tx)? }
+            fail Error { code, line, imported: db.current.latest - before }
+        }
+        std.sys.IoError { .. } => fail Error { code: "ERR_IO", line, imported: db.current.latest - before }
+    }
+    out("{\"imported\":${db.current.latest - before},\"latest_rev\":${db.current.latest}}")?
+}

@@ -2,9 +2,9 @@ namespace blooddb
 
 pub fn exit_code(code: str) -> u8 {
     match code {
-        "ERR_NOT_FOUND" | "ERR_REV_OUT_OF_RANGE" => 3
+        "ERR_NOT_FOUND" | "ERR_REV_OUT_OF_RANGE" | "ERR_NO_INDEX" => 3
         "ERR_CORRUPT" | "ERR_TORN_TAIL" | "ERR_UNSUPPORTED_VERSION" => 4
-        "ERR_INVALID_ARG" | "ERR_INVALID_ID" | "ERR_INVALID_JSON" |
+        "ERR_INVALID_ARG" | "ERR_INVALID_TEXT" | "ERR_INVALID_ID" | "ERR_INVALID_JSON" |
         "ERR_DUPLICATE_KEY" | "ERR_LIMIT_EXCEEDED" | "ERR_ALREADY_EXISTS" => 2
         _ => 1
     }
@@ -12,6 +12,8 @@ pub fn exit_code(code: str) -> u8 {
 
 pub fn diagnostic(e: Error) -> str {
     let msg = match e.code {
+        "ERR_INVALID_TEXT" => "Expected valid UTF-8 text"
+        "ERR_NO_INDEX" => "No index on this field in the selected view"
         "ERR_INVALID_ID" => "Expected a nonempty ID without NUL, CR or LF"
         "ERR_INVALID_JSON" => "Expected a valid UTF-8 JSON object with supported numbers"
         "ERR_DUPLICATE_KEY" => "Repeated JSON object key"
@@ -52,7 +54,7 @@ priv fn emit_doc(mut outbuf: std.bytes.Bytes, raw: [u8], single_line: bool) {
 }
 
 priv fn row_json(mut b: std.bytes.Bytes, w: Window, row: Row, include_id: bool,
-    operation: bool, requested: Option<u64>, single_line: bool) {
+    operation: bool, requested: Option<u64>, single_line: bool) fails { Error } {
     b.push_byte('{')
     if include_id {
         b.push_str("\"id\":")
@@ -68,8 +70,18 @@ priv fn row_json(mut b: std.bytes.Bytes, w: Window, row: Row, include_id: bool,
     if operation {
         b.push_str(if row.h.deleted { ",\"op\":\"delete\"" } else { ",\"op\":\"put\"" })
     }
-    b.push_str(",\"doc\":")
-    emit_doc(mut b, payload(w, row), single_line)
+    let raw = payload(w, row)
+    if row.h.kind == 3 {
+        b.push_str(",\"type\":\"text\",\"text\":")
+        b.push_str(std.json.encode(checked_utf8(raw)?))
+    } else if row.h.kind == 4 {
+        b.push_str(",\"type\":\"bytes\",\"base64\":\"")
+        b.push_str(std.enc.base64_str(raw, .Standard))
+        b.push_byte('"')
+    } else {
+        b.push_str(",\"doc\":")
+        emit_doc(mut b, raw, single_line)
+    }
     b.push_byte('}')
 }
 
@@ -78,7 +90,7 @@ pub fn show_one(fd: std.os.Fd, idx: Index, id: str, rev: Option<u64>, single_lin
     let w = window()
     let row = resolve(fd, idx, mut w, id, rev)?
     let b = std.bytes.Bytes.new()
-    row_json(mut b, w, row, true, false, rev, single_line)
+    row_json(mut b, w, row, true, false, rev, single_line)?
     b.push_byte('\n')
     std.sys.Stdio.write_out(b)?
 }
@@ -97,7 +109,7 @@ pub fn show_history(fd: std.os.Fd, idx: Index, id: str, single_line: bool)
         let item = rows[rows.len() - 1 - i]
         let row = read_row(fd, mut w, item.offset, idx.end, false)?
         if i > 0 { b.push_byte(',') }
-        row_json(mut b, w, row, false, true, .None, single_line)
+        row_json(mut b, w, row, false, true, .None, single_line)?
         flush_chunk(mut b)?
     }
     b.push_str("]}\n")
@@ -112,7 +124,7 @@ pub fn export_jsonl(fd: std.os.Fd, idx: Index, all_revs: bool)
         let at = FILE_HEADER
         while at < idx.end {
             let row = read_row(fd, mut w, at, idx.end, true)?
-            row_json(mut b, w, row, true, true, .None, true)
+            row_json(mut b, w, row, true, true, .None, true)?
             b.push_byte('\n')
             flush_chunk(mut b)?
             at += row.h.size
@@ -124,7 +136,7 @@ pub fn export_jsonl(fd: std.os.Fd, idx: Index, all_revs: bool)
             let item = head(idx, id)
             if item.deleted { continue }
             let row = read_row(fd, mut w, item.offset, idx.end, false)?
-            row_json(mut b, w, row, true, false, .None, true)
+            row_json(mut b, w, row, true, false, .None, true)?
             b.push_byte('\n')
             flush_chunk(mut b)?
         }

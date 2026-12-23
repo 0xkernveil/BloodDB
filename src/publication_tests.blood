@@ -1,0 +1,84 @@
+namespace blooddb
+
+priv fn try_cut(cut: u64) -> Slot
+    needs { std.sys.Fs, Cut } fails { Error, std.sys.IoError } {
+    initialize2("/db", [0u8; 16], true)?
+    let dbfd = std.sys.Fs.open("/db", .ReadWriteNoFollow)?
+    defer std.sys.Fs.close(move dbfd)?
+    try_cut_on(dbfd, cut)?
+}
+
+priv fn try_cut_on(dbfd: std.os.Fd, cut: u64) -> Slot
+    needs { std.sys.Fs, Cut } fails { Error, std.sys.IoError } {
+    let db = open2(dbfd, lock_file(dbfd, true)?, test_seed(), true, false)?
+    test_change(dbfd, mut db, "before", 1, "{}")?
+    action(dbfd, mut db, SNAP, "saved")?
+    let old = db.slot
+    let tx = edit_tx(db)?
+    let _ = stage(dbfd, db, mut tx, "before", 2, "")?
+    for i in 0..600u64 { let _ = stage(dbfd, db, mut tx, "k$i", 1, "{\"v\":$i}")? }
+    Cut.reset(cut)
+    let failed = provide { FaultFs } {
+        try { commit_tx(dbfd, mut db, tx)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+    }
+    assert failed == (cut != 0)
+    assert db.poisoned == failed
+    if failed {
+        assert db.slot.gen == old.gen
+        let rejected = try { let _ = edit_tx(db)?; false } catch { Error { code, .. } => code == "ERR_IO" }
+        assert rejected
+    }
+    old
+}
+
+priv fn publish_cut(cut: u64, seed: u64) -> u64
+    needs { std.sys.Fs, std.sim.Disk, Cut } fails { Error, std.sys.IoError } {
+    let old = try_cut(cut)?
+    std.sim.Disk.crash(seed)
+    let fd = std.sys.Fs.open("/db", .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close(move fd)?
+    check_cut(fd, old, cut)?
+    Cut.count()
+}
+
+priv fn check_cut(fd: std.os.Fd, old: Slot, cut: u64) needs { std.sys.Fs }
+    fails { Error, std.sys.IoError } {
+    let reopened = open2(fd, lock_file(fd, false)?, test_seed(), false, true)?
+    let saved = lookup_ref(fd, reopened, "s/saved")?
+    let v = load_view(fd, saved, reopened.slot.end, test_seed())?
+    assert v.state.latest == 1
+    assert tree_entries(fd, v, "")?.len() == 1
+    let cache = window()
+    let w = window()
+    if reopened.slot.gen == old.gen {
+        assert cut != 0
+        assert reopened.current.latest == 1
+        assert reopened.slot.end == old.end
+        assert tree_entries(fd, reopened.view, "")?.len() == 1
+        let base = resolve2(fd, reopened, mut cache, mut w, "before", .None)?
+        assert payload(w, base).eq("{}")
+    } else {
+        assert reopened.slot.gen == old.gen + 1
+        assert reopened.current.latest == 602
+        let all = tree_entries(fd, reopened.view, "")?
+        assert all.len() == 601
+        for e in all {
+            let item = read_link(fd, mut w, e.link, reopened.view.point.at, e.key, 602, true)?
+            if e.key == "before" { assert item.h.deleted }
+            else {
+                assert item.h.rev >= 3
+                assert payload(w, item).eq("{\"v\":${item.h.rev - 3}}")
+            }
+        }
+    }
+}
+
+test "F13 atomic batch and CoW publish across each I/O boundary, two barriers and 16 crash seeds" {
+    let n = provide { std.sim.SimDisk, std.sys.SimFs, Counting } { publish_cut(0, 0)? }
+    assert n == 7
+    for i in 1..=n {
+        for seed in 0..16u64 {
+            provide { std.sim.SimDisk, std.sys.SimFs, Counting } { let _ = publish_cut(i, seed)? }
+        }
+    }
+}

@@ -1,0 +1,136 @@
+namespace blooddb
+
+/// Rebuild every frame, including prev offsets, through the same validated
+/// public operations. A log is not accepted merely because its CRC matches.
+priv fn replay_tx(fd: std.os.Fd, db: Database, b: [u8]) -> Tx
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let h = tx_header(b)?
+    if h.before != db.current.latest || db.slot.gen == std.u64.MAX || h.seq != db.slot.gen + 1 ||
+        b.len != TX_HEADER + h.name + h.source + h.size { fail err("ERR_CORRUPT") }
+    let raw = b[TX_HEADER + h.name + h.source..b.len]
+    if h.tag != std.hash.crc32c(raw) { fail err("ERR_CORRUPT") }
+    let cmd = parse_operation(b, h)?
+    let tx = begin_tx(db, move cmd)?
+    let at: u64 = 0
+    for _ in 0..h.count {
+        let row = decode_record(raw, at)?
+        let value = raw[at + 40 + row.h.id_len..at + row.h.size - 4]
+        let n = stage(fd, db, mut tx, row.id, row.h.kind, value)?
+        if n != row.h.rev { fail err("ERR_CORRUPT") }
+        at += row.h.size
+    }
+    if at != raw.len || !tx.data.view_of().eq(raw) { fail err("ERR_CORRUPT") }
+    tx
+}
+
+priv fn disk_error(code: str) -> Error {
+    if code == "ERR_UNSUPPORTED_VERSION" || code == "ERR_IO" { err(code) } else { err("ERR_CORRUPT") }
+}
+
+/// Return false only for an incomplete *unpublished* command. A bad CRC,
+/// unknown feature, or invalid operation is never interpreted as an EOF.
+priv fn read_tx(fd: std.os.Fd, at: u64, size: u64, mut b: std.bytes.Bytes) -> bool
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if at >= size { fail err("ERR_CORRUPT") }
+    let remaining = size - at
+    exact(fd, at, std.num.min(remaining, TX_HEADER), mut b)?
+    if remaining < TX_HEADER {
+        let n = std.num.min(4, remaining)
+        if b.view_range(0, n).eq(b"TXN2"[0..n]) || zero(b) { return false }
+        fail err("ERR_CORRUPT")
+    }
+    let h = tx_header(b)?
+    let len = TX_HEADER + h.name + h.source + h.size
+    if len > remaining { return false }
+    if len > TX_HEADER { exact(fd, at, len, mut b)? }
+    true
+}
+
+priv fn same_at(fd: std.os.Fd, at: u64, expected: [u8])
+    -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < expected.len {
+        let n = std.num.min(BLOCK, expected.len - i)
+        exact(fd, at + i, n, mut b)?
+        if !b.view_of().eq(expected[i..i + n]) { return false }
+        i += n
+    }
+    true
+}
+
+priv fn slot_location(gen: u64) -> u64 { (1 + gen % 2) * PAGE }
+
+@derive(Copy)
+priv struct Replay {
+    slot: Slot
+    older: Slot
+    repairs: u64 = 0
+    page_count: u64 = 0
+}
+
+/// Normal verification compares every derived byte against a deterministic
+/// rebuild. Repair writes to a new file, so even a broken page can be rebuilt
+/// without trusting it as an input to subsequent transactions.
+priv fn replay_file(src: std.os.Fd, target: std.os.Fd, size: u64, seed: std.crypto.SipKey,
+    recover: bool, rebuild: bool, archive: std.os.Fd, save: bool) -> Replay needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if size < START { fail err("ERR_CORRUPT") }
+    let initial = std.bytes.Bytes.new()
+    exact(src, 0, START, mut initial)?
+    let chosen = choose_slot(initial, !recover)?
+    if chosen.end > size { fail err("ERR_CORRUPT") }
+    if !recover && chosen.end != size { fail err("ERR_TORN_TAIL") }
+    let expected = initial_bytes(initial.view_range(17, 33))?
+    if rebuild { write_full(target, 0, expected)? }
+    let db = empty_db(seed, false, chosen.file_tag)
+    let report = Replay { slot: db.slot, older: db.slot }
+    let bytes = std.bytes.Bytes.new()
+    let out_at = FILE_HEADER + 8
+    while db.slot.end < size {
+        let tail = db.slot.end >= chosen.end
+        if tail && (!recover || db.slot.end > chosen.end) { fail err("ERR_CORRUPT") }
+        if !read_tx(src, db.slot.end, size, mut bytes)? {
+            if tail { break }
+            fail err("ERR_CORRUPT")
+        }
+        let tx = replay_tx(target, db, bytes) catch { Error { code, .. } => fail disk_error(code), _ => ? }
+        let pubn = prepare(target, db, tx) catch { Error { code, .. } => fail disk_error(code), _ => ? }
+        if pubn.slot.end > size {
+            if tail { break }
+            fail err("ERR_CORRUPT")
+        }
+        if (!tail && pubn.slot.end > chosen.end) ||
+            !bytes.view_range(0, pubn.header.len()).eq(pubn.header) ||
+            !same_at(src, pubn.slot.end - FOOT, pubn.footer)? { fail err("ERR_CORRUPT") }
+        if !same_at(src, pubn.state.limit, pubn.pages)? {
+            if !rebuild { fail err("ERR_CORRUPT") }
+            report.repairs += 1
+        }
+        if save { write_full(archive, out_at, bytes)?; out_at += bytes.len() }
+        report.page_count += pubn.pages.len() / PAGE
+        report.older = db.slot
+        if rebuild { publish(target, mut db, tx, pubn)? }
+        else { advance(target, mut db, tx, pubn)? }
+        if db.slot.end == chosen.end && (chosen.tag != db.slot.tag || chosen.gen != db.slot.gen) {
+            fail err("ERR_CORRUPT")
+        }
+        report.slot = db.slot
+    }
+    if db.slot.end < chosen.end { fail err("ERR_CORRUPT") }
+    for s in [report.older, report.slot] {
+        let bytes = slot_bytes(s)
+        expected.copy_from_slice(slot_location(s.gen), bytes, 0, bytes.len())
+    }
+    if !initial.view_of().eq(expected) {
+        if !recover { fail err("ERR_CORRUPT") }
+        report.repairs += 1
+    }
+    report
+}
+
+priv fn report_verify(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let r = replay_file(fd, fd, size, seed, false, false, fd, false)?
+    let db = open2(fd, size, seed, false, false)?
+    out("{\"ok\":true,\"format\":2,\"latest_rev\":${db.current.latest},\"transactions\":${r.slot.gen},\"pages\":${r.page_count},\"bytes\":$size}")?
+}

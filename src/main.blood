@@ -1,21 +1,25 @@
 namespace blooddb
 
-priv const HELP: str = "BloodDB 0.1.0 experimental • local versioned JSON
+priv const HELP: str = "BloodDB 0.2.0 experimental • local versioned storage
 Usage: blooddb [--durability durable|buffered] COMMAND DB [arguments]
 
-  init
-  put ID (JSON | --stdin | --file PATH)
-  get ID [--rev N]
-  delete ID
-  history ID
-  restore ID --rev N
+  init [--format v2|v0]
+  put ID (VALUE | --stdin | --file PATH) [--type json|text|bytes]
+  get ID [--rev N] [--raw] [--snapshot NAME | --branch NAME]
+  delete ID | history ID | restore ID --rev N
   import JSONL --id-field FIELD
-  export --format jsonl [--all-revisions]
-  batch                         read one JSON operation per line from stdin
-  recover --output NEW_DB       copy the verified prefix without overwriting
+  export --format jsonl [--all-revisions] [--prefix KEY]
+  scan [--prefix KEY] [--snapshot NAME | --branch NAME]
+  batch [--atomic]             JSONL operations on stdin
+  snapshot create NAME | snapshot list | snapshot drop NAME
+  branch create NAME [--from BRANCH | --snapshot NAME] | branch list | branch drop NAME
+  use BRANCH | status
+  index create --field FIELD | find --field FIELD --eq JSON_SCALAR
+  verify | dump --output ARCHIVE | load ARCHIVE
+  recover --output NEW_DB | repair [--backup PATH]
 
-Default durable uses Stable sync for each write. Buffered skips sync.
-Each operation commits independently. Deleted data stays in history."
+All commands take DB immediately after the verb. Default durable uses Stable
+sync. Buffered skips sync. Back up important files separately."
 
 priv fn parse_rev(s: str) -> u64 fails { Error } {
     for i in 0..s.len() {
@@ -62,19 +66,60 @@ priv fn put_input(a: [str]) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Stdio
 
 priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
     fails { Error, std.sys.IoError, std.os.Errno } {
-    check_args(a)?
+    if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
     let op = a[0]
     let db = a[1]
     if op == "init" {
-        initialize(db, std.sys.Random.bytes(16)?, durable)?
+        if a.len == 4 && a[2] == "--format" && a[3] == "v0" {
+            initialize(db, std.sys.Random.bytes(16)?, durable)?
+        } else if a.len == 2 || (a.len == 4 && a[2] == "--format" && a[3] == "v2") {
+            initialize2(db, std.sys.Random.bytes(16)?, durable)?
+        } else { fail err("ERR_INVALID_ARG") }
         out("{\"latest_rev\":0}")?
         return
     }
-    let write = op == "put" || op == "delete" || op == "restore" || op == "batch" || op == "import"
+    if op == "load" {
+        if a.len != 3 || a[2].is_empty() { fail err("ERR_INVALID_ARG") }
+        load_file(db, a[2], std.crypto.SipKey.random()?, durable)?
+        return
+    }
+    if (op == "recover" || op == "dump") && (a.len != 4 || a[2] != "--output" || a[3].is_empty()) {
+        fail err("ERR_INVALID_ARG")
+    }
+    if op == "verify" && a.len != 2 { fail err("ERR_INVALID_ARG") }
+    if op == "repair" && a.len != 2 && (a.len != 4 || a[2] != "--backup" || a[3].is_empty()) {
+        fail err("ERR_INVALID_ARG")
+    }
+    let backup = if op == "repair" && a.len == 4 { a[3].clone() } else { "$db.bak" }
+    let write = match op {
+        "put" | "delete" | "restore" | "batch" | "import" | "use" | "merge" | "repair" | "index" => true
+        "snapshot" | "branch" => a.len != 3 || a[2] != "list"
+        _ => false
+    }
     let fd = std.sys.Fs.open(db, if write { .ReadWriteNoFollow } else { .ReadNonBlockNoFollow })?
     defer std.sys.Fs.close(move fd)?
     let size = lock_file(fd, write)?
-    let idx = scan(fd, size, std.crypto.SipKey.random()?, OpenOptions { durable, recovery: op == "recover" })?
+    if size < FILE_HEADER { fail err("ERR_CORRUPT") }
+    let header = std.bytes.Bytes.new()
+    exact(fd, 0, FILE_HEADER, mut header)?
+    let seed = std.crypto.SipKey.random()?
+    if op == "dump" { dump_file(fd, size, header, seed, durable, a[3])?; return }
+    if std.bytes.load_u16_le(header, 8) == 2 {
+        let _ = header_tag(header)?
+        if op == "verify" { report_verify(fd, size, seed)?; return }
+        if op == "recover" { recover2(fd, size, seed, durable, a[3], "")?; return }
+        if op == "repair" { recover2(fd, size, seed, true, db, backup)?; return }
+        let store = open2(fd, size, seed, durable, false)?
+        execute2(fd, mut store, a)?
+        return
+    }
+    if op != "verify" && op != "repair" { check_args(a)? }
+    let idx = scan(fd, size, seed, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
+    if op == "verify" {
+        out("{\"ok\":true,\"format\":1,\"latest_rev\":${idx.latest},\"bytes\":$size}")?
+        return
+    }
+    if op == "repair" { repair_legacy(fd, size, db, backup, idx)?; return }
     match op {
         "batch" => batch_stream(fd, mut idx)?
         "import" => import_jsonl(fd, mut idx, a[2], a[4])?
@@ -105,7 +150,7 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random }
         args.push(move text)
     }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { out(HELP)?; return }
-    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.1.0-experimental")?; return }
+    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.2.0-experimental")?; return }
     if args.len() >= 2 && args[0] == "--durability" {
         if args[1] != "durable" && args[1] != "buffered" { fail err("ERR_INVALID_ARG") }
         command(args.view_of()[2..args.len()], args[1] == "durable")?

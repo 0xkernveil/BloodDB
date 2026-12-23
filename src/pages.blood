@@ -1,0 +1,265 @@
+namespace blooddb
+
+// All v2 pointers carry the checksum of their target. A matching offset in a
+// different, diverged copy of the file is insufficient to authenticate a page.
+priv const PAGE: u64 = 4096
+priv const START: u64 = 12288
+priv const MAX_DEPTH: u64 = 16
+priv const MAX_KEY: u64 = 512
+priv type PageOffset = u64 where self < 4096
+
+priv fn put_slot(mut b: std.bytes.Bytes, offset: PageOffset) {
+    let n: u64 = offset
+    b.push_u16_le(n.to_u16())
+}
+
+@derive(Copy)
+priv struct Link { at: u64 = 0, tag: u32 = 0 }
+
+priv fn add_link(mut b: std.bytes.Bytes, link: Link) {
+    b.push_u64_le(link.at)
+    b.push_u32_le(link.tag)
+}
+
+priv fn get_link(b: [u8], at: u64) -> Link {
+    Link { at: std.bytes.load_u64_le(b, at), tag: std.bytes.load_u32_le(b, at + 8) }
+}
+
+priv fn same_link(a: Link, b: Link) -> bool { a.at == b.at && a.tag == b.tag }
+
+priv struct Entry { key: str, link: Link }
+
+priv struct PageRun { base: u64, bytes: std.bytes.Bytes }
+
+priv fn pages(base: u64) -> PageRun {
+    PageRun { base, bytes: std.bytes.Bytes.new() }
+}
+
+priv fn page_count(b: [u8]) -> u64 { std.bytes.load_u16_le(b, 14).to_u64() }
+
+/// The directory contains n+1 offsets. Every entry is link || nonempty key.
+priv fn slot(b: [u8], i: u64) -> u64 {
+    std.bytes.load_u16_le(b, 16 + i * 2).to_u64()
+}
+
+priv fn page_key(b: [u8], i: u64) -> [u8] from { b } {
+    b[slot(b, i) + 12..slot(b, i + 1)]
+}
+
+priv fn verify_page(b: [u8], link: Link, level: u64) fails { Error } {
+    if b.len != PAGE || !b[0..4].eq("PAG2") || std.bytes.load_u64_le(b, 4) != link.at ||
+        std.bytes.load_u32_le(b, PAGE - 4) != link.tag || std.hash.crc32c(b[0..PAGE - 4]) != link.tag ||
+        b[13] != 0 || b[12].to_u64() >= MAX_DEPTH || (level != MAX_DEPTH && level != b[12].to_u64()) {
+        fail err("ERR_CORRUPT")
+    }
+    let count = page_count(b)
+    if count == 0 || count > (PAGE - 22) / 15 || slot(b, 0) != 18 + count * 2 {
+        fail err("ERR_CORRUPT")
+    }
+    for i in 0..count {
+        let start = slot(b, i)
+        let end = slot(b, i + 1)
+        if end > PAGE - 4 || end <= start + 12 || end - start > 12 + MAX_KEY { fail err("ERR_CORRUPT") }
+        let child = get_link(b, start)
+        if child.at == 0 || child.at >= link.at || (b[12] != 0 && child.at < START) ||
+            (i > 0 && !(std.bytes.cmp(page_key(b, i - 1), page_key(b, i)) is .Less)) {
+            fail err("ERR_CORRUPT")
+        }
+        std.bytes.validate_utf8(page_key(b, i)) catch { std.Malformed { .. } => fail err("ERR_CORRUPT") }
+    }
+    if !zero(b[slot(b, count)..PAGE - 4]) { fail err("ERR_CORRUPT") }
+}
+
+priv fn read_page(fd: std.os.Fd, link: Link, upper: u64, level: u64, mut w: Window)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if link.at < START || link.at >= upper || upper - link.at < PAGE { fail err("ERR_CORRUPT") }
+    ensure(fd, mut w, link.at, PAGE, upper - link.at, false)?
+    verify_page(w.bytes.view_range(link.at - w.start, link.at - w.start + PAGE), link, level)?
+}
+
+priv fn lower_slot(b: [u8], key: str) -> u64 {
+    let lo: u64 = 0
+    let hi = page_count(b)
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if std.bytes.cmp(page_key(b, mid), key) is .Less { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// A single-path lookup. No RAM mirror of the leaf set on open.
+priv fn tree_get(fd: std.os.Fd, root: Link, end: u64, key: str, mut w: Window) -> Link
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let node = root
+    let upper = end
+    let level = MAX_DEPTH
+    while node.at != 0 {
+        read_page(fd, node, upper, level, mut w)?
+        let b = w.bytes.view_range(node.at - w.start, node.at - w.start + PAGE)
+        let i = lower_slot(b, key)
+        if i == page_count(b) { break }
+        let next = get_link(b, slot(b, i))
+        if b[12] == 0 {
+            if page_key(b, i).eq(key) { return next }
+            break
+        }
+        level = b[12].to_u64() - 1
+        upper = node.at
+        node = next
+    }
+    Link {}
+}
+
+priv fn entry_at(b: [u8], i: u64) -> Entry fails { Error } {
+    let key = std.text.from_utf8_slice(page_key(b, i)) ?? ""
+    if key.is_empty() { fail err("ERR_CORRUPT") }
+    Entry { key, link: get_link(b, slot(b, i)) }
+}
+
+priv fn scan_pages(fd: std.os.Fd, node: Link, upper: u64, level: u64, prefix: str, mut result: Vec<Entry>)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if node.at == 0 { return }
+    let w = window()
+    read_page(fd, node, upper, level, mut w)?
+    let b = w.bytes.view_of()
+    for i in lower_slot(b, prefix)..page_count(b) {
+        let matches = std.bytes.starts_with(page_key(b, i), prefix)
+        if b[12] == 0 {
+            if !matches { break }
+            result.push(entry_at(b, i)?)
+        } else {
+            // The first separator after the prefix can still cover matching keys.
+            scan_pages(fd, get_link(b, slot(b, i)), node.at, b[12].to_u64() - 1, prefix, mut result)?
+            if !matches { break }
+        }
+    }
+}
+
+priv fn tree_scan(fd: std.os.Fd, root: Link, upper: u64, prefix: str) -> Vec<Entry>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let result: Vec<Entry> = []
+    scan_pages(fd, root, upper, MAX_DEPTH, prefix, mut result)?
+    result
+}
+
+/// Partition a sorted run by byte size. The returned separators are inclusive
+/// high keys, so a lookup only visits one child per level.
+priv fn pack_pages(mut run: PageRun, rows: [Entry], level: u64) -> Vec<Entry> fails { Error } {
+    if level >= MAX_DEPTH { fail err("ERR_LIMIT_EXCEEDED") }
+    let result: Vec<Entry> = []
+    let i: u64 = 0
+    while i < rows.len {
+        let first = i
+        let used: u64 = 22
+        while i < rows.len && used + 14 + rows[i].key.len() <= PAGE {
+            if rows[i].key.is_empty() || rows[i].key.len() > MAX_KEY ||
+                (i > 0 && !(std.bytes.cmp(rows[i - 1].key, rows[i].key) is .Less)) {
+                fail err("ERR_CORRUPT")
+            }
+            used += 14 + rows[i].key.len()
+            i += 1
+        }
+        if first == i { fail err("ERR_LIMIT_EXCEEDED") }
+        let pos = run.bytes.len()
+        let at = run.base + pos
+        run.bytes.push_str("PAG2")
+        run.bytes.push_u64_le(at)
+        run.bytes.push_byte(level.to_u8())
+        run.bytes.push_byte(0)
+        run.bytes.push_u16_le((i - first).to_u16())
+        let cursor = 18 + (i - first) * 2
+        let .Some(offset) = PageOffset.check(cursor) else { fail err("ERR_LIMIT_EXCEEDED") }
+        put_slot(mut run.bytes, offset)
+        for j in first..i {
+            cursor += 12 + rows[j].key.len()
+            let .Some(offset) = PageOffset.check(cursor) else { fail err("ERR_LIMIT_EXCEEDED") }
+            put_slot(mut run.bytes, offset)
+        }
+        for j in first..i {
+            add_link(mut run.bytes, rows[j].link)
+            run.bytes.push_str(rows[j].key)
+        }
+        run.bytes.resize(pos + PAGE - 4, 0)
+        let tag = std.hash.crc32c(run.bytes.view_range(pos, pos + PAGE - 4))
+        run.bytes.push_u32_le(tag)
+        result.push(Entry { key: rows[i - 1].key.clone(), link: Link { at, tag } })
+    }
+    result
+}
+
+priv fn sorted_delta(delta: std.SecureMap<str, Link>, prefix: str) -> Vec<Entry> {
+    let keys = delta.keys()
+    keys.sort()
+    let result: Vec<Entry> = []
+    for key in keys {
+        if std.text.starts_with(key, prefix) {
+            result.push(Entry { key: key.clone(), link: delta.get_cloned_str(key) ?? Link {} })
+        }
+    }
+    result
+}
+
+priv fn overlay(rows: [Entry], changes: [Entry]) -> Vec<Entry> {
+    let merged: Vec<Entry> = []
+    let i: u64 = 0
+    for change in changes {
+        while i < rows.len && std.bytes.cmp(rows[i].key, change.key) is .Less {
+            merged.push(rows[i].clone())
+            i += 1
+        }
+        if i < rows.len && rows[i].key == change.key { i += 1 }
+        if change.link.at != 0 { merged.push(change.clone()) }
+    }
+    while i < rows.len { merged.push(rows[i].clone()); i += 1 }
+    merged
+}
+
+priv fn patch_page(fd: std.os.Fd, node: Link, upper: u64, level: u64, changes: [Entry], mut run: PageRun)
+    -> Vec<Entry> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let w = window()
+    read_page(fd, node, upper, level, mut w)?
+    let b = w.bytes.view_of()
+    let rows: Vec<Entry> = []
+    if b[12] == 0 {
+        for i in 0..page_count(b) { rows.push(entry_at(b, i)?) }
+        let updated = overlay(rows, changes)
+        return pack_pages(mut run, updated, 0)?
+    }
+    let j: u64 = 0
+    for i in 0..page_count(b) {
+        let start = j
+        while j < changes.len && (i + 1 == page_count(b) ||
+            !(std.bytes.cmp(changes[j].key, page_key(b, i)) is .Greater)) { j += 1 }
+        if j == start { rows.push(entry_at(b, i)?) }
+        else {
+            let replaced = patch_page(fd, get_link(b, slot(b, i)), node.at, b[12].to_u64() - 1,
+                changes[start..j], mut run)?
+            rows.append_move(move replaced)
+        }
+    }
+    pack_pages(mut run, rows, b[12].to_u64())?
+}
+
+/// Make a new root by copying only touched paths. Every leaf in a batch
+/// is written at most once regardless of how many changes it receives.
+priv fn patch_tree(fd: std.os.Fd, root: Link, upper: u64, changes: [Entry], mut run: PageRun)
+    -> Link needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if changes.len == 0 { return root }
+    let level: u64 = 0
+    let rows: Vec<Entry> = []
+    if root.at == 0 {
+        let empty: Vec<Entry> = []
+        let inserts = overlay(empty, changes)
+        rows = pack_pages(mut run, inserts, 0)?
+    } else {
+        let w = window()
+        read_page(fd, root, upper, MAX_DEPTH, mut w)?
+        level = w.bytes.byte(12).to_u64()
+        rows = patch_page(fd, root, upper, level, changes, mut run)?
+    }
+    while rows.len() > 1 {
+        level += 1
+        rows = pack_pages(mut run, rows, level)?
+    }
+    if rows.is_empty() { Link {} } else { rows[0].link }
+}

@@ -1,0 +1,194 @@
+namespace blooddb
+
+priv struct View {
+    point: Link
+    state: State
+    delta: std.SecureMap<str, Link>
+}
+
+priv struct Database {
+    seed: std.crypto.SipKey
+    durable: bool
+    slot: Slot
+    current: State
+    view: View
+    poisoned: bool = false
+}
+
+priv fn empty_view(seed: std.crypto.SipKey) -> View {
+    View { point: Link {}, state: State {}, delta: std.SecureMap.with_key(seed) }
+}
+
+priv fn empty_db(seed: std.crypto.SipKey, durable: bool, tag: u32) -> Database {
+    Database {
+        seed, durable, slot: Slot { file_tag: tag, tag }, current: State {}, view: empty_view(seed)
+    }
+}
+
+priv fn initialize2(path: str, uuid: [u8], durable: bool) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let b = initial_bytes(uuid)?
+    let fd = create_new(path)?
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+    write_full(fd, 0, b)?
+    if durable {
+        std.sys.Fs.sync(fd, .Stable)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent_of(path)))?
+    }
+}
+
+priv fn choose_slot(b: [u8], strict: bool) -> Slot fails { Error } {
+    if b.len < START { fail err("ERR_CORRUPT") }
+    let file_tag = header_tag(b)?
+    let a = parse_slot(b[PAGE..PAGE + 64], file_tag, 0)
+    let c = parse_slot(b[2 * PAGE..2 * PAGE + 64], file_tag, 1)
+    if a is .Some(x) {
+        if c is .Some(y) {
+            let recent = if x.gen > y.gen { x } else { y }
+            let old = if x.gen > y.gen { y } else { x }
+            if recent.gen > 0 && (recent.gen - 1 != old.gen || old.end >= recent.end) { fail err("ERR_CORRUPT") }
+            return recent
+        }
+        if !strict { return x }
+    } else if c is .Some(y) && !strict { return y }
+    fail err("ERR_CORRUPT")
+}
+
+priv fn state_at(fd: std.os.Fd, addr: Link, upper: u64) -> State
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if addr.at < START || addr.at >= upper || upper - addr.at < FOOT { fail err("ERR_CORRUPT") }
+    let b = std.bytes.Bytes.new()
+    exact(fd, addr.at, FOOT, mut b)?
+    decode_state(b, addr)?
+}
+
+priv fn commit_at(fd: std.os.Fd, addr: Link, upper: u64) -> State
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if addr.at == 0 && addr.tag == 0 { return State {} }
+    let s = state_at(fd, addr, upper)?
+    if !is_commit(s.op) { fail err("ERR_CORRUPT") }
+    s
+}
+
+priv fn decode_record(b: [u8], i: u64) -> Row fails { Error } {
+    if i >= b.len { fail err("ERR_CORRUPT") }
+    let raw = b[i..b.len]
+    let h = frame_header(raw, raw.len, true) catch {
+        Error { code, .. } if code == "ERR_TORN_TAIL" => fail err("ERR_CORRUPT")
+        _ => ?
+    }
+    let id = decode_body(raw, h)?
+    Row { h, id, start: i }
+}
+
+priv fn record_link(b: [u8], row: Row, base: u64) -> Link {
+    Link { at: base + row.start, tag: std.bytes.load_u32_le(b, row.start + row.h.size - 4) }
+}
+
+priv fn fill_delta(fd: std.os.Fd, s: State, mut delta: std.SecureMap<str, Link>)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    exact(fd, s.start, s.limit - s.start, mut b)?
+    let h = tx_header(b)?
+    if std.hash.crc32c(b) != s.logical || h.seq != s.gen || h.before + h.count != s.latest ||
+        h.count != s.count || h.op != EDIT || s.rows - s.start != TX_HEADER + h.name + h.source ||
+        h.size != s.limit - s.rows { fail err("ERR_CORRUPT") }
+    let i = s.rows - s.start
+    for j in 0..s.count {
+        let row = decode_record(b, i)?
+        if row.h.rev != h.before + j + 1 || row.h.prev >= s.start + i { fail err("ERR_CORRUPT") }
+        // Duplicate keys inside one transaction must keep its last version.
+        let old = delta.get_cloned_str(row.id) ?? Link {}
+        if old.at < s.start + i {
+            let link = record_link(b, row, s.start)
+            delta.insert(move row.id, link)
+        }
+        i += row.h.size
+    }
+    if i != b.len() { fail err("ERR_CORRUPT") }
+}
+
+priv fn load_view(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKey) -> View
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let state = commit_at(fd, point, upper)?
+    let view = View { point, state: state.clone(), delta: std.SecureMap.with_key(seed) }
+    let n = state.pending
+    let size = state.pending_bytes
+    let tx = state.pending_tx
+    let step = state
+    while tx > 0 {
+        if step.op != EDIT || step.count == 0 || step.pending != n || step.pending_bytes != size ||
+            step.pending_tx != tx || step.count > n || step.limit - step.rows > size ||
+            !same_link(step.root, view.state.root) { fail err("ERR_CORRUPT") }
+        fill_delta(fd, step, mut view.delta)?
+        n -= step.count
+        size -= step.limit - step.rows
+        tx -= 1
+        if tx != 0 { step = commit_at(fd, step.parent, step.start)? }
+    }
+    if n != 0 || size != 0 { fail err("ERR_CORRUPT") }
+    view
+}
+
+priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, recovery: bool) -> Database
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if size < START { fail err("ERR_CORRUPT") }
+    let b = std.bytes.Bytes.new()
+    exact(fd, 0, START, mut b)?
+    let slot = choose_slot(b, false)?
+    if slot.end > size { fail err("ERR_CORRUPT") }
+    if slot.end < size && !recovery { fail err("ERR_TORN_TAIL") }
+    let db = empty_db(seed, durable, slot.file_tag)
+    if slot.gen == 0 { return db }
+    let last = Link { at: slot.end - FOOT, tag: slot.tag }
+    let s = state_at(fd, last, slot.end)?
+    if s.gen != slot.gen { fail err("ERR_CORRUPT") }
+    let side = 1 - slot.gen % 2
+    let pos = (1 + side) * PAGE
+    if parse_slot(b.view_range(pos, pos + 64), slot.file_tag, side) is .Some(old) {
+        if old.end != s.start || old.tag != s.prev_tag { fail err("ERR_CORRUPT") }
+    }
+    let point = if is_commit(s.op) { last } else { s.tip }
+    db.view = load_view(fd, point, slot.end, seed)?
+    db.slot = slot
+    db.current = move s
+    db
+}
+
+priv fn find_link(fd: std.os.Fd, v: View, key: str, mut cache: Window) -> Link
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if v.delta.get_cloned_str(key) is .Some(link) { return link }
+    tree_get(fd, v.state.root, v.point.at, key, mut cache)?
+}
+
+priv fn tree_entries(fd: std.os.Fd, v: View, starts: str) -> Vec<Entry>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let rows = tree_scan(fd, v.state.root, v.point.at, starts)?
+    if v.delta.len() == 0 { return rows }
+    let pending = sorted_delta(v.delta, starts)
+    overlay(rows, pending)
+}
+
+priv fn lookup_ref(fd: std.os.Fd, db: Database, key: str) -> Link
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if key == "b/${db.current.active}" { return db.view.point }
+    let w = window()
+    let ref = tree_get(fd, db.current.refs, db.slot.end, key, mut w)?
+    if ref.at == 0 { fail err("ERR_NOT_FOUND") }
+    if ref.at == 1 { return Link {} }
+    ref
+}
+
+priv fn read_link(fd: std.os.Fd, mut w: Window, link: Link, upper: u64, key: str, ceiling: u64, prefetch: bool)
+    -> Row needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if link.at < START { fail err("ERR_CORRUPT") }
+    let row = read_value(fd, mut w, link.at, upper, prefetch, true) catch {
+        Error { code, .. } if code == "ERR_TORN_TAIL" => fail err("ERR_CORRUPT")
+        _ => ?
+    }
+    if row.id != key || row.h.rev == 0 || row.h.rev > ceiling || row.h.prev >= link.at ||
+        std.bytes.load_u32_le(w.bytes, row.start + row.h.size - 4) != link.tag {
+        fail err("ERR_CORRUPT")
+    }
+    row
+}

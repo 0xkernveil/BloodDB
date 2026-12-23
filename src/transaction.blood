@@ -1,0 +1,224 @@
+namespace blooddb
+
+/// Validation and staging have no write effect. A failed stage is discarded
+/// in full, including duplicate-key and delete-after-delete errors.
+priv struct Tx {
+    cmd: Operation
+    base: u64
+    count: u64 = 0
+    data: std.bytes.Bytes
+    delta: std.SecureMap<str, Link>
+    cache: Window
+}
+
+priv struct Publication {
+    state: State
+    slot: Slot
+    header: std.bytes.Bytes
+    pages: std.bytes.Bytes
+    footer: std.bytes.Bytes
+}
+
+priv fn begin_tx(db: Database, move cmd: Operation) -> Tx fails { Error } {
+    if db.poisoned { fail err("ERR_IO") }
+    if db.slot.gen == std.u64.MAX || db.slot.end > std.u64.MAX - 4294967296 { fail err("ERR_LIMIT_EXCEEDED") }
+    if cmd.name.len() > MAX_NAME || cmd.source.len() > MAX_NAME + 2 { fail err("ERR_INVALID_ARG") }
+    let base = db.slot.end + TX_HEADER + cmd.name.len() + cmd.source.len()
+    Tx { cmd, base, data: std.bytes.Bytes.new(), delta: std.SecureMap.with_key(db.seed), cache: window() }
+}
+
+priv fn edit_tx(db: Database) -> Tx fails { Error } {
+    begin_tx(db, Operation { op: EDIT })?
+}
+
+priv fn check_value(kind: u8, raw: [u8], seed: std.crypto.SipKey) fails { Error } {
+    if raw.len > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    match kind {
+        1 => { let _ = validate(raw, seed, "")? }
+        2 => { if raw.len != 0 { fail err("ERR_INVALID_ARG") } }
+        3 => std.bytes.validate_utf8(raw) catch { std.Malformed { .. } => fail err("ERR_INVALID_TEXT") }
+        4 => ()
+        _ => fail err("ERR_UNSUPPORTED_VERSION")
+    }
+}
+
+priv fn add_change(fd: std.os.Fd, db: Database, mut tx: Tx, key: str, kind: u8, raw: [u8])
+    -> u64 needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(key)?
+    if raw.len > MAX_DOC || tx.count >= MAX_ROWS || 44 + key.len() + raw.len > MAX_BATCH - tx.data.len() ||
+        tx.count >= std.u64.MAX - db.current.latest { fail err("ERR_LIMIT_EXCEEDED") }
+    let prev = if tx.delta.get_cloned_str(key) is .Some(old) { old }
+        else { find_link(fd, db.view, key, mut tx.cache)? }
+    if kind == 2 {
+        if prev.at == 0 { fail err("ERR_NOT_FOUND") }
+        if prev.at >= tx.base {
+            if tx.data.byte(prev.at - tx.base + 4) == 2 { fail err("ERR_NOT_FOUND") }
+        } else {
+            let w = window()
+            let row = read_link(fd, mut w, prev, db.slot.end, key, db.current.latest, false)?
+            if row.h.deleted { fail err("ERR_NOT_FOUND") }
+        }
+    }
+    tx.count += 1
+    let rev = db.current.latest + tx.count
+    let at = tx.base + tx.data.len()
+    encode_value(mut tx.data, rev, prev.at, key, kind, raw, true)
+    let tag = std.bytes.load_u32_le(tx.data, tx.data.len() - 4)
+    tx.delta.insert(key.clone(), Link { at, tag })
+    rev
+}
+
+priv fn stage(fd: std.os.Fd, db: Database, mut tx: Tx, key: str, kind: u8, raw: [u8])
+    -> u64 needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(key)?
+    check_value(kind, raw, db.seed)?
+    add_change(fd, db, mut tx, key, kind, raw)?
+}
+
+priv fn ref_value(point: Link) -> Link { if point.at == 0 { Link { at: 1 } } else { point } }
+
+priv fn update_catalog(fd: std.os.Fd, db: Database, cmd: Operation, mut s: State, mut run: PageRun)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if !valid_name(cmd.name) || (cmd.op != FORK && !cmd.source.is_empty()) { fail err("ERR_INVALID_ARG") }
+    let key = if cmd.op == SNAP || cmd.op == UNPIN { "s/${cmd.name}" } else { "b/${cmd.name}" }
+    let changes: std.SecureMap<str, Link> = std.SecureMap.with_key(db.seed)
+    let w = window()
+    s.tip = db.view.point
+    let target = tree_get(fd, db.current.refs, db.slot.end, key, mut w)?
+    let active = key == "b/${db.current.active}"
+    match cmd.op {
+        SNAP | FORK => {
+            if active || target.at != 0 { fail err("ERR_ALREADY_EXISTS") }
+            let point = if cmd.source.is_empty() { db.view.point }
+                else { lookup_ref(fd, db, cmd.source)? }
+            changes.insert(move key, ref_value(point))
+        }
+        SWITCH | UNPIN | DROP_BRANCH => {
+            if active { fail err("ERR_INVALID_ARG") }
+            if target.at == 0 { fail err("ERR_NOT_FOUND") }
+            changes.insert(move key, Link {})
+            if cmd.op == SWITCH {
+                s.tip = if target.at == 1 { Link {} } else { target }
+                let _ = commit_at(fd, s.tip, db.slot.end)?
+                changes.insert("b/${db.current.active}", ref_value(db.view.point))
+                s.active = cmd.name.clone()
+            }
+        }
+        _ => fail err("ERR_INVALID_ARG")
+    }
+    let patch = sorted_delta(changes, "")
+    s.refs = patch_tree(fd, s.refs, db.slot.end, patch, mut run)?
+}
+
+priv fn union_delta(mut target: std.SecureMap<str, Link>, changes: std.SecureMap<str, Link>) {
+    let keys = changes.keys_view()
+    let values = changes.values_view()
+    for i in 0..keys.len { target.insert(keys[i].clone(), values[i]) }
+}
+
+priv fn prepare_data(fd: std.os.Fd, db: Database, tx: Tx, mut s: State, mut run: PageRun)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let old = db.view.state
+    s.parent = db.view.point
+    s.root = old.root
+    s.scalar = old.scalar
+    s.field = old.field.clone()
+    if !tx.cmd.source.is_empty() { fail err("ERR_INVALID_ARG") }
+    if s.op == EDIT {
+        if tx.count == 0 || !tx.cmd.name.is_empty() { fail err("ERR_INVALID_ARG") }
+    } else if s.op == MERGE {
+        if !valid_name(tx.cmd.name) || tx.cmd.name == s.active { fail err("ERR_INVALID_ARG") }
+        s.other = lookup_ref(fd, db, "b/${tx.cmd.name}")?
+        if s.other.at == 0 || same_link(s.parent, s.other) { fail err("ERR_INVALID_ARG") }
+    } else if s.op == DECLARE {
+        if tx.count != 0 || !valid_name(tx.cmd.name) { fail err("ERR_INVALID_ARG") }
+        if !s.field.is_empty() { fail err("ERR_ALREADY_EXISTS") }
+        s.field = tx.cmd.name.clone()
+    }
+    let n = old.pending + tx.count
+    let size = old.pending_bytes + tx.data.len()
+    if s.op == EDIT && s.field.is_empty() && n <= TAIL_ROWS && size <= TAIL_BYTES && old.pending_tx < TAIL_TX {
+        s.pending = n
+        s.pending_bytes = size
+        s.pending_tx = old.pending_tx + 1
+        return
+    }
+    let delta = db.view.delta.clone()
+    union_delta(mut delta, tx.delta)
+    let changes = sorted_delta(delta, "")
+    s.root = patch_tree(fd, old.root, db.slot.end, changes, mut run)?
+    if !s.field.is_empty() { s.scalar = scalar_index(fd, db, tx, s.field, mut run)? }
+}
+
+priv fn prepare(fd: std.os.Fd, db: Database, tx: Tx) -> Publication
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if db.poisoned { fail err("ERR_IO") }
+    let gen = db.slot.gen + 1
+    let header = prefix(tx.cmd, gen, db.current.latest, tx.count, tx.data)
+    if db.slot.end + header.len() != tx.base { fail err("ERR_INTERNAL") }
+    let s = State {
+        gen, op: tx.cmd.op, latest: db.current.latest + tx.count, count: tx.count, start: db.slot.end,
+        rows: tx.base, limit: tx.base + tx.data.len(), prev_tag: db.slot.tag, refs: db.current.refs,
+        logical: std.hash.crc32c_from(std.hash.crc32c(header), tx.data), active: db.current.active.clone()
+    }
+    let run = pages(s.limit)
+    if is_commit(s.op) { prepare_data(fd, db, tx, mut s, mut run)? }
+    else {
+        if tx.count != 0 { fail err("ERR_INVALID_ARG") }
+        update_catalog(fd, db, tx.cmd, mut s, mut run)?
+    }
+    s.pages_tag = std.hash.crc32c(run.bytes)
+    let footer = encode_state(s)
+    let slot = Slot {
+        file_tag: db.slot.file_tag, gen, end: s.limit + run.bytes.len() + FOOT,
+        tag: std.bytes.load_u32_le(footer, FOOT - 4)
+    }
+    Publication { state: move s, slot, header, pages: move run.bytes, footer }
+}
+
+priv fn advance(fd: std.os.Fd, mut db: Database, tx: Tx, pubn: Publication)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if is_commit(pubn.state.op) {
+        db.view.point = Link { at: pubn.slot.end - FOOT, tag: pubn.slot.tag }
+        db.view.state = pubn.state.clone()
+        if pubn.state.pending == 0 { db.view.delta.clear() }
+        else { union_delta(mut db.view.delta, tx.delta) }
+    } else if pubn.state.op == SWITCH {
+        db.view = load_view(fd, pubn.state.tip, db.slot.end, db.seed)?
+    }
+    db.slot = pubn.slot
+    db.current = pubn.state.clone()
+}
+
+/// Only the completed data phase issues a permit. The slot phase must
+/// consume it exactly once, including on an error path.
+priv linear struct PreparedRoot { slot: Slot }
+
+priv fn install_root(fd: std.os.Fd, move prepared: PreparedRoot, durable: bool)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let PreparedRoot { slot } = move prepared
+    write_full(fd, slot_location(slot.gen), slot_bytes(slot))?
+    if durable { std.sys.Fs.sync(fd, .Stable)? }
+}
+
+/// The footer and every child reach stable storage before publishing the
+/// alternate slot. A failure at either barrier leaves this handle unusable.
+priv fn publish(fd: std.os.Fd, mut db: Database, tx: Tx, pubn: Publication)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    db.poisoned = true
+    write_full(fd, db.slot.end, pubn.header)?
+    write_full(fd, tx.base, tx.data)?
+    write_full(fd, pubn.state.limit, pubn.pages)?
+    write_full(fd, pubn.slot.end - FOOT, pubn.footer)?
+    if db.durable { std.sys.Fs.sync(fd, .Stable)? }
+    let ready = PreparedRoot { slot: pubn.slot }
+    install_root(fd, move ready, db.durable)?
+    advance(fd, mut db, tx, pubn)?
+    db.poisoned = false
+}
+
+priv fn commit_tx(fd: std.os.Fd, mut db: Database, tx: Tx)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let pubn = prepare(fd, db, tx)?
+    publish(fd, mut db, tx, pubn)?
+}

@@ -51,12 +51,15 @@ echo "9) Read the intermediate and current values in a single batch"
 {"op":"get","id":"task-42"}
 JSONL
 
-echo "10) Recover a disposable copy with the last byte missing"
-python3 - "$DB_FILE" "$TEMP_DIR/torn.bdb" <<'PY'
+echo "10) Recover a crash between data writes and root publication"
+python3 - "$DB_FILE" "$TEMP_DIR/torn.bdb" "$TEMP_DIR/before.bdb" <<'PY'
 from pathlib import Path
 import sys
-source, torn = map(Path, sys.argv[1:])
-torn.write_bytes(source.read_bytes()[:-1])
+source, torn, before = map(Path, sys.argv[1:])
+# A committed root pointing past EOF is corruption. Model a real interrupted
+# commit by keeping the previously published slots and part of the next TXN2.
+prefix = before.read_bytes()
+torn.write_bytes(prefix + source.read_bytes()[len(prefix):-1])
 PY
 "$BLOODDB" recover "$TEMP_DIR/torn.bdb" --output "$TEMP_DIR/recovered.bdb"
 cmp "$TEMP_DIR/before.bdb" "$TEMP_DIR/recovered.bdb"

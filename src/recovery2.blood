@@ -1,0 +1,77 @@
+namespace blooddb
+
+priv fn temporary(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    if path.is_empty() { fail err("ERR_INVALID_ARG") }
+    let (pid, nonce) = std.sys.Fs.temp_seed(path)
+    let tmp = std.path.join(parent_of(path), ".blooddb-$pid-$nonce.tmp")
+    if tmp == path { fail err("ERR_INVALID_ARG") }
+    tmp
+}
+
+priv fn finish_new(fd: std.os.Fd, tmp: str, path: str, durable: bool)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if durable { std.sys.Fs.sync(fd, .Stable)? }
+    std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { kind: .Exists, .. } => fail err("ERR_ALREADY_EXISTS")
+        _ => ?
+    }
+    std.sys.Fs.remove(tmp)?
+    if durable { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent_of(path)))? }
+}
+
+priv fn replace_after_backup(src: std.os.Fd, size: u64, tmp: str, fd: std.os.Fd, path: str, backup: str,
+    seed: std.crypto.SipKey) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    // Even in buffered mode the source must have a stable, exclusive backup
+    // before replacement. Recheck pathname identity under the original lock.
+    std.sys.Fs.sync(fd, .Stable)?
+    let copy = empty_index(seed, true)
+    copy.end = size
+    recover_to(src, backup, copy)?
+    let .Some(a) = std.sys.Fs.stat_fd(src)?.file_id() else { fail err("ERR_IO") }
+    let .Some(b) = std.sys.Fs.stat(path)?.file_id() else { fail err("ERR_IO") }
+    if a != b || std.sys.Fs.size(src)? != size { fail err("ERR_IO") }
+    std.sys.Fs.rename(tmp, path)?
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent_of(path)))?
+}
+
+priv fn recover2(src: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, path: str, backup: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let repair = !backup.is_empty()
+    let tmp = temporary(path)?
+    let fd = create_new(tmp)?
+    let owned = true
+    errdefer { if owned { discard_temp(tmp) } }
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+    let r = replay_file(src, fd, size, seed, true, true, src, false)?
+    let db = open2(fd, r.slot.end, seed, false, false)?
+    let dropped = size - r.slot.end
+    if repair {
+        if dropped == 0 && r.repairs == 0 {
+            std.sys.Fs.remove(tmp)?
+            owned = false
+            out("{\"changed\":false,\"latest_rev\":${db.current.latest}}")?
+            return
+        }
+        replace_after_backup(src, size, tmp, fd, path, backup, seed)?
+    } else { finish_new(fd, tmp, path, durable)? }
+    owned = false
+    let extra = if repair { ",\"changed\":true,\"backup\":${std.json.encode(backup)}" } else { "" }
+    out("{\"output\":${std.json.encode(path)},\"recovered_rev\":${db.current.latest},\"valid_bytes\":${r.slot.end},\"dropped_trailing_bytes\":$dropped,\"rebuilt_regions\":${r.repairs}$extra}")?
+}
+
+priv fn repair_legacy(src: std.os.Fd, size: u64, path: str, backup: str, idx: Index)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if idx.end == size { out("{\"changed\":false,\"latest_rev\":${idx.latest}}")?; return }
+    let tmp = temporary(path)?
+    recover_to(src, tmp, idx)?
+    let owned = true
+    errdefer { if owned { discard_temp(tmp) } }
+    let fd = std.sys.Fs.open(tmp, .ReadWriteNoFollow)?
+    defer std.sys.Fs.close(move fd)?
+    let n = lock_file(fd, true)?
+    let _ = scan(fd, n, idx.seed, OpenOptions { durable: true })?
+    replace_after_backup(src, size, tmp, fd, path, backup, idx.seed)?
+    owned = false
+    out("{\"changed\":true,\"backup\":${std.json.encode(backup)},\"recovered_rev\":${idx.latest},\"dropped_trailing_bytes\":${size - n}}")?
+}

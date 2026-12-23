@@ -95,15 +95,23 @@ pub fn perform_by_id(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, op
     }
 }
 
-priv fn batch_line(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, data: [u8])
-    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError, std.json.Bad } {
+priv struct Request {
+    op: str
+    id: str
+    rev: Option<u64> = .None
+    kind: u8 = 0
+    data: std.bytes.Bytes
+}
+
+priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool) -> Request
+    fails { Error, std.json.Bad } {
     let p = std.json.Pull.with_surrogates(data, .Reject)
     p.enter_object()?
     let op: Option<str> = .None
     let id: Option<str> = .None
     let rev: Option<u64> = .None
-    let start: u64 = 0
-    let end: u64 = 0
+    let kind: u8 = 0
+    let body = std.bytes.Bytes.new()
     while p.next_field_key()? is .Some(raw) {
         let k = std.json.key_str(raw)?
         match k {
@@ -116,13 +124,24 @@ priv fn batch_line(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, data
                 let n = p.read_u64() catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG") }
                 rev = .Some(n)
             }
-            "doc" if end == 0 => {
-                // Consume just this object with the same 64-level limit as standalone put.
-                // Keep offsets into the input line until the rest of the envelope is valid.
-                start = p.offset()
-                let _ = object(mut p, 1, idx.seed, "")?
-                end = p.offset()
-                if end - start > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+            "doc" if kind == 0 => {
+                let start = p.offset()
+                let _ = object(mut p, 1, seed, "")?
+                if p.offset() - start > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+                body.push_bytes(data[start..p.offset()])
+                kind = 1
+            }
+            "text" if kind == 0 && typed => {
+                body.push_str(p.read_str()?)
+                kind = 3
+            }
+            "base64" if kind == 0 && typed => {
+                let value = p.read_str()?
+                let decoded = std.enc.base64_decode_vec(value, .Standard) catch {
+                    std.Malformed { .. } => fail err("ERR_INVALID_ARG")
+                }
+                body = std.bytes.Bytes.from_vec(move decoded)
+                kind = 4
             }
             "id" | "op" | "rev" | "doc" => fail err("ERR_DUPLICATE_KEY")
             _ => fail err("ERR_INVALID_ARG")
@@ -131,16 +150,21 @@ priv fn batch_line(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, data
     if !p.at_end() { fail err("ERR_INVALID_JSON") }
     let .Some(action) = op else { fail err("ERR_INVALID_ARG") }
     let .Some(key) = id else { fail err("ERR_INVALID_ID") }
-    if action == "put" {
-        if end == 0 || rev.is_some() { fail err("ERR_INVALID_ARG") }
-        check_id(key)?
-        let n = append(fd, mut idx, mut buf, key, data[start..end])?
-        report_put(key, n)?
+    if (action == "put") != (kind != 0) || (rev.is_some() && action != "get" && action != "restore") ||
+        (action == "restore" && rev.is_none()) { fail err("ERR_INVALID_ARG") }
+    if body.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    if action == "put" { check_id(key)? }
+    Request { op: move action, id: move key, rev, kind, data: move body }
+}
+
+priv fn batch_line(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, data: [u8])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError, std.json.Bad } {
+    let r = request(data, idx.seed, false)?
+    if r.op == "put" {
+        let n = append(fd, mut idx, mut buf, r.id, r.data)?
+        report_put(r.id, n)?
     } else {
-        if end != 0 || (rev.is_some() && action != "get" && action != "restore") {
-            fail err("ERR_INVALID_ARG")
-        }
-        perform_by_id(fd, mut idx, mut buf, action, key, rev, true)?
+        perform_by_id(fd, mut idx, mut buf, r.op, r.id, r.rev, true)?
     }
 }
 

@@ -40,10 +40,16 @@ pub struct Row { h: Frame, id: str, start: u64 }
 /// The returned range is valid only until the next use of this window.
 pub fn read_row(fd: std.os.Fd, mut w: Window, at: u64, end: u64, prefetch: bool) -> Row
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    read_value(fd, mut w, at, end, prefetch, false)?
+}
+
+priv fn read_value(fd: std.os.Fd, mut w: Window, at: u64, end: u64, prefetch: bool, typed: bool) -> Row
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if at < FILE_HEADER || at >= end { fail err("ERR_CORRUPT") }
     let remaining = end - at
     ensure(fd, mut w, at, std.num.min(RECORD_HEADER, remaining), remaining, prefetch)?
-    let h = decode_header(w.bytes.view_of()[at - w.start..w.bytes.len()], remaining)?
+    let bytes = w.bytes.view_of()[at - w.start..w.bytes.len()]
+    let h = if typed { frame_header(bytes, remaining, true)? } else { decode_header(bytes, remaining)? }
     ensure(fd, mut w, at, h.size, remaining, prefetch)?
     let start = at - w.start
     let frame = w.bytes.view_of()[start..start + h.size]

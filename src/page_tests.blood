@@ -1,0 +1,52 @@
+namespace blooddb
+
+test "v2 page splits, upper bounds, sparse CoW, prefix ranges and old roots" {
+    provide { std.sys.MemFs } {
+        let fd = create_new("/pages")?
+        defer std.sys.Fs.close(move fd)?
+        let changes: Vec<Entry> = []
+        let suffix = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"
+        for i in 10000..20000u64 {
+            changes.push(Entry { key: "key/$i/$suffix", link: Link { at: i + START } })
+        }
+        let base: u64 = 40000
+        let first = pages(base)
+        let root = patch_tree(fd, Link {}, base, changes, mut first)?
+        let upper = base + first.bytes.len()
+        write_full(fd, base, first.bytes)?
+        let w = window()
+        assert tree_get(fd, root, upper, "key/13101/$suffix", mut w)?.at == START + 13101
+        assert tree_get(fd, root, upper, "key/99999", mut w)?.at == 0
+        assert tree_scan(fd, root, upper, "key/13")?.len() == 1000
+        let second = pages(upper)
+        let edits = [
+            Entry { key: "key/13101/$suffix", link: Link {} },
+            Entry { key: "key/13102/$suffix", link: Link { at: START + 3 } },
+            Entry { key: "z", link: Link { at: START + 4 } }
+        ]
+        let head = patch_tree(fd, root, upper, edits, mut second)?
+        write_full(fd, upper, second.bytes)?
+        let end = upper + second.bytes.len()
+        assert second.bytes.len() < 12 * PAGE
+        assert tree_scan(fd, head, end, "key/13")?.len() == 999
+        assert tree_scan(fd, head, end, "")?.len() == 10000
+        assert tree_get(fd, head, end, "key/13102/$suffix", mut w)?.at == START + 3
+        assert tree_get(fd, head, end, "key/13101/$suffix", mut w)?.at == 0
+        assert tree_get(fd, head, end, "z", mut w)?.at == START + 4
+        assert tree_get(fd, root, end, "key/13102/$suffix", mut w)?.at == START + 13102
+    }
+}
+
+test "v2 reject out of bounds directory even when the checksum was recomputed" {
+    let run = pages(START + 1)
+    let rows = [Entry { key: "a", link: Link { at: START } }]
+    let _ = pack_pages(mut run, rows, 0)?
+    for n in [0u16, 20u16, 32u16, 4093u16, 65535u16] {
+        run.bytes.put_u16_le(18, n)
+        let tag = std.hash.crc32c(run.bytes.view_range(0, PAGE - 4))
+        run.bytes.put_u32_le(PAGE - 4, tag)
+        let invalid = try { verify_page(run.bytes, Link { at: START + 1, tag }, MAX_DEPTH)?; false }
+            catch { Error { code, .. } => code == "ERR_CORRUPT" }
+        assert invalid
+    }
+}

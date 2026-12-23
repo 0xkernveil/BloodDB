@@ -1,0 +1,143 @@
+namespace blooddb
+
+/// Previous-version offsets follow only the selected tip's first-parent
+/// history. The revision is an upper bound *within* that ancestry.
+priv fn historical_row(fd: std.os.Fd, mut w: Window, at: u64, upper: u64, key: str, ceiling: u64)
+    -> Row needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if at < START { fail err("ERR_CORRUPT") }
+    let row = read_value(fd, mut w, at, upper, false, true) catch {
+        Error { code, .. } if code == "ERR_TORN_TAIL" => fail err("ERR_CORRUPT")
+        _ => ?
+    }
+    if row.id != key || row.h.rev == 0 || row.h.rev > ceiling || row.h.prev >= at { fail err("ERR_CORRUPT") }
+    row
+}
+
+priv fn resolve2(fd: std.os.Fd, db: Database, mut cache: Window, mut w: Window, id: str, rev: Option<u64>)
+    -> Row needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if db.poisoned { fail err("ERR_IO") }
+    check_id(id)?
+    let target = rev ?? db.current.latest
+    if rev.is_some() && target == 0 { fail err("ERR_INVALID_ARG") }
+    if target > db.current.latest { fail err("ERR_REV_OUT_OF_RANGE") }
+    let link = find_link(fd, db.view, id, mut cache)?
+    if link.at == 0 { fail err("ERR_NOT_FOUND") }
+    let at = link.at
+    let row = read_link(fd, mut w, link, db.view.point.at, id, db.view.state.latest, false)?
+    while row.h.rev > target {
+        if row.h.prev == 0 { fail err("ERR_NOT_FOUND") }
+        let next = row.h.prev
+        row = historical_row(fd, mut w, next, at, id, row.h.rev - 1)?
+        at = next
+    }
+    if row.h.deleted { fail err("ERR_NOT_FOUND") }
+    row
+}
+
+priv fn query_one(fd: std.os.Fd, db: Database, mut cache: Window, id: str, rev: Option<u64>, raw: bool, line: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let w = window()
+    let row = resolve2(fd, db, mut cache, mut w, id, rev)?
+    if raw { std.sys.Stdio.write_out(payload(w, row))?; return }
+    let b = std.bytes.Bytes.new()
+    row_json(mut b, w, row, true, false, rev, line)?
+    b.push_byte('\n')
+    std.sys.Stdio.write_out(b)?
+}
+
+priv fn revisions(fd: std.os.Fd, db: Database, id: str) -> Vec<Link>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_id(id)?
+    let w = window()
+    let link = find_link(fd, db.view, id, mut w)?
+    if link.at == 0 { fail err("ERR_NOT_FOUND") }
+    let result: Vec<Link> = []
+    let row = read_link(fd, mut w, link, db.view.point.at, id, db.view.state.latest, false)?
+    let at = link.at
+    result.push(link)
+    while row.h.prev != 0 {
+        let next = row.h.prev
+        row = historical_row(fd, mut w, next, at, id, row.h.rev - 1)?
+        result.push(record_link(w.bytes, row, w.start))
+        at = next
+    }
+    result
+}
+
+priv fn query_history(fd: std.os.Fd, db: Database, id: str, single_line: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let rows = revisions(fd, db, id)?
+    let w = window()
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"id\":${std.json.encode(id)},\"revisions\":[")
+    for i in 0..rows.len() {
+        let link = rows[rows.len() - 1 - i]
+        let row = read_link(fd, mut w, link, db.view.point.at, id, db.view.state.latest, false)?
+        if i > 0 { b.push_byte(',') }
+        row_json(mut b, w, row, false, true, .None, single_line)?
+        flush_chunk(mut b)?
+    }
+    b.push_str("]}\n")
+    std.sys.Stdio.write_out(b)?
+}
+
+priv fn emit_entry(mut b: std.bytes.Bytes, w: Window, row: Row, all: bool)
+    needs { std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if row.h.deleted && !all { return }
+    row_json(mut b, w, row, true, all, .None, true)?
+    b.push_byte('\n')
+    flush_chunk(mut b)?
+}
+
+priv fn export2(fd: std.os.Fd, db: Database, all: bool, starts: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let w = window()
+    let b = std.bytes.Bytes.with_capacity(65536)
+    if all {
+        let chain: Vec<Link> = []
+        let point = db.view.point
+        while point.at != 0 {
+            chain.push(point)
+            point = commit_at(fd, point, db.slot.end)?.parent
+        }
+        for i in 0..chain.len() {
+            let item = chain[chain.len() - 1 - i]
+            let s = commit_at(fd, item, db.slot.end)?
+            let at = s.rows
+            for j in 0..s.count {
+                let row = read_value(fd, mut w, at, s.limit, true, true)?
+                if row.h.rev != s.latest - s.count + j + 1 { fail err("ERR_CORRUPT") }
+                if std.text.starts_with(row.id, starts) { emit_entry(mut b, w, row, true)? }
+                at += row.h.size
+            }
+            if at != s.limit { fail err("ERR_CORRUPT") }
+        }
+    } else {
+        let entries = tree_entries(fd, db.view, starts)?
+        for e in entries {
+            let row = read_link(fd, mut w, e.link, db.view.point.at, e.key, db.view.state.latest, true)?
+            emit_entry(mut b, w, row, false)?
+        }
+    }
+    if !b.is_empty() { std.sys.Stdio.write_out(b)? }
+}
+
+priv fn find_field(fd: std.os.Fd, db: Database, field: str, query: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if field.is_empty() || field != db.view.state.field { fail err("ERR_NO_INDEX") }
+    let p = std.json.Pull.with_surrogates(query, .Reject)
+    let token = scalar_token(mut p) catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG"), _ => ? }
+    if !p.at_end() || token.is_empty() { fail err("ERR_INVALID_ARG") }
+    let starts = scalar_prefix(token)
+    let entries = tree_scan(fd, db.view.state.scalar, db.view.point.at, starts)?
+    let w = window()
+    let b = std.bytes.Bytes.new()
+    for e in entries {
+        let id = std.text.strip_prefix(e.key, starts) ?? ""
+        let row = read_link(fd, mut w, e.link, db.view.point.at, id, db.view.state.latest, true)?
+        // The hash only narrows candidates. Never return a hash collision.
+        if row.h.kind != 1 { fail err("ERR_CORRUPT") }
+        if field_value(payload(w, row), field)? == token { emit_entry(mut b, w, row, false)? }
+    }
+    if !b.is_empty() { std.sys.Stdio.write_out(b)? }
+}

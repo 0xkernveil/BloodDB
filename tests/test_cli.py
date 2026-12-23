@@ -25,7 +25,7 @@ class NativeTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         self.db = self.dir / "test.bdb"
-        self.call("init", self.db)
+        self.call("init", self.db, "--format", "v0")
 
     def call(self, *args, data=b"", error=None, rc=0):
         proc = sp.run([BIN, *args], input=data, capture_output=True, timeout=30)

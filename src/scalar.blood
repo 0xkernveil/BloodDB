@@ -1,0 +1,72 @@
+namespace blooddb
+
+/// Scalar keys distinguish JSON types. Decode string escapes. Retain the
+/// numeric lexeme to avoid rounding large integers or decimals through f64.
+priv fn scalar_token(mut p: std.json.Pull) -> str fails { Error, std.json.Bad } {
+    match p.peek_kind()? {
+        .Str => std.json.encode(p.read_str()?)
+        .Null => { p.read_null()?; "null" }
+        .Bool => if p.read_bool()? { "true" } else { "false" }
+        .Number => {
+            let raw = p.read_raw()?
+            number(raw)?
+            checked_utf8(raw)?
+        }
+        _ => { p.skip_value()?; "" }
+    }
+}
+
+priv fn field_token(raw: [u8], field: str) -> str fails { Error, std.json.Bad } {
+    let p = std.json.Pull.with_surrogates(raw, .Reject)
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if std.json.key_str(k)? == field { return scalar_token(mut p)? }
+        p.skip_value()?
+    }
+    ""
+}
+
+priv fn field_value(raw: [u8], field: str) -> str fails { Error } {
+    field_token(raw, field) catch { std.json.Bad { .. } => fail err("ERR_CORRUPT"), _ => ? }
+}
+
+priv fn scalar_prefix(token: str) -> str {
+    let hash = std.hash.xxh64(token, 0)
+    "$hash/"
+}
+
+priv fn index_change(mut delta: std.SecureMap<str, Link>, key: str, link: Link,
+    field: str, raw: [u8]) fails { Error } {
+    let token = field_value(raw, field)?
+    if !token.is_empty() { delta.insert("${scalar_prefix(token)}$key", link) }
+}
+
+priv fn scalar_index(fd: std.os.Fd, db: Database, tx: Tx, field: str, mut run: PageRun)
+    -> Link needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let delta: std.SecureMap<str, Link> = std.SecureMap.with_key(db.seed)
+    let w = window()
+    let cache = window()
+    if tx.cmd.op == DECLARE {
+        let entries = tree_entries(fd, db.view, "")?
+        for e in entries {
+            let row = read_link(fd, mut w, e.link, db.slot.end, e.key, db.current.latest, true)?
+            if row.h.kind == 1 { index_change(mut delta, e.key, e.link, field, payload(w, row))? }
+        }
+    } else {
+        for key in tx.delta.keys_view() {
+            let old = find_link(fd, db.view, key, mut cache)?
+            if old.at != 0 {
+                let row = read_link(fd, mut w, old, db.slot.end, key, db.current.latest, false)?
+                if row.h.kind == 1 { index_change(mut delta, key, Link {}, field, payload(w, row))? }
+            }
+            let .Some(link) = tx.delta.get_cloned_str(key) else { fail err("ERR_INTERNAL") }
+            let row = decode_record(tx.data, link.at - tx.base)?
+            if row.h.kind == 1 {
+                let raw = tx.data.view_range(row.start + 40 + row.h.id_len, row.start + row.h.size - 4)
+                index_change(mut delta, key, link, field, raw)?
+            }
+        }
+    }
+    let changes = sorted_delta(delta, "")
+    patch_tree(fd, db.view.state.scalar, db.slot.end, changes, mut run)?
+}

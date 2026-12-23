@@ -1,0 +1,54 @@
+namespace blooddb
+
+priv fn test_change(fd: std.os.Fd, mut db: Database, id: str, kind: u8, raw: [u8])
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let tx = edit_tx(db)?
+    let _ = stage(fd, db, mut tx, id, kind, raw)?
+    commit_tx(fd, mut db, tx)?
+}
+
+priv fn action(fd: std.os.Fd, mut db: Database, op: u8, name: str)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let tx = begin_tx(db, Operation { op, name: name.clone() })?
+    commit_tx(fd, mut db, tx)?
+}
+
+test "v2 reopen tail, checkpoint, snapshot, fork and scalar index" {
+    provide { std.sys.MemFs } {
+        initialize2("/test", [0u8; 16], true)?
+        let fd = std.sys.Fs.open("/test", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), true, false)?
+        action(fd, mut db, SNAP, "empty")?
+        test_change(fd, mut db, "a", 1, "{\"v\":123}")?
+        test_change(fd, mut db, "b", 3, "")?
+        test_change(fd, mut db, "c", 4, "\x00v")?
+        action(fd, mut db, SNAP, "before")?
+        action(fd, mut db, FORK, "other")?
+        for i in 0..70u64 {
+            test_change(fd, mut db, "v$i", 1, "{\"v\":42}")?
+        }
+        let main = open2(fd, std.sys.Fs.size(fd)?, test_seed(), false, false)?
+        assert main.view.state.root.at > 0
+        assert main.view.state.pending_tx == 8
+        assert tree_entries(fd, main.view, "")?.len() == 73
+        assert lookup_ref(fd, main, "s/empty")?.at == 0
+        action(fd, mut main, DECLARE, "v")?
+        let root = main.view.state.scalar
+        assert tree_scan(fd, root, main.slot.end, scalar_prefix("42"))?.len() == 70
+        test_change(fd, mut main, "v0", 2, "")?
+        assert tree_scan(fd, main.view.state.scalar, main.slot.end, scalar_prefix("42"))?.len() == 69
+        action(fd, mut main, SWITCH, "other")?
+        let branch = open2(fd, std.sys.Fs.size(fd)?, test_seed(), false, false)?
+        assert branch.view.state.scalar.at == 0
+        assert same_link(branch.view.point, lookup_ref(fd, branch, "s/before")?)
+        assert tree_entries(fd, branch.view, "")?.len() == 3
+        test_change(fd, mut branch, "a", 3, "new")?
+        assert branch.current.latest == 75
+        let w = window()
+        let link = find_link(fd, branch.view, "a", mut w)?
+        let row = read_link(fd, mut w, link, branch.slot.end, "a", 75, false)?
+        assert row.h.rev == 75
+        assert payload(w, row).eq("new")
+    }
+}

@@ -1,0 +1,255 @@
+namespace blooddb
+
+// TXN2 is the portable, replayable command. The CoW pages that follow it
+// are derived. END2 seals the command, page run and prior chain together.
+priv const V2_FEATURES: u32 = 7
+priv const TX_HEADER: u64 = 64
+priv const FOOT: u64 = 384
+priv const MAX_ROWS: u64 = 65536
+priv const MAX_BATCH: u64 = 33554432
+priv const TAIL_ROWS: u64 = 512
+priv const TAIL_BYTES: u64 = 262144
+priv const TAIL_TX: u64 = 64
+priv const MAX_NAME: u64 = 96
+
+priv const EDIT: u8 = 1
+priv const SNAP: u8 = 2
+priv const FORK: u8 = 3
+priv const SWITCH: u8 = 4
+priv const MERGE: u8 = 5
+priv const UNPIN: u8 = 6
+priv const DROP_BRANCH: u8 = 7
+priv const DECLARE: u8 = 8
+
+priv fn is_commit(op: u8) -> bool { op == EDIT || op == MERGE || op == DECLARE }
+
+priv fn valid_name(name: str) -> bool {
+    !name.is_empty() && name.len() <= MAX_NAME && !name.contains("\x00") &&
+        !name.contains("\n") && !name.contains("\r") && !name.contains(":")
+}
+
+priv fn checked_utf8(raw: [u8]) -> str fails { Error } {
+    std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => fail err("ERR_CORRUPT") }
+}
+
+priv fn crc_ok(b: [u8]) -> bool {
+    b.len >= 4 && std.hash.crc32c(b[0..b.len - 4]) == std.bytes.load_u32_le(b, b.len - 4)
+}
+
+priv fn header2(uuid: [u8]) -> std.bytes.Bytes fails { Error } {
+    let b = file_header(uuid)?
+    b.truncate(60)
+    b.put_u16_le(8, 2)
+    b.put_u32_le(12, V2_FEATURES)
+    seal(mut b)
+    b
+}
+
+priv fn header_tag(b: [u8]) -> u32 fails { Error } {
+    if b.len < FILE_HEADER || !b[0..8].eq(MAGIC) || !crc_ok(b[0..FILE_HEADER]) { fail err("ERR_CORRUPT") }
+    if std.bytes.load_u16_le(b, 8) != 2 || std.bytes.load_u16_le(b, 10) != 64 ||
+        std.bytes.load_u32_le(b, 12) != V2_FEATURES || b[16] != 1 || !zero(b[33..60]) {
+        fail err("ERR_UNSUPPORTED_VERSION")
+    }
+    std.bytes.load_u32_le(b, 60)
+}
+
+@derive(Copy)
+priv struct Slot {
+    file_tag: u32
+    gen: u64 = 0
+    end: u64 = START
+    tag: u32
+}
+
+priv fn slot_bytes(s: Slot) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str("SUP2")
+    b.push_u32_le(s.file_tag)
+    b.push_u64_le(s.gen)
+    b.push_u64_le(s.end)
+    b.push_u32_le(s.tag)
+    b.resize(60, 0)
+    seal(mut b)
+    b
+}
+
+priv fn parse_slot(b: [u8], file_tag: u32, side: u64) -> Option<Slot> {
+    if b.len != 64 || !b[0..4].eq("SUP2") || !crc_ok(b) || std.bytes.load_u32_le(b, 4) != file_tag ||
+        !zero(b[28..60]) { return .None }
+    let gen = std.bytes.load_u64_le(b, 8)
+    let end = std.bytes.load_u64_le(b, 16)
+    let tag = std.bytes.load_u32_le(b, 24)
+    if gen == 0 {
+        if end != START || tag != file_tag { return .None }
+    } else if (gen % 2) != side || end < START + FOOT + TX_HEADER { return .None }
+    .Some(Slot { file_tag, gen, end, tag })
+}
+
+priv fn initial_bytes(uuid: [u8]) -> std.bytes.Bytes fails { Error } {
+    let b = header2(uuid)?
+    let tag = header_tag(b)?
+    let slot = slot_bytes(Slot { file_tag: tag, tag })
+    b.resize(PAGE, 0)
+    b.push_bytes(slot)
+    b.resize(PAGE * 2, 0)
+    b.push_bytes(slot)
+    b.resize(START, 0)
+    b
+}
+
+priv struct Operation {
+    op: u8
+    name: str = ""
+    source: str = ""
+}
+
+@derive(Copy)
+priv struct TxHeader {
+    op: u8
+    seq: u64
+    before: u64
+    count: u64
+    size: u64
+    name: u64
+    source: u64
+    tag: u32
+}
+
+priv fn prefix(cmd: Operation, seq: u64, before: u64, count: u64, rows: [u8]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(TX_HEADER + cmd.name.len() + cmd.source.len())
+    b.push_str("TXN2")
+    b.push_byte(cmd.op)
+    b.push_byte(0)
+    b.push_u16_le(0)
+    b.push_u64_le(seq)
+    b.push_u64_le(before)
+    b.push_u64_le(count)
+    b.push_u64_le(rows.len)
+    b.push_u16_le(cmd.name.len().to_u16())
+    b.push_u16_le(cmd.source.len().to_u16())
+    b.push_u32_le(std.hash.crc32c(rows))
+    b.push_u32_le(std.hash.crc32c(cmd.name))
+    b.push_u32_le(std.hash.crc32c(cmd.source))
+    b.push_u32_le(0)
+    seal(mut b)
+    b.push_str(cmd.name)
+    b.push_str(cmd.source)
+    b
+}
+
+priv fn tx_header(b: [u8]) -> TxHeader fails { Error } {
+    if b.len < TX_HEADER || !b[0..4].eq("TXN2") || !crc_ok(b[0..TX_HEADER]) { fail err("ERR_CORRUPT") }
+    if !zero(b[5..8]) || !zero(b[56..60]) || b[4] < EDIT || b[4] > DECLARE { fail err("ERR_UNSUPPORTED_VERSION") }
+    let h = TxHeader {
+        op: b[4], seq: std.bytes.load_u64_le(b, 8), before: std.bytes.load_u64_le(b, 16),
+        count: std.bytes.load_u64_le(b, 24), size: std.bytes.load_u64_le(b, 32),
+        name: std.bytes.load_u16_le(b, 40).to_u64(), source: std.bytes.load_u16_le(b, 42).to_u64(),
+        tag: std.bytes.load_u32_le(b, 44)
+    }
+    if h.count > MAX_ROWS || h.size > MAX_BATCH || h.size < h.count * 45 ||
+        h.name > MAX_NAME || h.source > MAX_NAME + 2 || h.count > std.u64.MAX - h.before {
+        fail err("ERR_CORRUPT")
+    }
+    h
+}
+
+priv fn parse_operation(b: [u8], h: TxHeader) -> Operation fails { Error } {
+    if b.len < TX_HEADER + h.name + h.source { fail err("ERR_CORRUPT") }
+    let name = b[TX_HEADER..TX_HEADER + h.name]
+    let source = b[TX_HEADER + h.name..TX_HEADER + h.name + h.source]
+    if std.hash.crc32c(name) != std.bytes.load_u32_le(b, 48) ||
+        std.hash.crc32c(source) != std.bytes.load_u32_le(b, 52) { fail err("ERR_CORRUPT") }
+    Operation { op: h.op, name: checked_utf8(name)?, source: checked_utf8(source)? }
+}
+
+/// Metadata actions keep 'tip'. Data actions have an implicit self tip,
+/// which avoids circular checksumming. The parents always point backwards.
+priv struct State {
+    gen: u64 = 0
+    latest: u64 = 0
+    op: u8 = 0
+    start: u64 = START
+    rows: u64 = START
+    limit: u64 = START
+    count: u64 = 0
+    pending: u64 = 0
+    pending_bytes: u64 = 0
+    pending_tx: u64 = 0
+    prev_tag: u32 = 0
+    logical: u32 = 0
+    pages_tag: u32 = 0
+    tip: Link = Link {}
+    parent: Link = Link {}
+    other: Link = Link {}
+    root: Link = Link {}
+    refs: Link = Link {}
+    scalar: Link = Link {}
+    active: str = "main"
+    field: str = ""
+}
+
+priv fn encode_state(s: State) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(FOOT)
+    b.push_str("END2")
+    b.push_byte(s.op)
+    b.push_byte(s.active.len().to_u8())
+    b.push_byte(s.field.len().to_u8())
+    b.push_byte(0)
+    b.push_u64_le(s.gen)
+    b.push_u64_le(s.latest)
+    b.push_u64_le(s.start)
+    b.push_u64_le(s.rows)
+    b.push_u64_le(s.limit)
+    b.push_u64_le(s.count)
+    b.push_u64_le(s.pending)
+    b.push_u64_le(s.pending_bytes)
+    b.push_u64_le(s.pending_tx)
+    b.push_u32_le(s.prev_tag)
+    b.push_u32_le(s.logical)
+    b.push_u32_le(s.pages_tag)
+    add_link(mut b, s.tip)
+    add_link(mut b, s.parent)
+    add_link(mut b, s.other)
+    add_link(mut b, s.root)
+    add_link(mut b, s.refs)
+    add_link(mut b, s.scalar)
+    b.push_str(s.active)
+    b.push_str(s.field)
+    b.resize(FOOT - 4, 0)
+    seal(mut b)
+    b
+}
+
+priv fn valid_link(link: Link, upper: u64) -> bool {
+    (link.at == 0 && link.tag == 0) || (link.at >= START && link.at < upper)
+}
+
+priv fn decode_state(b: [u8], addr: Link) -> State fails { Error } {
+    if b.len != FOOT || !b[0..4].eq("END2") || std.bytes.load_u32_le(b, FOOT - 4) != addr.tag ||
+        !crc_ok(b) || b[7] != 0 { fail err("ERR_CORRUPT") }
+    let n = b[5].to_u64()
+    let m = b[6].to_u64()
+    if n > MAX_NAME || m > MAX_NAME || !zero(b[164 + n + m..FOOT - 4]) { fail err("ERR_CORRUPT") }
+    let s = State {
+        op: b[4], gen: std.bytes.load_u64_le(b, 8), latest: std.bytes.load_u64_le(b, 16),
+        start: std.bytes.load_u64_le(b, 24), rows: std.bytes.load_u64_le(b, 32),
+        limit: std.bytes.load_u64_le(b, 40), count: std.bytes.load_u64_le(b, 48),
+        pending: std.bytes.load_u64_le(b, 56), pending_bytes: std.bytes.load_u64_le(b, 64),
+        pending_tx: std.bytes.load_u64_le(b, 72), prev_tag: std.bytes.load_u32_le(b, 80),
+        logical: std.bytes.load_u32_le(b, 84), pages_tag: std.bytes.load_u32_le(b, 88),
+        tip: get_link(b, 92), parent: get_link(b, 104), other: get_link(b, 116),
+        root: get_link(b, 128), refs: get_link(b, 140), scalar: get_link(b, 152),
+        active: checked_utf8(b[164..164 + n])?, field: checked_utf8(b[164 + n..164 + n + m])?
+    }
+    if s.op < EDIT || s.op > DECLARE || s.gen == 0 || !valid_name(s.active) || s.start < START ||
+        s.start >= s.rows || s.rows - s.start < TX_HEADER || s.rows - s.start > TX_HEADER + 2 * MAX_NAME + 2 ||
+        s.rows > s.limit || s.limit > addr.at || (addr.at - s.limit) % PAGE != 0 ||
+        s.limit - s.rows > MAX_BATCH || s.count > MAX_ROWS || s.count > s.latest ||
+        s.pending > TAIL_ROWS || s.pending_bytes > TAIL_BYTES || s.pending_tx > TAIL_TX ||
+        !valid_link(s.parent, s.start) || !valid_link(s.other, s.start) || !valid_link(s.tip, s.start) ||
+        !valid_link(s.root, addr.at) || !valid_link(s.refs, addr.at) || !valid_link(s.scalar, addr.at) {
+        fail err("ERR_CORRUPT")
+    }
+    s
+}

@@ -1,0 +1,121 @@
+namespace blooddb
+
+// A standalone archive has no mutable slot and no page image. v0 frames
+// migrate in bounded groups. TXN2 preserves operation order, DAG topology,
+// typed bytes, tombstones, names and revision coordinates.
+priv const ARCHIVE_MAGIC: str = "BDMP2\r\n\x1a"
+priv const ARCHIVE_START: u64 = 72
+priv const ARCHIVE_END: u64 = 16
+
+priv fn file_crc(fd: std.os.Fd, size: u64) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let crc: u32 = 0
+    let pos: u64 = 0
+    while pos < size {
+        let n = std.num.min(BLOCK, size - pos)
+        exact(fd, pos, n, mut buf)?
+        crc = std.hash.crc32c_from(crc, buf)
+        pos += n
+    }
+    crc
+}
+
+priv fn dump_file(src: std.os.Fd, size: u64, header: [u8], seed: std.crypto.SipKey, durable: bool, path: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let tmp = temporary(path)?
+    let fd = create_new(tmp)?
+    let owned = true
+    errdefer { if owned { discard_temp(tmp) } }
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+    write_full(fd, 0, ARCHIVE_MAGIC)?
+    write_full(fd, 8, header)?
+    if std.bytes.load_u16_le(header, 8) == 2 {
+        let _ = replay_file(src, src, size, seed, false, false, fd, true)?
+    } else {
+        let _ = scan(src, size, seed, OpenOptions { durable: false })?
+        let pos = FILE_HEADER
+        let buf = std.bytes.Bytes.new()
+        while pos < size {
+            let n = std.num.min(BLOCK, size - pos)
+            exact(src, pos, n, mut buf)?
+            write_full(fd, 8 + pos, buf)?
+            pos += n
+        }
+    }
+    let end = std.sys.Fs.size(fd)?
+    let trailer = std.bytes.Bytes.new()
+    trailer.push_str("DONE")
+    trailer.push_u64_le(end)
+    trailer.push_u32_le(file_crc(fd, end)?)
+    write_full(fd, end, trailer)?
+    finish_new(fd, tmp, path, durable)?
+    owned = false
+    out("{\"output\":${std.json.encode(path)},\"bytes\":${end + ARCHIVE_END}}")?
+}
+
+priv fn migrate_legacy(src: std.os.Fd, end: u64, fd: std.os.Fd, mut db: Database)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let idx = empty_index(db.seed, false)
+    let w = window()
+    let tx = edit_tx(db)?
+    while idx.end < end - 8 {
+        let row = read_row(src, mut w, idx.end + 8, end, true)?
+        replay(mut idx, row.id.clone(), row.h)?
+        let _ = stage(fd, db, mut tx, row.id, row.h.kind, payload(w, row))?
+        if tx.count >= 16384 || tx.data.len() >= 8388608 {
+            commit_tx(fd, mut db, tx)?
+            tx = edit_tx(db)?
+        }
+    }
+    if tx.count != 0 { commit_tx(fd, mut db, tx)? }
+}
+
+priv fn unpack(src: std.os.Fd, end: u64, fd: std.os.Fd, mut db: Database)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    let pos = ARCHIVE_START
+    while pos < end {
+        if !read_tx(src, pos, end, mut b)? { fail err("ERR_CORRUPT") }
+        let tx = replay_tx(fd, db, b)?
+        commit_tx(fd, mut db, tx)?
+        pos += b.len()
+    }
+}
+
+priv fn load_file(path: str, archive: str, seed: std.crypto.SipKey, durable: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let src = std.sys.Fs.open(archive, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close(move src)?
+    let size = lock_file(src, false)?
+    if size < ARCHIVE_START + ARCHIVE_END { fail err("ERR_CORRUPT") }
+    let end = size - ARCHIVE_END
+    let head = std.bytes.Bytes.new()
+    let trailer = std.bytes.Bytes.new()
+    exact(src, 0, ARCHIVE_START, mut head)?
+    exact(src, end, ARCHIVE_END, mut trailer)?
+    if !head.view_range(0, 8).eq(ARCHIVE_MAGIC) || !trailer.view_range(0, 4).eq("DONE") ||
+        std.bytes.load_u64_le(trailer, 4) != end || std.bytes.load_u32_le(trailer, 12) != file_crc(src, end)? {
+        fail err("ERR_CORRUPT")
+    }
+    let header = head.view_range(8, ARCHIVE_START)
+    let legacy = std.bytes.load_u16_le(header, 8) == 1
+    if legacy { check_file(header)? } else { let _ = header_tag(header)? }
+    let tmp = temporary(path)?
+    let fd = create_new(tmp)?
+    let owned = true
+    errdefer { if owned { discard_temp(tmp) } }
+    defer std.sys.Fs.close(move fd)?
+    std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+    let init = initial_bytes(header[17..33])?
+    write_full(fd, 0, init)?
+    let db = empty_db(seed, false, header_tag(init)?)
+    try {
+        if legacy { migrate_legacy(src, end, fd, mut db)? }
+        else { unpack(src, end, fd, mut db)? }
+    } catch { Error { code, .. } => fail disk_error(code), _ => ? }
+    let _ = replay_file(fd, fd, std.sys.Fs.size(fd)?, seed, false, false, fd, false)?
+    finish_new(fd, tmp, path, durable)?
+    owned = false
+    out("{\"format\":2,\"latest_rev\":${db.current.latest},\"transactions\":${db.slot.gen}}")?
+}
