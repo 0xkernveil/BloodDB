@@ -8,7 +8,7 @@ The [public v0.4.1 experimental release](https://github.com/0xkernveil/BloodDB) 
 
 1. **No Fabricated Language Claims or Syntax**
    - Do **not** invent Blood syntax, standard library module names, compiler CLI flags, or benchmark numbers.
-   - Keep `src/` free of speculative Blood code until **Stage B (Capability Spike)** completes against an officially released compiler binary/source.
+   - Verify all changes against the pinned Blood compiler (`make test` / `make test-all`).
    - Always separate **VERIFIED** facts (with exact version, commit/tag, and command output) from **HYPOTHESIS / UNVERIFIED**.
 
 2. **No Hidden Storage Engine Substitution**
@@ -16,23 +16,20 @@ The [public v0.4.1 experimental release](https://github.com/0xkernveil/BloodDB) 
    - SQLite, DuckDB, JSONL, etc. live strictly under `benchmarks/baselines/` as comparison targets.
    - `reference/model.py` is strictly an in-memory behavioral oracle for differential and conformance tests — never a product engine or marketing performance baseline.
 
-3. **Strict Stage Gate Discipline (`G0` → `G4`)**
-   - Before writing product code in `src/`, run the **Stage B Capability Spike** and fill out [`research/blood-capabilities.md`](research/blood-capabilities.md) with actual compiler outputs (`VERIFIED` / `PARTIAL` / `UNAVAILABLE`).
-   - Record a formal `GO` / `GO WITH LIMITATIONS` / `NO-GO` decision before finalizing [`docs/file-format.md`](docs/file-format.md).
-   - If the Blood stdlib lacks verified durable sync (`fsync` / `F_FULLFSYNC`), label MVP strictly as `buffered-only experimental prototype` and never claim crash durability.
-   - If the Blood stdlib lacks exclusive file locking, restrict MVP explicitly to single-process single-writer usage.
+3. **Explicit Durability & Feature Gating**
+   - Never claim durability, crash safety, or cross-platform support beyond what is verified in [`docs/validation.md`](docs/validation.md) and [`docs/durability.md`](docs/durability.md).
+   - Gate any new on-disk format capability behind `required_features` bits so older readers fail closed (`ERR_UNSUPPORTED_VERSION`).
 
 4. **Architecture Boundaries**
    - `codec` layer: pure record serialization/deserialization and checksum verification with **zero file I/O effects**.
    - `storage` layer: append-only file I/O, bounds checks, sync policy, torn-tail detection, and recovery.
-   - `index` layer: derived `doc_id -> {latest_rev, offset, deleted}` state, always rebuildable from a valid log.
-   - `api` layer: document semantics (`put`, `get`, `get --rev`, `history`, `delete`, `restore`), independent of CLI formatting.
-   - `cli` / `adapters`: argv parsing, JSONL streaming import/export, JSON stdout, structured stderr, stable exit codes.
+   - `index` layer: persistent/derived index state, always rebuildable from a verified log.
+   - `api` layer: document, branch, snapshot, merge, and memory semantics, independent of CLI formatting.
+   - `cli` / `adapters`: argv parsing, JSONL streaming import/export, C ABI / Python / WASM bridges, JSON stdout, structured stderr, stable exit codes.
 
-5. **Security, Supply Chain & Publication Hygiene**
+5. **Security & Supply Chain Hygiene**
    - Never run unverified binaries or pipe remote shell installers blindly without inspecting source, origin, and checksums.
-   - Never publish the repository, create public releases, register package names, or post public social announcements without explicit owner approval.
-   - Keep all datasets synthetic (`benchmarks/generate.py`); never commit secrets, personal data, or employer/work code.
+   - Keep all datasets synthetic (`benchmarks/generate.py`); never commit secrets, personal data, or private fixtures.
 
 6. **Correctness First, Honest Benchmarks Always**
    - All BloodDB implementations must pass the language-agnostic conformance suite (`reference/conformance.py`) and golden fixtures (`tests/fixtures/`).
