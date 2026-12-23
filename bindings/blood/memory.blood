@@ -175,9 +175,12 @@ priv fn web_command(argv: [u8]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Rando
     match args[0] {
         "repair" | "recover" | "dump" | "load" | "compact" | "import" => fail err("ERR_INVALID_ARG")
         "put" => {
-            // argv[2] is a literal key, including a key named "--file".
-            for i in 0..args.len() {
-                if i >= 3 && args[i] == "--file" { fail err("ERR_INVALID_ARG") }
+            // A key or branch named "--file" is data. Skip the branch
+            // operand, but still reject an actual file input on either side.
+            let i: u64 = 3
+            while i < args.len() {
+                if args[i] == "--file" { fail err("ERR_INVALID_ARG") }
+                if args[i] == "--branch" { i += 2 } else { i += 1 }
             }
         }
         _ => ()

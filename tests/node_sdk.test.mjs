@@ -90,6 +90,24 @@ for (const backend of ["cli", "wasm"]) {
     assert.equal(db.verify().latest_rev, 4);
   });
 
+  test(backend + " / distinguish literal file-like names from file input", async t => {
+    const db = await fresh(t);
+    db.branch("--file");
+    db.put("--file", "literal", {branch: "--file", ifHead: 0});
+    assert.equal(db.get("--file", {branch: "--file"}).text, "literal");
+    assert.throws(() => db.get("--file"), error("ERR_NOT_FOUND", 3));
+    if (backend === "wasm") {
+      for (const flags of [
+        ["--branch", "--file", "--file", "/memory.bdb"],
+        ["--file", "/memory.bdb", "--branch", "--file"]
+      ]) {
+        assert.throws(() => db.execute(["put", "--file", "--type", "bytes", ...flags]),
+          error("ERR_INVALID_ARG", 2));
+      }
+    }
+    assert.equal(db.verify().latest_rev, 1);
+  });
+
   test(backend + " / atomic memory, negative cosine, branch-scoped graph and rollback", async t => {
     const db = await fresh(t, true);
     const input = [
