@@ -1,14 +1,33 @@
 # BloodDB Benchmark Methodology
 
-**Version 0.1** · Native G3 and earlier Stage A baselines
+## v0.4.1 on Apple Silicon
+
+Use the [current measurement report](../benchmarks/results/v041.md) for v0.4.1. The original Stage A and v0.1 reports below are historical. Run these commands on a quiet Mac, with several GiB free and the pinned tools. Each command builds the CLI first and writes new results under `build/`.
+
+```sh
+make benchmark          # build/v4-measurements.json
+make benchmark-memory   # build/memory-measurements.json
+make benchmark-history  # build/history-measurements.json
+```
+
+- [Storage](../benchmarks/run_v4.py) checks the source of the vector kernel by hash and looks for four-lane f32 multiply/add instructions in the compiled probe. It times a synthetic matrix and checks the result against f64. The file test imports a seed-42 profile and a generated corpus with exactly 4 KiB per format 1 frame, compares all original payloads and revision envelopes, reads one key, verifies, snapshots, forks, diffs, merges and verifies again. The `1000MiB` label counts legacy frames. It excludes the 64-byte header.
+- [Agent memory](../benchmarks/run_memory.py) uses seed 3917, 20 atomic groups of 500 shuffled embeddings and three independent f64 rankings. The timed search uses one stored query on a branch. Version checks also cover deletion, snapshot stability, an edge, compaction and dump/load.
+- [History](../benchmarks/run_history.py) compares independent commits and atomic groups with identical seed-42 input. It checks every reply, every historical row and the complete live state. One additional test opens an overlay of 512 commits. Two separate compacted outputs check full and pruned history.
+- Use Python with assertions enabled. Launches are sequential. Warm CLI timing measures process startup through exit after an untimed check, with no cache eviction. p95 uses nearest rank. Import, verify, history writes and RSS samples include BSD `/usr/bin/time -l`. RSS is the child peak in bytes. In-process SIMD timing excludes file open. The budget values in [the admission note](../research/vector-readiness.md) are local engineering checks.
+- To include v0.1.0, pass `--legacy PATH` to the storage and history scripts after building the CLI. This option is absent from the default targets because an old executable is not part of a fresh checkout. The report stores both executable hashes. `--quick` on the storage or memory script is for a smoke run only. The history runner always uses the full stream.
+- Timings are end-to-end costs on synthetic data. Report file size, history and sync policy together. The original v0.1 path replays every row on open. Format 2 has a fast read path plus full verification. The tests do not compare a cold disk, multiple writers or a remote filesystem.
+
+---
+
+## Historical v0.1 native G3 and Stage A baselines
 **Primary Test Host:** MacBook Air M4, 16 GB RAM, macOS 26.6.2 (arm64, APFS)  
 **Tested platform** · macOS only. Linux results would need a separate run.
 
 ---
 
-## Reproduce the native G3 run
+### Reproduce the native v0.1 G3 run
 
-From a checkout with the pinned Blood toolchain, Apple command line tools, Homebrew SQLite with JSONB and a Python build with SQLite JSONB support, run `make benchmark`. This [builds the database with a fresh compiler store](../scripts/build-native.sh) and compiles two standalone SQLite C comparators. See [build identity](validation.md) for the local comparison with the incremental store. It creates temporary data under `build/`, verifies seed-42 manifests and records [raw results](../benchmarks/results/native_summary.md). Allow several GiB free. The per-commit sync test takes many minutes and can affect disk latency for other programs. Run it on a quiet machine.
+From the historical checkout at `2c1ce2c` with the pinned Blood toolchain, Apple command line tools, Homebrew SQLite with JSONB and a Python build with SQLite JSONB support, run `make benchmark`. This [builds the database with a fresh compiler store](../scripts/build-native.sh) and compiles two standalone SQLite C comparators. See [build identity](validation.md) for the local comparison with the incremental store. It creates temporary data under `build/`, verifies seed-42 manifests and records [raw results](../benchmarks/results/native_summary.md). Allow several GiB free. The per-commit sync test takes many minutes and can affect disk latency for other programs. Run it on a quiet machine.
 
 The [driver](../benchmarks/run_native.py) accepts `--phase standard`, `--phase open` and `--phase scale` for independent reruns. `--smoke` uses reduced iterations and scale sizes and writes only under `build/`. The original `benchmarks/run_baselines.py` measures earlier baseline-only configurations separately.
 

@@ -1,0 +1,188 @@
+{
+  "host": {
+    "utc": "2026-12-23T06:16:53.348545+00:00",
+    "cpu": "Apple M4",
+    "ram": 17179869184,
+    "macos": "26.6.2",
+    "arch": "arm64",
+    "python": "3.14.5",
+    "blood": "blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)",
+    "cli": "blooddb 0.4.1-experimental",
+    "sha256": "125861b2ee375ccee70dc58cce6bb767c84b1098382eba4d8af52cab04dd9b3a"
+  },
+  "input_sha256": "2e20ae3e257f5d62ad58816d27cfd94fa7d5af0ee568844f1641e93156138211",
+  "cases": {
+    "legacy": {
+      "operations": 100000,
+      "cli_calls": 1,
+      "group": 1,
+      "mode": "buffered",
+      "write_ms": 373.194709,
+      "peak_bytes": 3325952,
+      "db_bytes": 88923410,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534
+    },
+    "buffered-1": {
+      "operations": 100000,
+      "cli_calls": 1,
+      "group": 1,
+      "mode": "buffered",
+      "write_ms": 1616.9705,
+      "peak_bytes": 3293184,
+      "db_bytes": 201520338,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534,
+      "verify": {
+        "wall_ms": 920.531167,
+        "peak_bytes": 3817472,
+        "ok": true,
+        "format": 2,
+        "latest_rev": 100000,
+        "transactions": 100000,
+        "pages": 16549,
+        "bytes": 201520338
+      },
+      "packed": {
+        "wall_ms": 2094.687542,
+        "peak_bytes": 42090496,
+        "source_bytes": 201520338,
+        "bytes": 93548562,
+        "latest_rev": 100000,
+        "retained_from": 0,
+        "kept_rows": 100000,
+        "new_commit_ids": true
+      },
+      "retained": {
+        "wall_ms": 1265.001,
+        "peak_bytes": 32653312,
+        "source_bytes": 201520338,
+        "bytes": 18840056,
+        "latest_rev": 100000,
+        "retained_from": 90001,
+        "kept_rows": 19999,
+        "new_commit_ids": true
+      }
+    },
+    "buffered-1000": {
+      "operations": 100000,
+      "cli_calls": 100,
+      "group": 1000,
+      "mode": "buffered",
+      "write_ms": 1270.630255,
+      "peak_bytes": 4866048,
+      "db_bytes": 124091346,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534,
+      "verify": {
+        "wall_ms": 731.064041,
+        "peak_bytes": 7749632,
+        "ok": true,
+        "format": 2,
+        "latest_rev": 100000,
+        "transactions": 100,
+        "pages": 8572,
+        "bytes": 124091346
+      }
+    },
+    "buffered-10000": {
+      "operations": 100000,
+      "cli_calls": 10,
+      "group": 10000,
+      "mode": "buffered",
+      "write_ms": 755.0790839999999,
+      "peak_bytes": 15958016,
+      "db_bytes": 91438674,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534,
+      "verify": {
+        "wall_ms": 643.028208,
+        "peak_bytes": 43679744,
+        "ok": true,
+        "format": 2,
+        "latest_rev": 100000,
+        "transactions": 10,
+        "pages": 610,
+        "bytes": 91438674
+      }
+    },
+    "durable-10000": {
+      "operations": 100000,
+      "cli_calls": 10,
+      "group": 10000,
+      "mode": "durable",
+      "write_ms": 875.816206,
+      "peak_bytes": 15958016,
+      "db_bytes": 91438674,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534,
+      "verify": {
+        "wall_ms": 637.551209,
+        "peak_bytes": 43679744,
+        "ok": true,
+        "format": 2,
+        "latest_rev": 100000,
+        "transactions": 10,
+        "pages": 610,
+        "bytes": 91438674
+      }
+    }
+  },
+  "full_overlay": {
+    "status": {
+      "format": 2,
+      "memory": false,
+      "required_features": 39,
+      "branch": "main",
+      "commit": 512,
+      "head_rev": 512,
+      "latest_rev": 512,
+      "bytes": 737170,
+      "retained_from": 0,
+      "tail_rows": 512,
+      "tail_bytes": 495506,
+      "index_field": ""
+    },
+    "get": {
+      "p50_ms": 2.217084,
+      "p95_ms": 2.351,
+      "min_ms": 2.160042,
+      "max_ms": 2.425625,
+      "samples_ms": [
+        2.351,
+        2.266041,
+        2.217084,
+        2.296167,
+        2.19625,
+        2.283917,
+        2.256084,
+        2.209625,
+        2.195542,
+        2.172916,
+        2.183042,
+        2.220625,
+        2.230292,
+        2.284708,
+        2.341541,
+        2.425625,
+        2.19325,
+        2.187,
+        2.191709,
+        2.191667,
+        2.222625,
+        2.252875,
+        2.244625,
+        2.208375,
+        2.226542,
+        2.18625,
+        2.160042,
+        2.209,
+        2.161625,
+        2.281292,
+        2.194
+      ],
+      "peak_bytes": 3145728
+    }
+  },
+  "legacy_sha256": "8b4d202388ae4802ab646f0870b987a22628b4d4c568da23ea37b22318b8f43c"
+}

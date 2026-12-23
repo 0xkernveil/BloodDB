@@ -38,3 +38,7 @@ Reproduce with `make benchmark`. [The runner](../benchmarks/run_v4.py) writes fr
 ## End-to-end acceptance
 
 **PASS on native Apple Silicon.** [The driver](../benchmarks/run_memory.py) generated 10,000 synthetic 768-component f32 vectors in shuffled physical order. It checked the top ten against independent Python f64 dot products and norms for three different queries. It also checked a branch-only deletion, retained snapshot, three-key diff and merge, a directional edge, compaction, dump and reload. The [initial end-to-end run](../benchmarks/results/memory-initial.json) measured 13.89 ms p50, 14.25 ms p95 over 31 warm CLI processes, with 3.09 MiB peak RSS for the search. These numbers include process start, file open, reading the stored query, row checks, exhaustive scoring, ranking and result output. No external model or embedding time is included. Reproduce using `make benchmark-memory`.
+
+## Final format 2 repeat
+
+The [v0.4.1 report](../benchmarks/results/v041.md) repeats the storage, history and exact vector checks after the packed page change. It also measures 100,000 repeated updates with several commit sizes and the worst-count pending overlay. The initial runs above explain the decision at the time. Use the repeat for the current executable.
