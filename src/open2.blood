@@ -17,6 +17,7 @@ priv struct Database {
     // scoped commit, whose self-pointer is implicit until the next publication.
     floor: u64 = 0
     memory: bool = false
+    packed: bool = true
     adopting: bool = false
     selected: str = ""
     alternate: str = ""
@@ -33,7 +34,7 @@ priv fn empty_db(seed: std.crypto.SipKey, durable: bool, tag: u32) -> Database {
 }
 
 priv fn initialize2(path: str, uuid: [u8], durable: bool, memory: bool) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let b = initial_at(uuid, 0, memory)?
+    let b = initial_at(uuid, 0, memory, true)?
     let fd = create_new(path)?
     defer std.sys.Fs.close(move fd)?
     std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
@@ -92,10 +93,7 @@ priv fn record_link(b: [u8], row: Row, base: u64) -> Link {
     Link { at: base + row.start, tag: std.bytes.load_u32_le(b, row.start + row.h.size - 4) }
 }
 
-priv fn fill_delta(fd: std.os.Fd, s: State, mut delta: std.SecureMap<str, Link>)
-    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let b = std.bytes.Bytes.new()
-    exact(fd, s.start, s.limit - s.start, mut b)?
+priv fn fill_delta(b: [u8], s: State, mut delta: std.SecureMap<str, Link>) fails { Error } {
     let h = tx_header(b)?
     if std.hash.crc32c(b) != s.logical || h.seq != s.gen || h.before + h.count != s.latest ||
         h.count != s.count || h.op != EDIT || s.rows - s.start != TX_HEADER + h.name + h.source ||
@@ -112,7 +110,7 @@ priv fn fill_delta(fd: std.os.Fd, s: State, mut delta: std.SecureMap<str, Link>)
         }
         i += row.h.size
     }
-    if i != b.len() { fail err("ERR_CORRUPT") }
+    if i != b.len { fail err("ERR_CORRUPT") }
 }
 
 priv fn load_view(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKey) -> View
@@ -123,15 +121,38 @@ priv fn load_view(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKe
     let size = state.pending_bytes
     let tx = state.pending_tx
     let step = state
+    // A tail can contain hundreds of short commits. Fetch one bounded
+    // region ending before the tip seal. Older noncontiguous groups on
+    // interleaved branches fall back to their own checked locations.
+    let base = point.at
+    let tail = std.bytes.Bytes.new()
+    let scratch = std.bytes.Bytes.new()
+    if tx > 4 {
+        let span = std.num.min(point.at - START, size + tx * (TX_HEADER + MAX_NAME + 2 + FOOT))
+        base -= span
+        exact(fd, base, span, mut tail)?
+    }
     while tx > 0 {
         if step.op != EDIT || step.count == 0 || step.pending != n || step.pending_bytes != size ||
             step.pending_tx != tx || step.count > n || step.limit - step.rows > size ||
             !same_link(step.root, view.state.root) { fail err("ERR_CORRUPT") }
-        fill_delta(fd, step, mut view.delta)?
+        if step.start >= base {
+            fill_delta(tail.view_range(step.start - base, step.limit - base), step, mut view.delta)?
+        } else {
+            exact(fd, step.start, step.limit - step.start, mut scratch)?
+            fill_delta(scratch, step, mut view.delta)?
+        }
         n -= step.count
         size -= step.limit - step.rows
         tx -= 1
-        if tx != 0 { step = commit_at(fd, step.parent, step.start)? }
+        if tx != 0 {
+            let parent = step.parent
+            if parent.at >= step.start || step.start - parent.at < FOOT { fail err("ERR_CORRUPT") }
+            if parent.at >= base {
+                let pos = parent.at - base
+                step = decode_state(tail.view_range(pos, pos + FOOT), parent)?
+            } else { step = commit_at(fd, parent, step.start)? }
+        }
     }
     if n != 0 || size != 0 { fail err("ERR_CORRUPT") }
     view
@@ -148,6 +169,7 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
     let db = empty_db(seed, durable, slot.file_tag)
     db.floor = std.bytes.load_u64_le(b, 33)
     db.memory = memory_flag(b)
+    db.packed = packed_flag(b)
     if slot.gen == 0 {
         if db.floor != 0 { fail err("ERR_CORRUPT") }
         return db

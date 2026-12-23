@@ -72,10 +72,7 @@ def probe(tmp, compiler):
     src = pkg / "src"
     src.mkdir(parents=True)
     (pkg / "package.blood").write_text('Package { name: "blooddb", src: "src", entry: "blooddb.main" }\n')
-    kernel = ROOT / "src/vector_math.blood"
-    if not kernel.exists():
-        kernel = PROBE / "vector_math.blood"
-    shutil.copy(kernel, src)
+    shutil.copy(ROOT / "src/vector_math.blood", src)
     shutil.copy(PROBE / "main.blood", src)
     binary = pkg / "probe"
     checked([compiler, "check"], cwd=pkg)

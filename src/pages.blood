@@ -29,7 +29,7 @@ priv fn same_link(a: Link, b: Link) -> bool { a.at == b.at && a.tag == b.tag }
 
 priv struct Entry { key: str, link: Link }
 
-priv struct PageRun { base: u64, bytes: std.bytes.Bytes }
+priv struct PageRun { base: u64, bytes: std.bytes.Bytes, balanced: bool = true }
 
 priv fn pages(base: u64) -> PageRun {
     PageRun { base, bytes: std.bytes.Bytes.new() }
@@ -147,6 +147,8 @@ priv fn tree_scan(fd: std.os.Fd, root: Link, upper: u64, prefix: str) -> Vec<Ent
 priv fn pack_pages(mut run: PageRun, rows: [Entry], level: u64) -> Vec<Entry> fails { Error } {
     if level >= MAX_DEPTH { fail err("ERR_LIMIT_EXCEEDED") }
     let result: Vec<Entry> = []
+    let span: u64 = 0
+    for row in rows { span += 14 + row.key.len() }
     let i: u64 = 0
     while i < rows.len {
         let first = i
@@ -160,6 +162,16 @@ priv fn pack_pages(mut run: PageRun, rows: [Entry], level: u64) -> Vec<Entry> fa
             i += 1
         }
         if first == i { fail err("ERR_LIMIT_EXCEEDED") }
+        // A greedy split can strand a one-key leaf on every insertion.
+        // Redistribute the last pair if the spill is below half a page.
+        // Keep the byte-identical greedy partition for original v2 files.
+        if run.balanced && i < rows.len && span < (PAGE - 22) * 3 / 2 {
+            while i > first + 1 && used - 22 - (14 + rows[i - 1].key.len()) >= span / 2 {
+                used -= 14 + rows[i - 1].key.len()
+                i -= 1
+            }
+        }
+        span -= used - 22
         let pos = run.bytes.len()
         let at = run.base + pos
         run.bytes.push_str("PAG2")

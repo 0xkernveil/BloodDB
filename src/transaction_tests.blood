@@ -25,30 +25,31 @@ test "v2 reopen tail, checkpoint, snapshot, fork and scalar index" {
         test_change(fd, mut db, "c", 4, "\x00v")?
         action(fd, mut db, SNAP, "before")?
         action(fd, mut db, FORK, "other")?
-        for i in 0..70u64 {
+        let count = TAIL_TX + 6
+        for i in 0..count {
             test_change(fd, mut db, "v$i", 1, "{\"v\":42}")?
         }
         let main = open2(fd, std.sys.Fs.size(fd)?, test_seed(), false, false)?
         assert main.view.state.root.at > 0
         assert main.view.state.pending_tx == 8
-        assert tree_entries(fd, main.view, "")?.len() == 73
+        assert tree_entries(fd, main.view, "")?.len() == count + 3
         assert lookup_ref(fd, main, "s/empty")?.at == 0
         action(fd, mut main, DECLARE, "v")?
         let root = main.view.state.scalar
-        assert tree_scan(fd, root, main.slot.end, scalar_prefix("42"))?.len() == 70
+        assert tree_scan(fd, root, main.slot.end, scalar_prefix("42"))?.len() == count
         test_change(fd, mut main, "v0", 2, "")?
-        assert tree_scan(fd, main.view.state.scalar, main.slot.end, scalar_prefix("42"))?.len() == 69
+        assert tree_scan(fd, main.view.state.scalar, main.slot.end, scalar_prefix("42"))?.len() == count - 1
         action(fd, mut main, SWITCH, "other")?
         let branch = open2(fd, std.sys.Fs.size(fd)?, test_seed(), false, false)?
         assert branch.view.state.scalar.at == 0
         assert same_link(branch.view.point, lookup_ref(fd, branch, "s/before")?)
         assert tree_entries(fd, branch.view, "")?.len() == 3
         test_change(fd, mut branch, "a", 3, "new")?
-        assert branch.current.latest == 75
+        assert branch.current.latest == count + 5
         let w = window()
         let link = find_link(fd, branch.view, "a", mut w)?
-        let row = read_link(fd, mut w, link, branch.slot.end, "a", 75, false)?
-        assert row.h.rev == 75
+        let row = read_link(fd, mut w, link, branch.slot.end, "a", count + 5, false)?
+        assert row.h.rev == count + 5
         assert payload(w, row).eq("new")
     }
 }

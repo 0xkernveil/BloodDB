@@ -53,7 +53,7 @@ class MemoryTests(StoreCase):
         super().setUp()
         self.db = self.dir / "memory.bdb"
         self.call("init", self.db, "--memory")
-        self.assertEqual(struct.unpack_from("<I", self.db.read_bytes(), 12)[0], 23)
+        self.assertEqual(struct.unpack_from("<I", self.db.read_bytes(), 12)[0], 55)
 
     def test_atomic_memory_edit_scoped_snapshot_merge_and_restore(self):
         result = self.atomic(dict(op="put", id="a", doc={"name": "alpha"}),
@@ -172,7 +172,7 @@ class MemoryTests(StoreCase):
         target = self.dir / "packed"
         self.raw("compact", "--output", target, "--keep-last", "2")
         self.db = target
-        self.assertEqual(struct.unpack_from("<I", self.db.read_bytes(), 12)[0], 31)
+        self.assertEqual(struct.unpack_from("<I", self.db.read_bytes(), 12)[0], 63)
         self.fail_with("ERR_HISTORY_PRUNED", "vector", "get", "p", "--rev", "3", rc=3)
         self.assertEqual(self.result("vector", "get", "p", "--rev", "4")["vector"], [2, 1])
         self.assertEqual(self.result("vector", "search", "[1,2]")["hits"][0]["id"], "q")

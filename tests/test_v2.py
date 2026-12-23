@@ -31,7 +31,7 @@ class FormatTests(StoreCase):
     def test_wire_and_derived_headers(self):
         original = self.db.read_bytes()
         self.assertEqual(len(original), START)
-        self.assertEqual(original[:64], header(original[17:33], version=2, features=7))
+        self.assertEqual(original[:64], header(original[17:33], version=2, features=39))
         self.assertEqual(self.db.stat().st_mode & 0o777, 0o600)
         for pos in (PAGE, PAGE * 2):
             self.assertEqual(original[pos:pos + 64], sealed(original[pos:pos + 60]))

@@ -108,11 +108,12 @@ priv fn load_file(path: str, archive: str, seed: std.crypto.SipKey, durable: boo
     defer std.sys.Fs.close(move fd)?
     std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
     let floor = std.bytes.load_u64_le(header, 33)
-    let init = initial_at(header[17..33], floor, memory_flag(header))?
+    let init = initial_at(header[17..33], floor, memory_flag(header), packed_flag(header))?
     write_full(fd, 0, init)?
     let db = empty_db(seed, false, header_tag(init)?)
     db.floor = floor
     db.memory = memory_flag(header)
+    db.packed = packed_flag(header)
     try {
         if legacy { migrate_legacy(src, end, fd, mut db)? }
         else { unpack(src, end, fd, mut db)? }

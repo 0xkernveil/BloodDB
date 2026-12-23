@@ -112,7 +112,7 @@ priv fn compact_file(src: std.os.Fd, current: Database, a: [str], uuid: [u8])
     errdefer { if owned { discard_temp(tmp) } }
     defer std.sys.Fs.close(move dst)?
     std.sys.Fs.lock(dst, .ExclusiveNonBlocking)?
-    let init = initial_at(uuid, floor, current.memory || adopt)?
+    let init = initial_at(uuid, floor, current.memory || adopt, true)?
     write_full(dst, 0, init)?
     let db = empty_db(current.seed, false, header_tag(init)?)
     db.floor = floor

@@ -12,7 +12,7 @@ import subprocess as sp
 import sys
 import tempfile
 
-from run_v4 import BINARY, BUILD, HERE, MIB, checked, measure, metadata, sha
+from run_v4 import BINARY, BUILD, HERE, MIB, checked, measure, metadata, sha, warm
 
 INPUT = HERE / "data/history_10k_x10/mutations.jsonl"
 
@@ -84,6 +84,21 @@ def profile(binary, tmp, mode, group, legacy=False):
     return result
 
 
+def full_overlay(tmp):
+    """Measure a worst-count pending window with a large total payload."""
+    path = tmp/"overlay"
+    checked([BINARY, "init", path])
+    edits = [dict(op="put", id="x"+str(i), text="a"*920) for i in range(512)]
+    data = b"\n".join(json.dumps(r).encode() for r in edits)
+    checked([BINARY, "--durability", "buffered", "batch", path], input=data)
+    status = json.loads(checked([BINARY, "status", path]))
+    assert status["tail_rows"] == 512
+    expected = dict(id="x0", type="text", text=edits[0]["text"], rev=1)
+    result = warm([BINARY, "get", path, "x0"], expected, 31)
+    assert result["p95_ms"] <= 25 and result["peak_bytes"] <= 16*MIB
+    return dict(status=status, get=result)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=BUILD / "history-measurements.json")
@@ -101,6 +116,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as d:
         cases = report["cases"]
         tmp = Path(d)
+        report["full_overlay"] = full_overlay(tmp)
         if args.legacy:
             assert checked([args.legacy, "--version"]).strip() == b"blooddb 0.1.0-experimental"
             report["legacy_sha256"] = sha(args.legacy)

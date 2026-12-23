@@ -137,7 +137,7 @@ priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
         }
         "status" if a.len == 2 => {
             let v = db.view.state
-            out("{\"format\":2,\"memory\":${db.memory},\"branch\":${std.json.encode(db.current.active)},\"commit\":${v.gen},\"head_rev\":${v.latest},\"latest_rev\":${db.current.latest},\"bytes\":${db.slot.end},\"retained_from\":${db.floor},\"tail_rows\":${v.pending},\"tail_bytes\":${v.pending_bytes},\"index_field\":${std.json.encode(v.field)}}")?
+            out("{\"format\":2,\"memory\":${db.memory},\"required_features\":${features(db.floor, db.memory, db.packed)},\"branch\":${std.json.encode(db.current.active)},\"commit\":${v.gen},\"head_rev\":${v.latest},\"latest_rev\":${db.current.latest},\"bytes\":${db.slot.end},\"retained_from\":${db.floor},\"tail_rows\":${v.pending},\"tail_bytes\":${v.pending_bytes},\"index_field\":${std.json.encode(v.field)}}")?
         }
         _ => fail err("ERR_INVALID_ARG")
     }

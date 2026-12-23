@@ -6,9 +6,18 @@ This is the private experimental successor to [format 1](file-format.md). The de
 
 | File offset | Object |
 | --- | --- |
-| 0 | 64-byte BLDB header, version 2, required features 7 (typed rows, pages, commit graph), optional bits 8 (retained) and 16 (agent memory), UUID, retention floor, CRC. Other bits fail closed. |
+| 0 | 64-byte BLDB header, version 2, required feature mask at byte 12, UUID, retention floor, CRC. |
 | 4096, 8192 | Alternating 64-byte SUP2 slots in separate zero-padded 4 KiB regions |
 | 12288 onward | Append-only groups of TXN2, names, immutable REC1 frames, zero or more 4096-byte PAG2 pages and a 384-byte END2 seal |
+
+All files require bits 1, 2 and 4 for typed rows, pages and the commit graph. Additional required bits describe retention (8), agent memory (16) and packed pages (32). Unknown bits and inconsistent retention floors fail closed.
+
+| Layout | Plain | With retention | Memory | Memory with retention |
+| --- | ---: | ---: | ---: | ---: |
+| Original format 2 | 7 | 15 | 23 | 31 |
+| Packed, default for new files | 39 | 47 | 55 | 63 |
+
+`status DB` exposes `required_features`. Appending, recovery, repair and a dump/load round trip preserve the layout of an existing format 2 file. `compact DB --output NEW_DB` selects the packed layout in a separate file. An older reader that lacks bit 32 support rejects that result. [The compatibility test](../tests/test_layout.py) uses a reference digest from v0.4.0 for a deterministic 3,400-revision history.
 
 Each SUP2 stores the header CRC, generation, end offset, seal CRC, 32 reserved zero bytes and its CRC. Both generation-zero slots refer to the end of the initial region and use the header CRC as their seal CRC. Generation `g` is published at `4096 * (1 + g % 2)`. Offsets are physical within this file, never sidecar offsets. Standard pointers carry an eight-byte offset and a four-byte target CRC. Zero means absent. The catalog reserves address 1 for an empty read view.
 
@@ -26,9 +35,9 @@ Feature bit 16 reserves two key prefixes. [Vectors](memory.md) are kind 4 with e
 
 ## Persistent trees and open cost
 
-Each PAG2 page contains magic, its own offset, level, a reserved zero, a u16 count, a directory of `count + 1` u16 offsets, sorted entries, zero padding and a CRC. Entries are a link followed by a nonempty UTF-8 key. Internal keys are inclusive child maxima. Leaves point to rows or catalog entries. Decoding validates the directory before indexing, enforces descending child offsets, limits height to 16, and checks both CRC and parent tag. The encoder uses Blood's refined `PageOffset` type. A grouped update copies touched paths, sharing untouched children. Sparse deletion may leave a partially occupied page. There is no freelist.
+Each PAG2 page contains magic, its own offset, level, a reserved zero, a u16 count, a directory of `count + 1` u16 offsets, sorted entries, zero padding and a CRC. Entries are a link followed by a nonempty UTF-8 key. Internal keys are inclusive child maxima. Leaves point to rows or catalog entries. Decoding validates the directory before indexing, enforces descending child offsets, limits height to 16, and checks both CRC and parent tag. The encoder uses Blood's refined `PageOffset` type. A grouped update copies touched paths, sharing untouched children. Each entry consumes 14 bytes plus its key length from a 4,074-byte budget. Original pages fill greedily. With bit 32, when a split is needed and the remaining entries occupy less than 1.5 pages, the encoder moves trailing entries to the next page while at least half the remaining bytes (rounded down) stay on the first. Packing affects byte-for-byte replay, so the bit is mandatory for this policy. Sparse deletion may leave a partially occupied page. There is no freelist.
 
-The primary tree keeps tombstones for history. A bounded overlay of at most 512 frames, 256 KiB of frame bytes and 64 commits avoids writing a path per tiny edit. The next edit that crosses any cap folds the entire overlay into a new root. A declared scalar index forces a fold on each edit. The optional secondary tree stores a hash plus ID and always checks the candidate's actual scalar. Strings use decoded equality, numbers use their validated lexeme. Absent and nonscalar fields are omitted. Each branch inherits its selected commit's declaration.
+The primary tree keeps tombstones for history. A bounded overlay holds up to 512 frames, 512 KiB of frame bytes and 512 commits in a packed file. The original layout allows 512 frames, 256 KiB and 64 commits. To open a longer overlay the reader fetches a bounded window just before its tip and follows validated parent pointers. Interleaved groups outside the window are read separately. The next edit that crosses any cap folds the entire overlay into a new root. A declared scalar index forces a fold on each edit. The optional secondary tree stores a hash plus ID and always checks the candidate's actual scalar. Strings use decoded equality, numbers use their validated lexeme. Absent and nonscalar fields are omitted. Each branch inherits its selected commit's declaration.
 
 END2 binds generation, revision, offsets, row and overlay sizes, prior seal CRC, logical and page-run CRCs, pointers to tip, parents and three roots, active branch and field names, padding and a final CRC. A data commit's tip is its own seal. For a scoped write the source string names the alternate branch and the tip slot retains the active view (1 for an empty active view). Its new seal shadows the alternate's older catalog entry until another publication materializes that pointer. This avoids cyclic checksumming and a global branch switch. Other commands point at the existing commit. The active branch is implicit. The catalog indexes inactive branches and snapshots separately. Pinning a snapshot copies only a bounded catalog path and one seal, with no row copies or overlay flush. Work is independent of document count and logarithmic in reference count, with a fixed maximum tree height. Names are 1–96 UTF-8 bytes with NUL, CR, LF and colon excluded. Creation never replaces another reference. Empty snapshots point to revision zero.
 

@@ -74,8 +74,8 @@ class BranchTests(StoreCase):
     def test_sequential_log_tail_limits(self):
         queries = [dict(op="put", id=f"p-{i}", text="t") for i in range(200)]
         self.call("--durability", "buffered", "batch", self.db, data=lines(queries))
-        self.assertLessEqual(self.result("status")["tail_rows"], 64)
-        self.raw("put", "big", "--type", "bytes", "--stdin", data=bytes(262145))
+        self.assertEqual(self.result("status")["tail_rows"], 200)
+        self.raw("put", "big", "--type", "bytes", "--stdin", data=bytes(524289))
         self.assertEqual(self.result("status")["tail_bytes"], 0)
         self.assertEqual(self.result("verify")["latest_rev"], 201)
 

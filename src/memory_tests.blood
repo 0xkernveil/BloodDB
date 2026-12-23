@@ -27,8 +27,8 @@ test "edge segments round trip, and reserved namespaces only exist in memory fil
     assert key == "@edge/a%2Fb/mentions %252F/λ%2525"
     let edge = parse_edge(key)?
     assert edge.source == "a/b" && edge.relation == "mentions %2F" && edge.target == "λ%25"
-    let plain = initial_at([0u8; 16], 0, false)?
-    let memory = initial_at([0u8; 16], 0, true)?
+    let plain = initial_at([0u8; 16], 0, false, true)?
+    let memory = initial_at([0u8; 16], 0, true, true)?
     assert !memory_flag(plain) && memory_flag(memory)
     assert header_tag(plain)? != header_tag(memory)?
 }

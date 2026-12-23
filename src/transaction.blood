@@ -175,7 +175,11 @@ priv fn prepare_data(fd: std.os.Fd, db: Database, tx: Tx, mut s: State, mut run:
     }
     let n = old.pending + tx.count
     let size = old.pending_bytes + tx.data.len()
-    if s.op == EDIT && s.field.is_empty() && n <= TAIL_ROWS && size <= TAIL_BYTES && old.pending_tx < TAIL_TX {
+    // Publication layout is part of the archive contract. An old file
+    // must keep its original folding thresholds even on a new writer.
+    let max_size = if db.packed { TAIL_BYTES } else { ORIGINAL_TAIL_BYTES }
+    let max_tx = if db.packed { TAIL_TX } else { ORIGINAL_TAIL_TX }
+    if s.op == EDIT && s.field.is_empty() && n <= TAIL_ROWS && size <= max_size && old.pending_tx < max_tx {
         s.pending = n
         s.pending_bytes = size
         s.pending_tx = old.pending_tx + 1
@@ -200,6 +204,7 @@ priv fn prepare(fd: std.os.Fd, db: Database, tx: Tx) -> Publication
         logical: std.hash.crc32c_from(std.hash.crc32c(header), tx.data), active: db.current.active.clone()
     }
     let run = pages(s.limit)
+    run.balanced = db.packed
     if is_commit(s.op) { prepare_data(fd, db, tx, mut s, mut run)? }
     else {
         if tx.count != 0 { fail err("ERR_INVALID_ARG") }
