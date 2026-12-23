@@ -2,9 +2,10 @@
 
 A checkout-local ES module with TypeScript declarations. Requires Node 22+ and the BloodDB build for your chosen backend. The module uses Node built-ins and the [shared WASM host](../wasm/volume.mjs). No npm install is needed. The package is private and no registry release is implied.
 
-From the repository root, run `make build` for the file-backed CLI, `make wasm` for the in-memory volume or `make test-node` for both builds and their shared tests. See [embedding](../../docs/embedding.md) for the WASM compiler requirements.
+From the repository root, run `make build` for the file-backed CLI, `make wasm` for the in-memory volume or `make test-node` for both builds and their shared tests. With TypeScript installed, run `make test-node-types` to check the declarations without DOM types. See [embedding](../../docs/embedding.md) for the WASM compiler requirements.
 
 ```js
+import assert from "node:assert/strict";
 import {openCli, openWasm} from "./bindings/node/blooddb.mjs";
 
 const db = await openWasm();
@@ -20,11 +21,13 @@ db.branch("agent", {snapshot: "before"});
 db.put("guide", {status: "draft", owner: "Sam"}, {branch: "agent", ifHead: base.commit});
 db.put("guide", {status: "ready", owner: "Jo"}, {branch: "main", ifHead: base.commit});
 
-console.log(db.diff("main", "agent", {values: true}));
-const proposal = db.previewMerge("agent", {branch: "main", jsonFields: true});
-if (!proposal.conflicts.length) {
+const delta = db.diff("main", "agent", {values: true});
+const review = db.previewMerge("agent", {branch: "main", jsonFields: true});
+assert(delta.from === review.ours && delta.to === review.theirs, "Heads changed. Repeat the review.");
+console.log(delta, review);
+if (!review.conflicts.length) {
   // Review the diff before approving real edits.
-  db.merge("agent", {branch: "main", jsonFields: true, ifHead: proposal.ours, ifSource: proposal.theirs});
+  db.merge("agent", {branch: "main", jsonFields: true, ifHead: review.ours, ifSource: review.theirs});
 }
 console.log(db.get("guide").doc, db.search("guide").hits, db.edges("guide"), db.verify());
 ```

@@ -141,8 +141,11 @@ export interface WasmDatabase extends Database {
 }
 export interface CliDatabase extends Database { readonly backend: "cli" }
 export function fromVolume(volume: Volume): WasmDatabase;
+// A compiled module is opaque on hosts without ambient WebAssembly typings.
+type CompiledModule = typeof globalThis extends { WebAssembly: { Module: { prototype: infer M } } }
+  ? M & object : object;
 export function openWasm(options?: {
-  module?: WebAssembly.Module | ArrayBuffer | Uint8Array;
+  module?: CompiledModule | ArrayBuffer | Uint8Array;
   image?: Uint8Array;
 }): Promise<WasmDatabase>;
 export function openCli(path: string, options?: {

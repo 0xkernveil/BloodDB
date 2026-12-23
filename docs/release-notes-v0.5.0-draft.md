@@ -23,6 +23,10 @@ Checked on macOS 26.6.2 arm64, APFS, with Blood `0.0.19 (#54f5e63e, store vintag
 | `make sanitize` | 90 Python tests passed with each diagnostic CLI. The native MCP library is a separate build. Blood 0.0.19 limits UBSan instrumentation to C and Objective-C sources. |
 | Linux and workflows | Both release archives matched the published sums. CLI, shared and static libraries and C clients cross-linked as x86_64 and ARM64 ELF. Both workflow files passed `actionlint` 1.7.12. |
 
+### Review follow-up
+
+After the initial checks above, `make test-all` passed again on macOS arm64 with 96 Python tests and 14 Node SDK tests. The 21 MCP tests passed separately on Python 3.9.6 and 3.14.5. They cover lossless number handling on both backends and negotiation away from MCP 2025-03-26. The Node tests exercise a source write between diff and preview on CLI and WASM. `make test-node-types` passed with TypeScript 6.0.3 and only the ES2022 library.
+
 ## Before publishing
 
 1. Confirm the three hosted CI results, including actual Linux execution. Cross-linking alone cannot validate runtime locking, file sync or crash recovery.

@@ -66,7 +66,7 @@ Every number below is measured on an Apple M4 (16 GiB RAM, macOS arm64, APFS) wi
 | **Exact `10,000 × 768d` vector search** *(CLI)* | **14.08 ms** p95 (`3.11 MiB` RAM) | Zero approximations; `2.39 × 10⁻⁸` max delta vs Python `f64` |
 | **Isolated SIMD cosine kernel** | **1.61 ms** p95 | Pure Blood `f32×4` SIMD + `f64` reduction, zero C vector deps |
 | **Snapshot on 1 GiB DB** | **4.5 KiB** overhead | O(1) reference pin — zero row copies |
-| **Versioned history stream** *(100k edits)* | **248k rows/s** *(v0.1 append)* / **0.88 s** *(v0.4.1 durable 10k-row batches)* | Beats Python SQLite JSONB (`1.17 s` buffered) & matches C SQLite (`0.43 s`) with built-in full history |
+| **Versioned history stream** *(100k edits)* | **248k rows/s** *(v0.1 append)* / **0.88 s** *(v0.4.1 durable 10k-row batches)* | [BloodDB with built-in history](benchmarks/results/v041.md) took about twice as long as [C SQLite with an indexed history table](benchmarks/results/native_summary.md) (`0.43 s`). Python SQLite JSONB took `1.17 s`. Both SQLite runs used `synchronous=OFF`. |
 | **Compaction** *(100k single-row commits)* | **192 MiB → 89 MiB** *(full history)* / **18 MiB** *(`--keep-last 10000`)* | Rebuilds packed 4 KiB CoW pages cleanly in `1.3–2.1 s` |
 | **External runtime dependencies** | **0** *(only `libSystem`)* | Single native binary — no JVM, Node, .NET, Python, or daemon |
 

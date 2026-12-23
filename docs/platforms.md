@@ -22,6 +22,8 @@ sh scripts/bootstrap.sh --print linux-arm64
 
 `make bootstrap` selects the local host with `uname -sm`. It checks the installer, [SHA256SUMS.txt](https://github.com/anomalyco/blood/releases/download/v0.0.19/SHA256SUMS.txt), the selected archive against both the manifest and a local pin, then the installed compiler before running `--version`. The binary pins were measured on the `blood` files extracted from the verified archives. Cached downloads in `build/` are rechecked. If one fails, investigate and remove the bad cached file before trying again. Keep the checkout and toolchain directory private to trusted users.
 
+For a clean reinstall, run `rm -rf build/toolchain && make bootstrap` from the checkout root. This deletes the local toolchain and rechecks the cached downloads.
+
 ## Run locally
 
 On Apple Silicon, install Xcode Command Line Tools first. For WASM, use `brew install llvm@22 lld@22`. The build looks under `/opt/homebrew/opt` by default.

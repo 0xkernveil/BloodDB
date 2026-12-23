@@ -5,8 +5,34 @@ import json
 import re
 
 
+class NegativeZero(int):
+    """Keep JSON -0 distinct from 0, including in integer arguments."""
+
+
+class NumberToken:
+    """A validated fraction or exponent supplied only by the JSON decoder."""
+
+    __slots__ = ("token",)
+
+    def __init__(self, token):
+        self.token = token
+
+
+_json = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
 def encode(value):
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    # The standard encoder would round decimals. Only decoder tokens bypass
+    # its scalar escaping, including on the way back in structuredContent.
+    if isinstance(value, NumberToken):
+        return value.token
+    if isinstance(value, NegativeZero):
+        return "-0"
+    if isinstance(value, dict):
+        return "{" + ",".join(_json.encode(k) + ":" + encode(v) for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(map(encode, value)) + "]"
+    return _json.encode(value)
 
 
 def obj(properties, *required):
@@ -115,8 +141,8 @@ def validate(value, schema, at="arguments"):
         return validate(value, choices[0] if isinstance(value, str) else choices[1], at)
 
     kind = schema["type"]
-    types = {"object": (dict,), "array": (list,), "number": (int, float),
-             "integer": (int,), "string": (str,), "boolean": (bool,)}
+    types = {"object": (dict,), "array": (list,), "number": (int, NegativeZero, NumberToken),
+             "integer": (int, NegativeZero), "string": (str,), "boolean": (bool,)}
     if type(value) not in types[kind]:
         raise InvalidInput(f"{at}: expected {kind}")
     if kind == "object" and "properties" in schema:

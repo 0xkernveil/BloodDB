@@ -13,14 +13,14 @@ import sys
 import tempfile
 import time
 
-from blooddb_tools import InvalidInput, catalog, command, encode, validate
+from blooddb_tools import InvalidInput, NegativeZero, NumberToken, catalog, command, encode, validate
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bindings/python"))
 from blooddb import BloodDBError, Database, ResponseTooLarge  # noqa: E402
 
 MODERN = "2026-07-28"
-LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+LEGACY = ("2025-11-25", "2025-06-18", "2024-11-05")
 NS = "io.modelcontextprotocol/"
 INFO = {"name": "blooddb", "version": "0.5.0-dev"}
 CAPABILITIES = {"tools": {}}
@@ -36,17 +36,31 @@ def unique_object(pairs):
     return result
 
 
+def check_length(token):
+    if len(token) > 128:
+        raise ValueError("JSON number exceeds 128 characters")
+
+
+def bounded_int(token):
+    check_length(token)
+    return NegativeZero() if token == "-0" else int(token)
+
+
 def finite_number(token):
+    check_length(token)
     number = float(token)
     if not math.isfinite(number):
         raise ValueError("Non-finite number")
-    return number
+    if number == 0 and any(c in "123456789" for c in token.lower().partition("e")[0]):
+        raise ValueError("JSON number underflow")
+    # Use binary64 only for validation. Blood compares the original spelling.
+    return NumberToken(token)
 
 
 def decode(raw):
     # Reject ambiguous objects, invalid UTF-8 and non-JSON numeric extensions.
     return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
-                      parse_float=finite_number, parse_constant=finite_number)
+                      parse_int=bounded_int, parse_float=finite_number, parse_constant=finite_number)
 
 
 def database_path(root, filename, pinned):
@@ -194,7 +208,7 @@ class Server:
             if not isinstance(args, dict):
                 raise RPCError(-32602, "Expected an arguments object")
             result = self.call(name, args)
-            if not modern and self.legacy in ("2024-11-05", "2025-03-26"):
+            if not modern and self.legacy == "2024-11-05":
                 result.pop("structuredContent")
         else:
             raise RPCError(-32601, "Method not found")
@@ -221,7 +235,7 @@ class Server:
                 raise RPCError(-32600, "Invalid request")
             if "id" not in request:
                 return None  # Notifications cannot trigger writes.
-            if type(request["id"]) not in (str, int):
+            if type(request["id"]) not in (str, int, NegativeZero):
                 raise RPCError(-32600, "Invalid request id")
             response["id"] = request["id"]
             params = request.get("params", {})

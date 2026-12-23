@@ -33,6 +33,7 @@ If `blooddb_status` is available, use the configured server within the user's ap
 Use the [local ESM SDK](../../bindings/node/README.md) with Node 22+. `make build` provides the file backend. `make wasm` provides the ephemeral in-memory backend. Calls are synchronous once opened. This example starts a disposable WASM volume and stops before applying the review.
 
 ```js
+import assert from "node:assert/strict";
 import {openCli, openWasm} from "./bindings/node/blooddb.mjs";
 
 const db = await openWasm();
@@ -47,6 +48,7 @@ db.batchAtomic([
 ], {branch: "agent-1", ifHead: fork.commit});
 const delta = db.diff("main", "agent-1", {values: true});
 const review = db.previewMerge("agent-1", {branch: "main", jsonFields: true});
+assert(delta.from === review.ours && delta.to === review.theirs, "Heads changed. Repeat the review.");
 console.log(delta, review, db.verify());
 ```
 

@@ -65,6 +65,23 @@ for (const backend of ["cli", "wasm"]) {
     assert.ok(db.verify().ok);
   });
 
+  test(backend + " / a source write between diff and preview invalidates review", async t => {
+    const db = await fresh(t);
+    const fork = db.branch("agent");
+    db.put("task", "reviewed", {branch: "agent", ifHead: fork.commit});
+    const delta = db.diff("main", "agent", {values: true});
+    db.put("task", "unseen", {branch: "agent", ifHead: delta.to});
+    const review = db.previewMerge("agent", {branch: "main", jsonFields: true});
+    assert.deepEqual(review.conflicts, []);
+    assert.equal(delta.from, review.ours);
+    assert.notEqual(delta.to, review.theirs);
+    assert.throws(() => {
+      assert(delta.from === review.ours && delta.to === review.theirs, "Heads changed. Repeat the review.");
+      db.merge("agent", {branch: "main", jsonFields: true, ifHead: review.ours, ifSource: review.theirs});
+    }, /Heads changed/);
+    assert.equal(db.status().commit, delta.from);
+  });
+
   test(backend + " / exact bytes, multiline text, JSONL and command input", async t => {
     const db = await fresh(t);
     const text = "\ufeffHello, Мир\r\n🧬\0";

@@ -1,4 +1,4 @@
-// Compile with tsc --strict --noEmit --module NodeNext --target ES2022 tests/node_sdk.types.mts
+// make test-node-types uses only the ES2022 standard library.
 import {openCli, openWasm, type Database, type Edit, type Row} from "../bindings/node/blooddb.mjs";
 
 function exercise(db: Database) {
@@ -12,8 +12,10 @@ function exercise(db: Database) {
   const result: Row = db.get("guide", {branch: "agent"});
   if (result.type === "bytes") result.base64.toLowerCase();
   if (result.type === "text") result.text.toLowerCase();
-  const review = db.previewMerge("agent", {jsonFields: true});
-  if (!review.conflicts.length) db.merge("agent", {ifHead: review.ours, ifSource: review.theirs, jsonFields: true});
+  const delta = db.diff("main", "agent", {values: true});
+  const review = db.previewMerge("agent", {branch: "main", jsonFields: true});
+  if (delta.from !== review.ours || delta.to !== review.theirs) throw new Error("Repeat review");
+  if (!review.conflicts.length) db.merge("agent", {branch: "main", ifHead: review.ours, ifSource: review.theirs, jsonFields: true});
   // @ts-expect-error Cannot combine read views.
   db.get("guide", {branch: "main", snapshot: "before"});
   // @ts-expect-error Both reviewed heads are required.
@@ -24,6 +26,10 @@ function exercise(db: Database) {
 
 const file = openCli("example.bdb");
 const memory = await openWasm();
+await openWasm({module: new Uint8Array(8)});
+await openWasm({module: new ArrayBuffer(8)});
+// @ts-expect-error A path string is neither a compiled module nor bytes.
+await openWasm({module: "blooddb.wasm"});
 const copy = await openWasm({image: memory.image()});
 exercise(file);
 exercise(copy);

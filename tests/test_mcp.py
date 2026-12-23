@@ -149,6 +149,22 @@ class Protocol(StdioCase):
         self.call("put", id="a", text="safe\n--file")
         self.assertEqual(self.call("get", id="a")["text"], "safe\n--file")
 
+    def test_march_batch_protocol_negotiates_supported_version_without_writes(self):
+        self.start("--db", self.db, initialize=False)
+        self.assertEqual(self.initialize("2025-03-26"), "2025-11-25")
+        batch = [{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                  "params": {"name": "blooddb_init"}},
+                 {"jsonrpc": "2.0", "id": 3, "method": "ping"}]
+        reply = self.read(line(batch))
+        self.assertEqual((reply["id"], reply["error"]["code"]), (None, -32600))
+        self.assertFalse(self.db.exists())
+        self.assertEqual(self.rpc("ping"), {})
+
+    def test_june_protocol_accepts_single_requests(self):
+        self.start("--db", self.db, initialize=False)
+        self.assertEqual(self.initialize("2025-06-18"), "2025-06-18")
+        self.assertEqual(self.call("init"), {"latest_rev": 0})
+
     def test_auto_fallback_and_legacy_text_reply(self):
         self.start("--db", self.db, "--library", self.root / "missing", initialize=False)
         self.assertEqual(self.initialize("2024-11-05"), "2024-11-05")
@@ -243,6 +259,45 @@ class Workflows(StdioCase):
         super().setUp()
         self.start("--db", self.db, "--backend", "cli")
         self.call("init", memory=True)
+
+    def number_call(self, tool, args, token):
+        # Construct the wire token directly: json.dumps(float("1e-400")) loses it.
+        self.serial += 1
+        request = {"jsonrpc": "2.0", "id": self.serial, "method": "tools/call",
+                   "params": {"name": "blooddb_" + tool, "arguments": args}}
+        return self.read(line(request).replace(b'"TOKEN"', token))
+
+    def test_invalid_numbers_never_reach_a_write(self):
+        before = self.db.read_bytes()
+        doc = {"nested": [{"n": "TOKEN"}]}
+        calls = [
+            ("put", {"id": "a", "doc": doc}),
+            ("batch_atomic", {"edits": [{"op": "put", "id": "first", "text": "safe"},
+                                        {"op": "put", "id": "a", "doc": doc}]}),
+            ("edge_put", {"from": "a", "relation": "link", "to": "b", "doc": doc}),
+            ("vector_put", {"id": "a", "vector": [1, "TOKEN"]}),
+        ]
+        for token in (b"1e-400", b"-0.01E-399", b"1e309", b"NaN", b"-Infinity",
+                      b"9" * 129, b"9" * 4500, b"-" + b"1" * 128, b"1." + b"0" * 127):
+            for tool, args in calls:
+                with self.subTest(tool=tool, token=token[:12], size=len(token)):
+                    reply = self.number_call(tool, args, token)
+                    self.assertEqual((reply["id"], reply["error"]["code"]), (None, -32700))
+        self.assertEqual(before, self.db.read_bytes())
+        self.assertEqual(self.call("verify")["latest_rev"], 0)
+
+    def test_number_boundaries_and_lossless_round_trip(self):
+        # A transport integer can be wider than a signed document integer.
+        ident = 10 ** 127
+        self.assertEqual(self.read(line({"jsonrpc": "2.0", "id": ident, "method": "ping"}))["id"], ident)
+        numbers = b"[-0,0e-400,5e-324,9223372036854775807,1.23456789012345678900,1." + b"0" * 126 + b"]"
+        reply = self.number_call("put", {"id": "a", "doc": {"n": "TOKEN"}}, numbers)
+        self.assertFalse(reply["result"]["isError"], reply)
+        raw = subprocess.check_output([CLI, "get", self.db, "a", "--raw"])
+        self.assertEqual(raw, b'{"n":' + numbers + b'}')
+        result = self.rpc("tools/call", {"name": "blooddb_get", "arguments": {"id": "a"}})
+        self.assertIn(numbers.decode(), result["content"][0]["text"])
+        self.assertEqual(result["structuredContent"]["doc"]["n"], json.loads(numbers))
 
     def test_branch_review_guarded_merge_and_rollback(self):
         first = {"state": "open", "owner": "Jo"}
