@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import struct
 import tempfile
+from threading import Barrier
 
 from blooddb import BloodDBError, Database, ResponseTooLarge
 
@@ -54,8 +55,57 @@ def smoke(path):
     assert db.result("verify")["latest_rev"] == 5
 
 
+def compete(path):
+    """The contenders share a reviewed head and have no automatic retry."""
+    db = Database(path, buffered=True)
+    db.result("init", "--memory")
+    db.put("task", {"version": 0})
+    db.result("snapshot", "create", "base")
+    db.result("branch", "create", "agent")
+    n = 8
+    gate = Barrier(n, timeout=15)
+
+    def publish(worker, head):
+        client = Database(path, buffered=True)
+        gate.wait()
+        try:
+            client.batch([
+                {"op": "put", "id": "task", "doc": {"worker": worker, "parent": head}},
+                {"op": "vector", "id": "task", "vector": [1, worker]},
+                {"op": "edge", "from": "task", "relation": "assigned", "to": "agent",
+                 "doc": {"worker": worker, "parent": head}},
+            ], "--branch", "agent", "--if-head", head)
+            return worker
+        except BloodDBError as exc:
+            # One writer can be busy, or have finished before we got its lock.
+            assert (exc.status, exc.code) in {(1, "ERR_IO"), (5, "ERR_HEAD_CHANGED")}
+            return None
+
+    with ThreadPoolExecutor(max_workers=n) as pool:
+        for tick in range(1, 21):
+            head = next(b["commit"] for b in db.result("branch", "list")["branches"] if b["name"] == "agent")
+            futures = [pool.submit(publish, worker, head) for worker in range(n)]
+            worker, = [r for f in futures if (r := f.result()) is not None]
+            view = ("--branch", "agent")
+            assert json.loads(db.get("task", *view)) == {"worker": worker, "parent": head}
+            assert db.execute("vector", "get", "task", "--raw", *view) == struct.pack("<ff", 1, worker)
+            edge, = db.edges("task", *view)
+            assert edge["properties"] == {"worker": worker, "parent": head}
+            assert db.result("verify")["latest_rev"] == 1 + 3 * tick
+    assert db.result("status")["commit"] == 1
+    assert db.get("task") == db.get("task", "--snapshot", "base")
+    # Once there is no contention an obsolete precondition must still fail.
+    try:
+        db.put("task", "stale", "--branch", "agent", "--if-head", head)
+    except BloodDBError as exc:
+        assert (exc.status, exc.code) == (5, "ERR_HEAD_CHANGED")
+    else:
+        raise AssertionError("an obsolete head was accepted")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(smoke, [Path(root) / f"demo {i}.bdb" for i in range(8)]))
-    print("PASS ctypes, 8 independent files on 4 threads")
+        compete(Path(root) / "contended.bdb")
+    print("PASS ctypes, 8 independent files, 20 guarded rounds of 8 writers on one branch")
