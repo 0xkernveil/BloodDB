@@ -247,7 +247,8 @@ priv fn decode_state(b: [u8], addr: Link) -> State fails { Error } {
         s.rows > s.limit || s.limit > addr.at || (addr.at - s.limit) % PAGE != 0 ||
         s.limit - s.rows > MAX_BATCH || s.count > MAX_ROWS || s.count > s.latest ||
         s.pending > TAIL_ROWS || s.pending_bytes > TAIL_BYTES || s.pending_tx > TAIL_TX ||
-        !valid_link(s.parent, s.start) || !valid_link(s.other, s.start) || !valid_link(s.tip, s.start) ||
+        !valid_link(s.parent, s.start) || !valid_link(s.other, s.start) || (!valid_link(s.tip, s.start) &&
+        !(is_commit(s.op) && s.tip.at == 1 && s.tip.tag == 0)) ||
         !valid_link(s.root, addr.at) || !valid_link(s.refs, addr.at) || !valid_link(s.scalar, addr.at) {
         fail err("ERR_CORRUPT")
     }

@@ -1,0 +1,133 @@
+namespace blooddb
+
+/// The commit ID is its publication generation. Metadata consumes a
+/// generation but has no addressable commit, and consumes no revision.
+priv fn commit_number(s: str) -> u64 fails { Error } {
+    if s == "0" { return 0 }
+    parse_rev(s)?
+}
+
+priv fn by_generation(fd: std.os.Fd, db: Database, id: u64) -> Link
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if id == 0 { return Link {} }
+    let gen = db.slot.gen
+    let end = db.slot.end
+    let tag = db.slot.tag
+    while gen >= id {
+        let point = Link { at: end - FOOT, tag }
+        let s = state_at(fd, point, end)?
+        if s.gen != gen { fail err("ERR_CORRUPT") }
+        if gen == id {
+            if is_commit(s.op) { return point }
+            break
+        }
+        gen -= 1
+        end = s.start
+        tag = s.prev_tag
+    }
+    fail err("ERR_NOT_FOUND")
+}
+
+priv fn endpoint(fd: std.os.Fd, db: Database, label: str) -> Link
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if label == "@" { return db.view.point }
+    if std.text.starts_with(label, "snapshot:") {
+        let name = std.text.strip_prefix(label, "snapshot:") ?? ""
+        return lookup_ref(fd, db, "s/$name")?
+    }
+    if std.text.starts_with(label, "commit:") {
+        let id = std.text.strip_prefix(label, "commit:") ?? ""
+        return by_generation(fd, db, commit_number(id)?)?
+    }
+    let name = std.text.strip_prefix(label, "branch:") ?? label.clone()
+    lookup_ref(fd, db, "b/$name")?
+}
+
+@derive(Copy)
+priv struct Mark { link: Link, mask: u8 }
+
+/// Offsets are topologically ordered, including the second parent. The
+/// frontier can discard a commit as soon as its last child was processed.
+priv struct Frontier {
+    queue: std.BinaryHeap<u64>
+    pending: Map<u64, Mark>
+}
+
+priv fn frontier() -> Frontier { Frontier { queue: std.BinaryHeap.new(), pending: Map.new() } }
+
+priv fn schedule(mut walk: Frontier, link: Link, mask: u8) fails { Error } {
+    if link.at == 0 { return }
+    if walk.pending.get_cloned(link.at) is .Some(old) {
+        if old.link.tag != link.tag { fail err("ERR_CORRUPT") }
+        walk.pending.insert(link.at, Mark { link, mask: old.mask | mask })
+    } else {
+        walk.queue.push(link.at)
+        walk.pending.insert(link.at, Mark { link, mask })
+    }
+}
+
+priv fn take_mark(mut walk: Frontier) -> Mark fails { Error } {
+    let .Some(at) = walk.queue.pop() else { fail err("ERR_INTERNAL") }
+    let .Some(mark) = walk.pending.remove(at) else { fail err("ERR_INTERNAL") }
+    mark
+}
+
+priv fn log_history(fd: std.os.Fd, db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let max = std.u64.MAX
+    let point = db.view.point
+    let selected = false
+    let i: u64 = 2
+    while i < a.len {
+        if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
+        if a[i] == "--limit" { max = parse_rev(a[i + 1])? }
+        else if !selected && (a[i] == "--branch" || a[i] == "--snapshot") {
+            let key = if a[i] == "--branch" { "b/${a[i + 1]}" } else { "s/${a[i + 1]}" }
+            point = lookup_ref(fd, db, key)?
+            selected = true
+        } else { fail err("ERR_INVALID_ARG") }
+        i += 2
+    }
+    let walk = frontier()
+    schedule(mut walk, point, 1)?
+    while !walk.queue.is_empty() && max != 0 {
+        let mark = take_mark(mut walk)?
+        let s = commit_at(fd, mark.link, db.slot.end)?
+        let p = commit_at(fd, s.parent, s.start)?.gen
+        let q = commit_at(fd, s.other, s.start)?.gen
+        let parents = if q > 0 { "[$p,$q]" } else if p > 0 { "[$p]" } else { "[]" }
+        let op = if s.op == MERGE { "merge" } else if s.op == DECLARE { "index" } else { "edit" }
+        out("{\"commit\":${s.gen},\"parents\":$parents,\"op\":\"$op\",\"rev\":${s.latest},\"changes\":${s.count}}")?
+        schedule(mut walk, s.parent, 1)?
+        schedule(mut walk, s.other, 1)?
+        max -= 1
+    }
+}
+
+/// A merge materializes the accepted source values on the first-parent
+/// path. Collect candidates from the two paths back to their common prefix.
+/// This avoids a full-tree scan when branches differ by a few keys.
+priv fn candidate_keys(fd: std.os.Fd, db: Database, a: Link, b: Link, starts: str)
+    -> Vec<str> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let seen: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
+    let left = a
+    let right = b
+    let w = window()
+    while left.at != right.at {
+        let newer = if left.at > right.at { left } else { right }
+        let s = commit_at(fd, newer, db.slot.end)?
+        let at = s.rows
+        for i in 0..s.count {
+            let row = read_value(fd, mut w, at, s.limit, true, true)?
+            if row.h.rev != s.latest - s.count + i + 1 { fail err("ERR_CORRUPT") }
+            if std.text.starts_with(row.id, starts) { seen.insert(move row.id, true) }
+            at += row.h.size
+        }
+        if at != s.limit { fail err("ERR_CORRUPT") }
+        if left.at > right.at { left = s.parent } else { right = s.parent }
+    }
+    if left.tag != right.tag { fail err("ERR_CORRUPT") }
+    let keys = seen.keys()
+    keys.sort()
+    keys
+}

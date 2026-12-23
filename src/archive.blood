@@ -77,7 +77,7 @@ priv fn unpack(src: std.os.Fd, end: u64, fd: std.os.Fd, mut db: Database)
     let pos = ARCHIVE_START
     while pos < end {
         if !read_tx(src, pos, end, mut b)? { fail err("ERR_CORRUPT") }
-        let tx = replay_tx(fd, db, b)?
+        let tx = replay_tx(fd, mut db, b)?
         commit_tx(fd, mut db, tx)?
         pos += b.len()
     }

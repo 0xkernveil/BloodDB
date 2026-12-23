@@ -1,0 +1,79 @@
+namespace blooddb
+
+/// The row is a slice descriptor into the caller-owned window. Deletion
+/// and never-present are equal when comparing the visible state.
+priv struct Cell { row: Option<Row> = .None }
+
+priv fn read_cell(fd: std.os.Fd, v: View, key: str, mut cache: Window, mut w: Window)
+    -> Cell needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let point = find_link(fd, v, key, mut cache)?
+    if point.at == 0 { return Cell {} }
+    let row = read_link(fd, mut w, point, v.point.at, key, v.state.latest, true)?
+    if row.h.deleted { return Cell {} }
+    Cell { row: .Some(move row) }
+}
+
+priv fn equal_cell(a: Cell, x: Window, b: Cell, y: Window) -> bool {
+    if a.row is .Some(left) {
+        let .Some(right) = b.row else { return false }
+        return left.h.kind == right.h.kind && payload(x, left).eq(payload(y, right))
+    }
+    b.row.is_none()
+}
+
+priv fn kind_name(kind: u8) -> str {
+    match kind { 1 => "json", 3 => "text", 4 => "bytes", _ => "delete" }
+}
+
+priv fn cell_summary(c: Cell) -> str {
+    let .Some(row) = c.row else { return "null" }
+    "{\"rev\":${row.h.rev},\"type\":\"${kind_name(row.h.kind)}\"}"
+}
+
+priv fn describe_cell(mut b: std.bytes.Bytes, c: Cell, w: Window, values: bool) fails { Error } {
+    if values && c.row is .Some(row) { row_json(mut b, w, row, false, false, .None, true)? }
+    else { b.push_str(cell_summary(c)) }
+}
+
+priv fn diff_views(fd: std.os.Fd, db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let names: Vec<str> = []
+    let starts = ""
+    let values = false
+    let i: u64 = 2
+    while i < a.len {
+        if a[i] == "--prefix" && i + 1 < a.len { starts = a[i + 1].clone(); i += 2 }
+        else if a[i] == "--values" { values = true; i += 1 }
+        else if !std.text.starts_with(a[i], "--") { names.push(a[i].clone()); i += 1 }
+        else { fail err("ERR_INVALID_ARG") }
+    }
+    if names.len() < 1 || names.len() > 2 { fail err("ERR_INVALID_ARG") }
+    let from = if names.len() == 1 { db.view.point } else { endpoint(fd, db, names[0])? }
+    let to = endpoint(fd, db, names[names.len() - 1])?
+    let left = load_view(fd, from, db.slot.end, db.seed)?
+    let right = load_view(fd, to, db.slot.end, db.seed)?
+    let keys = candidate_keys(fd, db, from, to, starts)?
+    let ca = window()
+    let cb = window()
+    let x = window()
+    let y = window()
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"from\":${left.state.gen},\"to\":${right.state.gen},\"changes\":[")
+    let count: u64 = 0
+    for key in keys {
+        let before = read_cell(fd, left, key, mut ca, mut x)?
+        let after = read_cell(fd, right, key, mut cb, mut y)?
+        if equal_cell(before, x, after, y) { continue }
+        let change = if before.row.is_none() { "added" } else if after.row.is_none() { "removed" } else { "modified" }
+        if count > 0 { b.push_byte(',') }
+        b.push_str("{\"id\":${std.json.encode(key)},\"change\":\"$change\",\"before\":")
+        describe_cell(mut b, before, x, values)?
+        b.push_str(",\"after\":")
+        describe_cell(mut b, after, y, values)?
+        b.push_byte('}')
+        flush_chunk(mut b)?
+        count += 1
+    }
+    b.push_str("],\"count\":$count}\n")
+    std.sys.Stdio.write_out(b)?
+}

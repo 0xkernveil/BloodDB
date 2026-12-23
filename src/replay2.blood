@@ -2,7 +2,7 @@ namespace blooddb
 
 /// Rebuild every frame, including prev offsets, through the same validated
 /// public operations. A log is not accepted merely because its CRC matches.
-priv fn replay_tx(fd: std.os.Fd, db: Database, b: [u8]) -> Tx
+priv fn replay_tx(fd: std.os.Fd, mut db: Database, b: [u8]) -> Tx
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let h = tx_header(b)?
     if h.before != db.current.latest || db.slot.gen == std.u64.MAX || h.seq != db.slot.gen + 1 ||
@@ -10,6 +10,8 @@ priv fn replay_tx(fd: std.os.Fd, db: Database, b: [u8]) -> Tx
     let raw = b[TX_HEADER + h.name + h.source..b.len]
     if h.tag != std.hash.crc32c(raw) { fail err("ERR_CORRUPT") }
     let cmd = parse_operation(b, h)?
+    if is_commit(cmd.op) { select_branch(fd, mut db, cmd.source)? }
+    else { select_branch(fd, mut db, "")? }
     let tx = begin_tx(db, move cmd)?
     let at: u64 = 0
     for _ in 0..h.count {
@@ -93,7 +95,7 @@ priv fn replay_file(src: std.os.Fd, target: std.os.Fd, size: u64, seed: std.cryp
             if tail { break }
             fail err("ERR_CORRUPT")
         }
-        let tx = replay_tx(target, db, bytes) catch { Error { code, .. } => fail disk_error(code), _ => ? }
+        let tx = replay_tx(target, mut db, bytes) catch { Error { code, .. } => fail disk_error(code), _ => ? }
         let pubn = prepare(target, db, tx) catch { Error { code, .. } => fail disk_error(code), _ => ? }
         if pubn.slot.end > size {
             if tail { break }

@@ -28,7 +28,7 @@ priv fn begin_tx(db: Database, move cmd: Operation) -> Tx fails { Error } {
 }
 
 priv fn edit_tx(db: Database) -> Tx fails { Error } {
-    begin_tx(db, Operation { op: EDIT })?
+    begin_tx(db, Operation { op: EDIT, source: db.selected.clone() })?
 }
 
 priv fn check_value(kind: u8, raw: [u8], seed: std.crypto.SipKey) fails { Error } {
@@ -83,8 +83,10 @@ priv fn update_catalog(fd: std.os.Fd, db: Database, cmd: Operation, mut s: State
     let key = if cmd.op == SNAP || cmd.op == UNPIN { "s/${cmd.name}" } else { "b/${cmd.name}" }
     let changes: std.SecureMap<str, Link> = std.SecureMap.with_key(db.seed)
     let w = window()
-    s.tip = db.view.point
-    let target = tree_get(fd, db.current.refs, db.slot.end, key, mut w)?
+    s.tip = active_point(db)
+    if !db.alternate.is_empty() { changes.insert(db.alternate.clone(), last_point(db)) }
+    let target = if key == db.alternate { last_point(db) }
+        else { tree_get(fd, db.current.refs, db.slot.end, key, mut w)? }
     let active = key == "b/${db.current.active}"
     match cmd.op {
         SNAP | FORK => {
@@ -123,11 +125,18 @@ priv fn prepare_data(fd: std.os.Fd, db: Database, tx: Tx, mut s: State, mut run:
     s.root = old.root
     s.scalar = old.scalar
     s.field = old.field.clone()
-    if !tx.cmd.source.is_empty() { fail err("ERR_INVALID_ARG") }
+    if tx.cmd.source != db.selected { fail err("ERR_INVALID_ARG") }
+    if !db.selected.is_empty() { s.tip = ref_value(active_point(db)) }
+    // A second publication resolves the prior self-pointer, unless this
+    // very branch advances again and the prior entry is superseded.
+    if !db.alternate.is_empty() && db.alternate != db.selected {
+        let changes = [Entry { key: db.alternate.clone(), link: last_point(db) }]
+        s.refs = patch_tree(fd, s.refs, db.slot.end, changes, mut run)?
+    }
     if s.op == EDIT {
         if tx.count == 0 || !tx.cmd.name.is_empty() { fail err("ERR_INVALID_ARG") }
     } else if s.op == MERGE {
-        if !valid_name(tx.cmd.name) || tx.cmd.name == s.active { fail err("ERR_INVALID_ARG") }
+        if !valid_name(tx.cmd.name) || (db.selected.is_empty() && tx.cmd.name == s.active) || db.selected == "b/${tx.cmd.name}" { fail err("ERR_INVALID_ARG") }
         s.other = lookup_ref(fd, db, "b/${tx.cmd.name}")?
         if s.other.at == 0 || same_link(s.parent, s.other) { fail err("ERR_INVALID_ARG") }
     } else if s.op == DECLARE {
@@ -186,6 +195,7 @@ priv fn advance(fd: std.os.Fd, mut db: Database, tx: Tx, pubn: Publication)
     } else if pubn.state.op == SWITCH {
         db.view = load_view(fd, pubn.state.tip, db.slot.end, db.seed)?
     }
+    db.alternate = if is_commit(pubn.state.op) { db.selected.clone() } else { "" }
     db.slot = pubn.slot
     db.current = pubn.state.clone()
 }

@@ -13,6 +13,10 @@ priv struct Database {
     current: State
     view: View
     poisoned: bool = false
+    // selected is this handle's write target. Alternate names the latest
+    // scoped commit, whose self-pointer is implicit until the next publication.
+    selected: str = ""
+    alternate: str = ""
 }
 
 priv fn empty_view(seed: std.crypto.SipKey) -> View {
@@ -148,10 +152,15 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
     if parse_slot(b.view_range(pos, pos + 64), slot.file_tag, side) is .Some(old) {
         if old.end != s.start || old.tag != s.prev_tag { fail err("ERR_CORRUPT") }
     }
-    let point = if is_commit(s.op) { last } else { s.tip }
-    db.view = load_view(fd, point, slot.end, seed)?
+    if is_commit(s.op) && s.tip.at != 0 {
+        exact(fd, s.start, s.rows - s.start, mut b)?
+        let cmd = parse_operation(b, tx_header(b)?)?
+        if !is_scoped_name(cmd.source) || cmd.source == "b/${s.active}" { fail err("ERR_CORRUPT") }
+        db.alternate = cmd.source.clone()
+    }
     db.slot = slot
     db.current = move s
+    db.view = load_view(fd, active_point(db), slot.end, seed)?
     db
 }
 
@@ -169,9 +178,35 @@ priv fn tree_entries(fd: std.os.Fd, v: View, starts: str) -> Vec<Entry>
     overlay(rows, pending)
 }
 
+priv fn last_point(db: Database) -> Link {
+    Link { at: db.slot.end - FOOT, tag: db.slot.tag }
+}
+
+priv fn active_point(db: Database) -> Link {
+    if is_commit(db.current.op) && db.alternate.is_empty() { return last_point(db) }
+    if db.current.tip.at == 1 { return Link {} }
+    db.current.tip
+}
+
+priv fn is_scoped_name(key: str) -> bool {
+    valid_name(std.text.strip_prefix(key, "b/") ?? "")
+}
+
+priv fn select_branch(fd: std.os.Fd, mut db: Database, source: str)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if source == db.selected { return }
+    if !source.is_empty() && (!is_scoped_name(source) || source == "b/${db.current.active}") {
+        fail err("ERR_INVALID_ARG")
+    }
+    let point = if source.is_empty() { active_point(db) } else { lookup_ref(fd, db, source)? }
+    db.view = load_view(fd, point, db.slot.end, db.seed)?
+    db.selected = source.clone()
+}
+
 priv fn lookup_ref(fd: std.os.Fd, db: Database, key: str) -> Link
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    if key == "b/${db.current.active}" { return db.view.point }
+    if key == "b/${db.current.active}" { return active_point(db) }
+    if !db.alternate.is_empty() && key == db.alternate { return last_point(db) }
     let w = window()
     let ref = tree_get(fd, db.current.refs, db.slot.end, key, mut w)?
     if ref.at == 0 { fail err("ERR_NOT_FOUND") }
