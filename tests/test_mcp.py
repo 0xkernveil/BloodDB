@@ -30,8 +30,8 @@ class StdioCase(unittest.TestCase):
         self.db = self.root / "agent demo.bdb"
         self.serial = 0
 
-    def start(self, *args, initialize=True):
-        self.proc = subprocess.Popen([sys.executable, "-B", SERVER, "--cli", CLI, *args],
+    def start(self, *args, initialize=True, env=None, cli=CLI):
+        self.proc = subprocess.Popen([sys.executable, "-B", SERVER, "--cli", cli, *args], env=env,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, cwd=self.root)
         self.addCleanup(self.finish, self.proc)
@@ -152,6 +152,36 @@ class Protocol(StdioCase):
         self.assertEqual(json.loads(result["content"][0]["text"]), {"latest_rev": 0})
         self.assertTrue(self.db.is_file())
 
+    def test_require_native_fails_before_cli_or_database_access(self):
+        proc = subprocess.run([sys.executable, "-B", SERVER, "--db", self.db, "--cli", CLI,
+                               "--backend", "native", "--library", self.root / "missing"],
+                              input=b"", capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, b"")
+        self.assertIn(b"Cannot load BloodDB library", proc.stderr)
+        self.assertFalse(self.db.exists())
+
+    def test_lost_cli_result_is_not_replayed(self):
+        # The real CLI commits. A transport error then hides its response.
+        # Inspect history independently to catch an accidental write retry.
+        wrapper = self.root / "drop-response"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = put ]; then\n"
+            "  \"$BLOODDB_TEST_CLI\" \"$@\" >/dev/null || exit $?\n"
+            "  exit 1\n"
+            "fi\n"
+            "exec \"$BLOODDB_TEST_CLI\" \"$@\"\n"
+        )
+        wrapper.chmod(0o700)
+        self.start("--db", self.db, "--backend", "cli", cli=wrapper,
+                   env={**os.environ, "BLOODDB_TEST_CLI": str(CLI)})
+        self.call("init")
+        self.call("put", id="a", text="once", error="ERR_BACKEND")
+        rows = json.loads(subprocess.check_output([CLI, "history", self.db, "a"]))["revisions"]
+        self.assertEqual([row["text"] for row in rows], ["once"])
+        self.assertEqual(self.call("verify")["latest_rev"], 1)
+
     def test_per_call_scope_and_link_rejection(self):
         self.start("--root", self.root)
         for tool in self.rpc("tools/list")["tools"]:
@@ -250,6 +280,21 @@ class Workflows(StdioCase):
         self.assertTrue(self.call("verify")["ok"])
         self.assertEqual(json.loads(subprocess.check_output([CLI, "get", self.db, "task"]))["doc"], first)
 
+    def test_another_writer_moves_either_reviewed_head(self):
+        self.call("put", id="doc", doc={"name": "first"})
+        self.call("branch_create", name="agent")
+        self.call("put", id="doc", doc={"name": "second"}, branch="agent")
+        for target in ("main", "agent"):
+            review = self.call("merge", source="agent", branch="main", dry_run=True)
+            self.assertEqual(review["conflicts"], [])
+            subprocess.check_output([CLI, "put", self.db, "concurrent-" + target, "{}", "--branch", target])
+            before = self.db.read_bytes()
+            self.call("merge", source="agent", branch="main", if_head=review["ours"],
+                      if_source=review["theirs"], error="ERR_HEAD_CHANGED")
+            self.assertEqual(self.db.read_bytes(), before)
+            self.assertEqual(self.call("get", id="doc", branch="main")["doc"], {"name": "first"})
+        self.assertTrue(self.call("verify")["ok"])
+
     def test_atomic_memory_and_error_rollback(self):
         edge = {"from": "a", "relation": "links", "to": "b"}
         edits = [{"op": "put", "id": "a", "text": "📎\nПример"},
@@ -292,7 +337,7 @@ class NativeWorkflows(Workflows):
     def setUp(self):
         StdioCase.setUp(self)
         # Auto must take the ABI path even when there is no CLI to fall back to.
-        self.start("--db", self.db, "--cli", self.root / "missing")
+        self.start("--db", self.db, cli=self.root / "missing")
         self.call("init", memory=True)
 
 
