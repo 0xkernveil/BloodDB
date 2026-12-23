@@ -85,6 +85,7 @@ nav button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+nav button.jump { color: var(--muted); font: inherit; font-size: 1rem; text-decoration: underline }
 nav button[aria-current="true"], nav button[aria-current="true"]:hover:not(:disabled) {
   background: #f1e2e5;
   color: #b4000b;

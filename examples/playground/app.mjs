@@ -1,6 +1,15 @@
 const el = id => document.getElementById(id);
 const show = (id, value) => { el(id).textContent = value; };
-const text = data => new TextDecoder().decode(data);
+// A UTF-8 BOM is a valid part of a text value, even at byte zero.
+const text = data => new TextDecoder("utf-8", {ignoreBOM: true}).decode(data);
+
+// The editor always uses raw bytes. Preserve decimal lexemes in the pretty
+// console too when the browser exposes source text to the JSON reviver.
+function parseForDisplay(value) {
+  return JSON.parse(value, (key, v, context) =>
+    typeof v === "number" && context?.source && JSON.rawJSON && String(v) !== context.source
+      ? JSON.rawJSON(context.source) : v);
+}
 const src = el("content");
 let engine, db, current, snapshot, selected, original, originalKind, exactText;
 const getSelector = () => snapshot ? ["--snapshot", snapshot] : [];
@@ -36,7 +45,11 @@ function syncScroll() {
 
 function updateEditor() {
   syntax(el("highlight"), src.value + "\n", el("type").value === "json");
-  const count = src.value.split("\n").length;
+  let count = 1;
+  const value = src.value;
+  for (let i = 0; i < value.length && count <= 10000; i++) {
+    if (value[i] === "\n") count++;
+  }
   show("numbers", count > 10000 ? "" : Array.from({length: count}, (_, i) => i + 1).join("\n"));
   show("state", dirty() ? "Unsaved changes" : "In memory");
   syncScroll();
@@ -92,15 +105,34 @@ async function canLeave() {
 }
 
 function nav(id, values, active, pick) {
-  el(id).replaceChildren(...values.map(value => {
-    const button = document.createElement("button");
-    button.textContent = button.title = value;
-    button.setAttribute("aria-current", String(active === value));
-    button.onclick = async () => {
-      try { if (await canLeave()) pick(value); } catch (error) { complain(error); }
+  const size = 100;
+  const first = Math.floor(Math.max(0, values.indexOf(active)) / size) * size;
+  const list = el(id);
+  function page(start, focus = false) {
+    const fragment = document.createDocumentFragment();
+    const jump = (label, offset) => {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.className = "jump";
+      button.onclick = () => page(offset, true);
+      fragment.append(button);
     };
-    return button;
-  }));
+    if (start > 0) jump("← Previous " + size, start - size);
+    for (const value of values.slice(start, start + size)) {
+      const button = document.createElement("button");
+      button.textContent = button.title = value;
+      button.setAttribute("aria-current", String((id === "keys" ? current : snapshot) === value));
+      button.onclick = async () => {
+        try { if (await canLeave()) pick(value); } catch (error) { complain(error); }
+      };
+      fragment.append(button);
+    }
+    const remaining = values.length - start - size;
+    if (remaining > 0) jump("Next " + Math.min(size, remaining) + " →", start + size);
+    list.replaceChildren(fragment);
+    if (focus) list.querySelector("[aria-current]")?.focus();
+  }
+  page(first);
 }
 
 function quoted(id) {
@@ -114,7 +146,7 @@ function showRow(row) {
 
 function selectDoc(key, preview = true) {
   current = key;
-  const row = key && db.json(["get", key, ...getSelector()]);
+  const row = key && parseForDisplay(text(db.execute(["get", key, ...getSelector()])));
   show("key", key || "Empty branch");
   el("key").title = key || "";
   show("rev", row ? "rev " + row.rev : "");
@@ -131,7 +163,7 @@ function selectDoc(key, preview = true) {
   show("save", snapshot ? "Back to branch" : "Save revision");
   el("history").disabled = !row;
   el("delete").disabled = src.readOnly;
-  for (const b of el("keys").children) b.setAttribute("aria-current", String(b.title === key));
+  for (const b of el("keys").querySelectorAll("[aria-current]")) b.setAttribute("aria-current", String(b.title === key));
   updateEditor();
   if (preview) {
     el("query").value = key ? "get " + quoted(key) + (snapshot ? " --snapshot " + quoted(snapshot) : "") :
@@ -144,7 +176,9 @@ function selectDoc(key, preview = true) {
 function refresh(prefer, preview = true) {
   const branches = db.json(["branch", "list"]).branches;
   selected = branches.find(x => x.active).name;
-  el("branch").replaceChildren(...branches.map(b => new Option(b.name, b.name, false, !!b.active)));
+  const options = document.createDocumentFragment();
+  for (const b of branches) options.append(new Option(b.name, b.name, false, !!b.active));
+  el("branch").replaceChildren(options);
   const snaps = db.json(["snapshot", "list"]).snapshots.map(x => x.name);
   if (!snaps.includes(snapshot)) snapshot = null;
   const keys = db.rows(["scan", "--keys", ...getSelector()]).map(x => x.id);
@@ -215,7 +249,7 @@ async function run(e) {
   else {
     const raw = text(result);
     let parsed;
-    try { parsed = JSON.parse(raw); } catch { parsed = raw.trim().split("\n").map(row => JSON.parse(row)); }
+    try { parsed = parseForDisplay(raw); } catch { parsed = raw.trim().split("\n").map(parseForDisplay); }
     if (op === "get") showRow(parsed);
     else report("", parsed);
   }
@@ -271,7 +305,7 @@ on("snap", "click", async () => {
 on("history", "click", () => {
   const args = ["history", current, ...getSelector()];
   el("query").value = args.map(quoted).join(" ");
-  report("", db.json(args));
+  report("", parseForDisplay(text(db.execute(args))));
 });
 on("delete", "click", async () => {
   if (await ask("Delete “" + current + "” from this branch?", "Delete")) {

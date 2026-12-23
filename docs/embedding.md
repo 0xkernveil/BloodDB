@@ -57,7 +57,7 @@ The [Blood memory layer](../bindings/blood/memory.blood) addresses one in-memory
 
 ## Offline playground
 
-Open `build/playground.html` directly in Chrome. It contains the module, CSS, JavaScript and a synthetic example. All processing happens locally. Open file reads a copy. Save revision changes that copy. Save file downloads a database. Closing or resetting the page discards unsaved work. The console accepts a command without a database path. Quote JSON arguments using single quotes. The editor supports text, JSON and base64 for binary data. Use the CLI for large datasets and exact byte-oriented editing.
+Open `build/playground.html` directly in Chrome. It contains the module, CSS, JavaScript and a synthetic example. All processing happens locally. Open file reads a copy. Save revision changes that copy. Save file downloads a database. Closing or resetting the page discards unsaved work. The console accepts a command without a database path. Quote JSON arguments using single quotes. The editor supports text, JSON and base64 for binary data. The lists page through 100 names at a time. Saving an unedited text value preserves a leading BOM and CRLF bytes. Edited text uses the textarea's normalized line endings. On Chrome with source-aware JSON parsing the console retains large integers and decimal spellings. Use `execute(["get", key, "--raw"])` to preserve original JSON bytes in JavaScript. `json` and `rows` decode numbers as standard JavaScript numbers. Use the CLI for large datasets and exact byte-oriented editing.
 
 Optional browser acceptance uses a disposable Chrome profile, local files and no server.
 

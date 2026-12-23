@@ -84,6 +84,41 @@ try {
   await page.click("#delete");
   await page.click("#ok");
   assert.match(await run("get example"), /No live document/);
+  // JSON.stringify normally rounds i64s and drops insignificant zeros.
+  const numbers = '{"max":9223372036854775807,"small":-0,"weight":1.2300}';
+  await run("put numbers '" + numbers + "'");
+  const rendered = await run("get numbers");
+  assert.match(rendered, /9223372036854775807/);
+  assert.match(rendered, /1\.2300/);
+  assert.match(rendered, /-0/);
+  assert.equal(await page.inputValue("#content"), numbers);
+  // Load enough entries to exercise both directions of the bounded list.
+  const native = (op, ...args) => execFileSync(resolve("build/blooddb"), [op, file, ...args]);
+  const keys = Array.from({length: 340}, (_, i) =>
+    JSON.stringify({op:"put", id:"key/" + String(i).padStart(3, "0"), text:String(i)}));
+  execFileSync(resolve("build/blooddb"), ["batch", file, "--atomic"], {input:keys.join("\n")});
+  const bom = "\ufeffFirst\r\nLast";
+  native("put", "bom", "--type", "text", bom);
+  await page.setInputFiles("#file", file);
+  await page.click("#ok");
+  await page.getByRole("button", {name: "bom", exact: true}).click();
+  assert.equal(await page.inputValue("#content"), "\ufeffFirst\nLast");
+  await page.click("#save");
+  const download = page.waitForEvent("download");
+  await page.click("#download");
+  const saved = await (await download).path();
+  assert.equal(execFileSync(resolve("build/blooddb"), ["get", saved, "bom", "--raw"]).toString(), bom);
+  assert.ok(await page.locator("#keys button").count() <= 102);
+  await page.locator("#keys button.jump").last().click();
+  await page.getByRole("button", {name: "key/150", exact: true}).click();
+  assert.equal(await page.inputValue("#content"), "150");
+  await page.locator("#keys button.jump").first().click();
+  await page.locator("#keys button.jump").last().click();
+  assert.equal(await page.locator('#keys [aria-current="true"]').innerText(), "key/150");
+  await page.setInputFiles("#file", {name: "broken.bdb", mimeType: "application/octet-stream", buffer: Buffer.alloc(12288)});
+  await page.click("#ok");
+  await page.waitForFunction(() => document.getElementById("context").innerText.startsWith("ERR_"));
+  assert.equal(await page.inputValue("#content"), "150");
   assert.deepEqual(error, []);
   console.log("PASS offline Chrome, desktop and mobile, write, snapshot, fork, history, diff, file round trip");
 } finally {
