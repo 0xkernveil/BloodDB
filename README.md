@@ -82,7 +82,7 @@ The [embedding guide](docs/embedding.md) covers LLVM 22 and LLD for WebAssembly,
 
 ```sh
 make test             # native tests, CLI and oracle, differential scenarios
-make test-all         # adds native C, Python and Node WebAssembly
+make test-all         # adds indexed histories, C, Python and Node WebAssembly
 make test-playground  # optional, Chrome and Playwright setup in docs/embedding.md
 make sanitize         # optional, LLVM 22 for AddressSanitizer
 make benchmark        # M4 storage and SIMD, several GiB free

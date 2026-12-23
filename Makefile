@@ -72,3 +72,4 @@ test-playground: test-wasm
 	$(NODE) --no-warnings tests/playground.mjs
 
 test-all: test test-bindings test-wasm
+	$(PYTHON) tests/indexed_history.py
