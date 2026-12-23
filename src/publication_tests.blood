@@ -2,7 +2,7 @@ namespace blooddb
 
 priv fn try_cut(cut: u64) -> Slot
     needs { std.sys.Fs, Cut } fails { Error, std.sys.IoError } {
-    initialize2("/db", [0u8; 16], true)?
+    initialize2("/db", [0u8; 16], true, false)?
     let dbfd = std.sys.Fs.open("/db", .ReadWriteNoFollow)?
     defer std.sys.Fs.close(move dbfd)?
     try_cut_on(dbfd, cut)?

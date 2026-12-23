@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import struct
 import tempfile
 
 from blooddb import BloodDBError, Database, ResponseTooLarge
@@ -35,6 +36,21 @@ def smoke(path):
     else:
         raise AssertionError("expected short output")
     assert len(db.result("history", "once")["revisions"]) == 1
+    assert db.result("verify")["latest_rev"] == 5
+    db = Database(path.with_suffix(".memory.bdb"), buffered=True)
+    db.result("init", "--memory")
+    assert len(db.batch([
+        {"op": "put", "id": "p", "text": "first"},
+        {"op": "vector", "id": "p", "vector": [1, 0, 0, 0]},
+        {"op": "edge", "from": "p", "relation": "mentions", "to": "q"},
+    ])) == 3
+    db.result("snapshot", "create", "base")
+    db.put_vector("q", struct.pack("<4f", 0., 1., 0., 0.))
+    db.put_vector("r", [0.1, 0.9, 0, 0])
+    assert [r["id"] for r in db.search("q", limit=2)["hits"]] == ["q", "r"]
+    assert db.search([0, 1, 0, 0], "--snapshot", "base")["hits"][0]["id"] == "p"
+    assert db.search(struct.pack("<4f", 1., 0., 0., 0.), prefix="p")["scanned"] == 1
+    assert db.edges("q", "--incoming")[0]["from"] == "p"
     assert db.result("verify")["latest_rev"] == 5
 
 

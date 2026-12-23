@@ -15,7 +15,7 @@ priv fn action(fd: std.os.Fd, mut db: Database, op: u8, name: str)
 
 test "v2 reopen tail, checkpoint, snapshot, fork and scalar index" {
     provide { std.sys.MemFs } {
-        initialize2("/test", [0u8; 16], true)?
+        initialize2("/test", [0u8; 16], true, false)?
         let fd = std.sys.Fs.open("/test", .ReadWriteNoFollow)?
         defer std.sys.Fs.close(move fd)?
         let db = open2(fd, lock_file(fd, true)?, test_seed(), true, false)?

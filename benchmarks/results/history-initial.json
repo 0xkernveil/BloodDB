@@ -1,0 +1,132 @@
+{
+  "host": {
+    "utc": "2026-12-23T06:05:49.603800+00:00",
+    "cpu": "Apple M4",
+    "ram": 17179869184,
+    "macos": "26.6.2",
+    "arch": "arm64",
+    "python": "3.14.5",
+    "blood": "blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)",
+    "cli": "blooddb 0.4.1-experimental",
+    "sha256": "3d32eea2f8d7bc8dbc6d30ab5646dd9ea9da356d9810ae5b78fb148efdeda07b"
+  },
+  "input_sha256": "2e20ae3e257f5d62ad58816d27cfd94fa7d5af0ee568844f1641e93156138211",
+  "cases": {
+    "legacy": {
+      "operations": 100000,
+      "cli_calls": 1,
+      "group": 1,
+      "mode": "buffered",
+      "write_ms": 379.716458,
+      "peak_bytes": 3325952,
+      "db_bytes": 88923410,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534
+    },
+    "buffered-1": {
+      "operations": 100000,
+      "cli_calls": 1,
+      "group": 1,
+      "mode": "buffered",
+      "write_ms": 2978.52775,
+      "peak_bytes": 3555328,
+      "db_bytes": 651986130,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534,
+      "verify": {
+        "wall_ms": 1755.483083,
+        "peak_bytes": 3670016,
+        "ok": true,
+        "format": 2,
+        "latest_rev": 100000,
+        "transactions": 100000,
+        "pages": 126526,
+        "bytes": 651986130
+      },
+      "packed": {
+        "wall_ms": 2945.679667,
+        "peak_bytes": 41713664,
+        "source_bytes": 651986130,
+        "bytes": 93589522,
+        "latest_rev": 100000,
+        "retained_from": 0,
+        "kept_rows": 100000,
+        "new_commit_ids": true
+      },
+      "retained": {
+        "wall_ms": 2162.855416,
+        "peak_bytes": 32964608,
+        "source_bytes": 651986130,
+        "bytes": 18737656,
+        "latest_rev": 100000,
+        "retained_from": 90001,
+        "kept_rows": 19999,
+        "new_commit_ids": true
+      }
+    },
+    "buffered-1000": {
+      "operations": 100000,
+      "cli_calls": 100,
+      "group": 1000,
+      "mode": "buffered",
+      "write_ms": 1312.6453780000002,
+      "peak_bytes": 5128192,
+      "db_bytes": 145996754,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534,
+      "verify": {
+        "wall_ms": 782.263167,
+        "peak_bytes": 8355840,
+        "ok": true,
+        "format": 2,
+        "latest_rev": 100000,
+        "transactions": 100,
+        "pages": 13920,
+        "bytes": 145996754
+      }
+    },
+    "buffered-10000": {
+      "operations": 100000,
+      "cli_calls": 10,
+      "group": 10000,
+      "mode": "buffered",
+      "write_ms": 743.428418,
+      "peak_bytes": 15974400,
+      "db_bytes": 91438674,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534,
+      "verify": {
+        "wall_ms": 634.944666,
+        "peak_bytes": 43696128,
+        "ok": true,
+        "format": 2,
+        "latest_rev": 100000,
+        "transactions": 10,
+        "pages": 610,
+        "bytes": 91438674
+      }
+    },
+    "durable-10000": {
+      "operations": 100000,
+      "cli_calls": 10,
+      "group": 10000,
+      "mode": "durable",
+      "write_ms": 860.354834,
+      "peak_bytes": 15974400,
+      "db_bytes": 91438674,
+      "export_sha256": "f5199cc1d681e54c7b9d53106add26d9fab05116c0ad9972bb118d7dcbe35da8",
+      "live": 9534,
+      "verify": {
+        "wall_ms": 634.915792,
+        "peak_bytes": 43696128,
+        "ok": true,
+        "format": 2,
+        "latest_rev": 100000,
+        "transactions": 10,
+        "pages": 610,
+        "bytes": 91438674
+      }
+    }
+  },
+  "legacy_sha256": "8b4d202388ae4802ab646f0870b987a22628b4d4c568da23ea37b22318b8f43c"
+}

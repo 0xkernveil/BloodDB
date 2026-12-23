@@ -1,0 +1,105 @@
+namespace blooddb
+
+/// The domain layer is opt-in. Vector and edge records remain ordinary
+/// byte and JSON values to the publication, index and merge algorithms.
+priv const VECTOR_PREFIX: str = "@vector/"
+priv const EDGE_PREFIX: str = "@edge/"
+priv const MAX_DIM: u64 = 16384
+priv const MAX_HITS: u64 = 1024
+
+priv fn vector_key(id: str) -> str fails { Error } {
+    check_id(id)?
+    let key = "$VECTOR_PREFIX$id"
+    check_id(key)?
+    key
+}
+
+priv fn check_vector(raw: [u8]) fails { Error } {
+    if raw.len > MAX_DIM * 4 { fail err("ERR_LIMIT_EXCEEDED") }
+    if raw.len == 0 || raw.len % 4 != 0 { fail err("ERR_INVALID_VECTOR") }
+    let nonzero = false
+    for i in 0..raw.len / 4 {
+        let bits = std.bytes.load_u32_le(raw, i * 4)
+        if (bits & 0x7f800000) == 0x7f800000 { fail err("ERR_INVALID_VECTOR") }
+        if (bits & 0x7fffffff) != 0 { nonzero = true }
+    }
+    if !nonzero { fail err("ERR_INVALID_VECTOR") }
+}
+
+priv fn vector_array(raw: [u8]) -> std.bytes.Bytes fails { Error, std.json.Bad } {
+    let p = std.json.Pull.with_surrogates(raw, .Reject)
+    let b = std.bytes.Bytes.new()
+    p.enter_array()?
+    while p.next_elem_kind()? is .Some(kind) {
+        if !(kind is .Number) { fail err("ERR_INVALID_VECTOR") }
+        if b.len() >= 4 * MAX_DIM { fail err("ERR_LIMIT_EXCEEDED") }
+        let token = p.read_raw()?
+        if token.len > 128 { fail err("ERR_LIMIT_EXCEEDED") }
+        let v = std.num.parse_f64_bytes(token) catch { std.Malformed { .. } => fail err("ERR_INVALID_VECTOR") }
+        let x = v.to_f32()
+        if !x.is_finite() { fail err("ERR_INVALID_VECTOR") }
+        if x == 0.0 {
+            for c in token {
+                if c == 'e' || c == 'E' { break }
+                if c >= '1' && c <= '9' { fail err("ERR_INVALID_VECTOR") }
+            }
+        }
+        b.push_u32_le(x.to_bits())
+    }
+    if !p.at_end() { fail err("ERR_INVALID_VECTOR") }
+    check_vector(b)?
+    b
+}
+
+priv fn vector_input(raw: [u8]) -> std.bytes.Bytes fails { Error } {
+    vector_array(raw) catch { std.json.Bad { .. } => fail err("ERR_INVALID_VECTOR"), _ => ? }
+}
+
+priv fn escape_segment(s: str) -> str {
+    std.text.replace(std.text.replace(s, "%", "%25"), "/", "%2F")
+}
+
+priv fn unescape_segment(s: str) -> str fails { Error } {
+    let plain = std.text.replace(std.text.replace(s, "%2F", "/"), "%25", "%")
+    if plain.is_empty() || escape_segment(plain) != s { fail err("ERR_INVALID_EDGE") }
+    plain
+}
+
+priv fn edge_key(source: str, relation: str, target: str) -> str fails { Error } {
+    check_id(source)?
+    check_id(relation)?
+    check_id(target)?
+    let key = "$EDGE_PREFIX${escape_segment(source)}/${escape_segment(relation)}/${escape_segment(target)}"
+    check_id(key)?
+    key
+}
+
+priv struct Edge {
+    source: str
+    relation: str
+    target: str
+}
+
+priv fn parse_edge(key: str) -> Edge fails { Error } {
+    let parts = std.text.split(std.text.strip_prefix(key, EDGE_PREFIX) ?? "", "/")
+    if parts.len() != 3 { fail err("ERR_INVALID_EDGE") }
+    Edge {
+        source: unescape_segment(parts[0])?, relation: unescape_segment(parts[1])?,
+        target: unescape_segment(parts[2])?
+    }
+}
+
+/// Invoked by the common path used for normal edits, batches, imports,
+/// merges, restores, archives and replay. Even a hand-built byte row must
+/// meet these invariants before a memory database can accept it.
+priv fn memory_value(key: str, kind: u8, raw: [u8], adopting: bool) fails { Error } {
+    if std.text.starts_with(key, VECTOR_PREFIX) {
+        if adopting { fail err("ERR_RESERVED_KEY") }
+        if key == VECTOR_PREFIX || (kind != 2 && kind != 4) { fail err("ERR_INVALID_VECTOR") }
+        if kind == 4 { check_vector(raw)? }
+    } else if std.text.starts_with(key, EDGE_PREFIX) {
+        if adopting { fail err("ERR_RESERVED_KEY") }
+        if kind != 1 && kind != 2 { fail err("ERR_INVALID_EDGE") }
+        let _ = parse_edge(key)?
+    }
+}

@@ -1,0 +1,92 @@
+namespace blooddb
+
+priv fn read_embedding(arg: str) -> std.bytes.Bytes needs { std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if arg != "--stdin" && arg != "--f32le" { return vector_input(arg)? }
+    let raw = std.bytes.Bytes.new()
+    let max = if arg == "--f32le" { MAX_DIM * 4 } else { MAX_DOC }
+    while std.sys.Stdio.read_in_max(mut raw, 65536)? != 0 {
+        if raw.len() > max { fail err("ERR_LIMIT_EXCEEDED") }
+    }
+    if arg == "--f32le" { check_vector(raw)?; return raw }
+    vector_input(raw)?
+}
+
+priv fn memory_edit(fd: std.os.Fd, mut db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let tx = edit_tx(db)?
+    let key = ""
+    if a[0] == "vector" {
+        if a.len < 4 { fail err("ERR_INVALID_ARG") }
+        key = vector_key(a[3])?
+        if a[2] == "put" && a.len == 5 {
+            let b = read_embedding(a[4])?
+            let _ = stage(fd, db, mut tx, key, 4, b)?
+        } else if a[2] == "delete" && a.len == 4 {
+            let _ = stage(fd, db, mut tx, key, 2, "")?
+        } else { fail err("ERR_INVALID_ARG") }
+    } else {
+        if a.len < 6 { fail err("ERR_INVALID_ARG") }
+        key = edge_key(a[3], a[4], a[5])?
+        if a[2] == "add" && (a.len == 6 || a.len == 7) {
+            let props = if a.len == 7 { a[6].clone() } else { "{}" }
+            let _ = stage(fd, db, mut tx, key, 1, props)?
+        } else if a[2] == "remove" && a.len == 6 {
+            let _ = stage(fd, db, mut tx, key, 2, "")?
+        } else { fail err("ERR_INVALID_ARG") }
+    }
+    commit_tx(fd, mut db, tx)?
+    let action = if a[2] == "put" || a[2] == "add" { "put" } else { "delete" }
+    out("{\"id\":${std.json.encode(key)},\"op\":\"$action\",\"rev\":${tx.last},\"commit\":${db.view.state.gen}}")?
+}
+
+priv fn memory_command(fd: std.os.Fd, mut db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if !db.memory { fail err("ERR_MEMORY_DISABLED") }
+    if a.len < 4 { fail err("ERR_INVALID_ARG") }
+    let search = a[0] == "vector" && a[2] == "search"
+    let get = a[0] == "vector" && a[2] == "get"
+    let edges = a[0] == "edge" && a[2] == "list"
+    if !search && !get && !edges { memory_edit(fd, mut db, a)?; return }
+    let by_id = search && a[3] == "--id"
+    let i: u64 = if by_id { 5 } else { 4 }
+    if i > a.len { fail err("ERR_INVALID_ARG") }
+    let selected = false
+    let incoming = false
+    let raw = false
+    let rev: Option<u64> = .None
+    let starts: Option<str> = .None
+    let relation = ""
+    let limit: Option<u64> = .None
+    while i < a.len {
+        if get && a[i] == "--raw" && !raw { raw = true; i += 1; continue }
+        if edges && a[i] == "--incoming" && !incoming { incoming = true; i += 1; continue }
+        if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
+        let arg = a[i + 1]
+        match a[i] {
+            "--snapshot" | "--branch" | "--commit" if !selected => {
+                select_read_view(fd, mut db, a[i], arg)?
+                selected = true
+            }
+            "--rev" if get && rev.is_none() => rev = .Some(parse_rev(arg)?)
+            "--limit" if search && limit.is_none() => limit = .Some(parse_rev(arg)?)
+            "--prefix" if search && starts.is_none() => starts = .Some(arg.clone())
+            "--relation" if edges && relation.is_empty() => { check_id(arg)?; relation = arg.clone() }
+            _ => fail err("ERR_INVALID_ARG")
+        }
+        i += 2
+    }
+    if edges { list_edges(fd, db, a[3], relation, incoming)?; return }
+    if get { vector_get(fd, db, a[3], rev, raw)?; return }
+    let n = limit ?? 10
+    let prefix = starts ?? ""
+    if by_id {
+        let w = window()
+        let cache = window()
+        let row = resolve2(fd, db, mut cache, mut w, vector_key(a[4])?, .None)?
+        stored_vector(row, w)?
+        nearest(fd, db, payload(w, row), n, prefix)?
+    } else {
+        let query = read_embedding(a[3])?
+        nearest(fd, db, query, n, prefix)?
+    }
+}

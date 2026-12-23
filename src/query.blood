@@ -90,7 +90,7 @@ priv fn emit_entry(mut b: std.bytes.Bytes, w: Window, row: Row, all: bool)
     flush_chunk(mut b)?
 }
 
-priv fn export2(fd: std.os.Fd, db: Database, all: bool, starts: str)
+priv fn export2(fd: std.os.Fd, db: Database, all: bool, starts: str, keys_only: bool)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let w = window()
     let b = std.bytes.Bytes.with_capacity(65536)
@@ -117,7 +117,11 @@ priv fn export2(fd: std.os.Fd, db: Database, all: bool, starts: str)
         let entries = tree_entries(fd, db.view, starts)?
         for e in entries {
             let row = read_link(fd, mut w, e.link, db.view.point.at, e.key, db.view.state.latest, true)?
-            emit_entry(mut b, w, row, false)?
+            if !keys_only { emit_entry(mut b, w, row, false)? }
+            else if !row.h.deleted {
+                b.push_str("{\"id\":${std.json.encode(row.id)},\"rev\":${row.h.rev},\"type\":\"${kind_name(row.h.kind)}\"}\n")
+                flush_chunk(mut b)?
+            }
         }
     }
     if !b.is_empty() { std.sys.Stdio.write_out(b)? }

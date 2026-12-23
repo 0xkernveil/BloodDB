@@ -39,7 +39,9 @@ export async function createBloodDB(module, initial = new Uint8Array()) {
       consumed += bytes.length;
       return bytes.length;
     },
-    bdb_output(ptr, n) {
+    bdb_output(ptr, n, diagnostic) {
+      // A failure after a partial stream returns a single structured error.
+      if (diagnostic) { chunks = []; outputSize = 0; }
       if (outputSize + n > limit) return 0;
       chunks.push(memory(ptr, n).slice());
       outputSize += n;

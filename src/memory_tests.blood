@@ -1,0 +1,51 @@
+namespace blooddb
+
+test "f32 LE, unaligned reads, scalar tails and wide fallback" {
+    let v = vector_input("[1,-1,2,-3,4]")?
+    assert v.len() == 20
+    assert std.bytes.load_u32_le(v, 0) == 0x3f800000
+    let opposite = vector_input("[-1,1,-2,3,-4]")?
+    let unaligned = std.bytes.Bytes.new()
+    unaligned.push_byte(1)
+    unaligned.push_bytes(opposite)
+    assert cosine(v, unaligned.view_range(1, 21)) == -1.0
+    for bits in [1u32, 0x7f7fffffu32] {
+        let b = std.bytes.Bytes.new()
+        for _ in 0..5u64 { b.push_u32_le(bits) }
+        check_vector(b)?
+        assert cosine(b, b) == 1.0
+    }
+    for raw in ["[true]", "[0.0]", "[1e400]", "[1e-100,1]", "[1]null"] {
+        let rejected = try { let _ = vector_input(raw)?; false }
+            catch { Error { code, .. } => code == "ERR_INVALID_VECTOR" }
+        assert rejected
+    }
+}
+
+test "edge segments round trip, and reserved namespaces only exist in memory files" {
+    let key = edge_key("a/b", "mentions %2F", "λ%25")?
+    assert key == "@edge/a%2Fb/mentions %252F/λ%2525"
+    let edge = parse_edge(key)?
+    assert edge.source == "a/b" && edge.relation == "mentions %2F" && edge.target == "λ%25"
+    let plain = initial_at([0u8; 16], 0, false)?
+    let memory = initial_at([0u8; 16], 0, true)?
+    assert !memory_flag(plain) && memory_flag(memory)
+    assert header_tag(plain)? != header_tag(memory)?
+}
+
+test "an invalid vector cannot publish a partially staged group" {
+    provide { std.sys.MemFs } {
+        initialize2("/vectors", [0u8; 16], false, true)?
+        let fd = std.sys.Fs.open("/vectors", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        let tx = edit_tx(db)?
+        let _ = stage(fd, db, mut tx, "doc", 1, "{}")?
+        let bad = try { let _ = stage(fd, db, mut tx, "@vector/doc", 4, [0u8; 4])?; false }
+            catch { Error { code, .. } => code == "ERR_INVALID_VECTOR", _ => ? }
+        assert bad && std.sys.Fs.size(fd)? == START && db.current.latest == 0
+        test_change(fd, mut db, "@vector/doc", 4, vector_input("[3,4]")?)?
+        let report = replay_file(fd, fd, std.sys.Fs.size(fd)?, test_seed(), false, false, fd, false)?
+        assert report.rows == 1 && db.current.latest == 1
+    }
+}

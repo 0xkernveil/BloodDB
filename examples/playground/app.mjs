@@ -2,7 +2,7 @@ const el = id => document.getElementById(id);
 const show = (id, value) => { el(id).textContent = value; };
 const text = data => new TextDecoder().decode(data);
 const src = el("content");
-let engine, db, current, snapshot, selected, original, originalKind;
+let engine, db, current, snapshot, selected, original, originalKind, exactText;
 const getSelector = () => snapshot ? ["--snapshot", snapshot] : [];
 const dirty = () => current && !snapshot && (src.value !== original || el("type").value !== originalKind);
 
@@ -121,6 +121,7 @@ function selectDoc(key, preview = true) {
   el("type").value = originalKind = row?.type || "json";
   const contents = !row ? "" : row.type === "bytes" ? row.base64 :
     text(db.execute(["get", key, "--raw", ...getSelector()]));
+  exactText = contents;
   src.value = contents;
   original = src.value;
   src.scrollTop = src.scrollLeft = 0;
@@ -146,7 +147,7 @@ function refresh(prefer, preview = true) {
   el("branch").replaceChildren(...branches.map(b => new Option(b.name, b.name, false, !!b.active)));
   const snaps = db.json(["snapshot", "list"]).snapshots.map(x => x.name);
   if (!snaps.includes(snapshot)) snapshot = null;
-  const keys = db.rows(["scan", ...getSelector()]).map(x => x.id);
+  const keys = db.rows(["scan", "--keys", ...getSelector()]).map(x => x.id);
   nav("keys", keys, prefer, key => selectDoc(key));
   nav("snapshots", snaps, snapshot, name => {
     snapshot = snapshot === name ? null : name;
@@ -157,7 +158,7 @@ function refresh(prefer, preview = true) {
 
 async function reset() {
   const fresh = await createBloodDB(engine);
-  fresh.json(["init"]);
+  fresh.json(["init", "--memory"]);
   fresh.json(["put", "config/api", '{\n  "timeout": 30,\n  "retries": 3\n}']);
   fresh.json(["put", "notes/launch", "--type", "text", "Keep a local copy of the demo.\nCheck the offline workflow."]);
   fresh.json(["put", "task/42", '{\n  "title": "Ship offline demo",\n  "status": "queued"\n}']);
@@ -195,10 +196,12 @@ async function run(e) {
   e.preventDefault();
   const args = parseCommand(el("query").value.trim());
   const op = args[0];
-  const readonly = ["get", "status", "history", "scan", "export", "log", "find", "diff", "verify", "search", "neighbors"].includes(op)
-    || (["snapshot", "branch"].includes(op) && args[1] === "list") || op === "merge" && args.includes("--dry-run");
+  const readMemory = op === "vector" && ["get", "search"].includes(args[1]) || op === "edge" && args[1] === "list";
+  const readonly = ["get", "status", "history", "scan", "export", "log", "find", "diff", "verify"].includes(op)
+    || (["snapshot", "branch"].includes(op) && args[1] === "list") || readMemory
+    || op === "merge" && args[2] === "--dry-run";
   if (snapshot && !readonly) throw new Error("Return to the branch before editing");
-  if (snapshot && ["get", "history", "scan", "export", "find", "log"].includes(op) &&
+  if (snapshot && (readMemory || ["get", "history", "scan", "export", "find", "log"].includes(op)) &&
       !args.some(x => ["--commit", "--branch", "--snapshot"].includes(x))) {
     args.push(...getSelector());
   }
@@ -223,7 +226,9 @@ const examples = [
   "history task/42", "log", "verify", "scan --prefix task/",
   `put task/43 '{"title":"Review offline demo"}'`,
   "branch create agent", `put notes/launch --type text 'Ready to ship' --branch agent`,
-  "diff main agent", "merge agent --dry-run", "merge agent"
+  "diff main agent", "merge agent --dry-run", "merge agent",
+  "vector put task/42 [1,0,0]", "vector put notes/launch [0.6,0.8,0]",
+  "vector search [1,0,0]", "edge add task/42 mentions notes/launch", "edge list task/42"
 ];
 
 on("name", "keydown", e => {
@@ -278,7 +283,7 @@ on("delete", "click", async () => {
 on("save", "click", () => {
   if (snapshot) { snapshot = null; refresh(current); return; }
   const kind = el("type").value;
-  const data = kind === "bytes" ? Uint8Array.from(atob(src.value), c => c.charCodeAt(0)) : src.value;
+  const data = kind === "bytes" ? Uint8Array.from(atob(src.value), c => c.charCodeAt(0)) : dirty() ? src.value : exactText;
   db.json(["put", current, "--type", kind, "--stdin"], data);
   selectDoc(current);
 });

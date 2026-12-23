@@ -16,6 +16,8 @@ priv struct Database {
     // selected is this handle's write target. Alternate names the latest
     // scoped commit, whose self-pointer is implicit until the next publication.
     floor: u64 = 0
+    memory: bool = false
+    adopting: bool = false
     selected: str = ""
     alternate: str = ""
 }
@@ -30,8 +32,8 @@ priv fn empty_db(seed: std.crypto.SipKey, durable: bool, tag: u32) -> Database {
     }
 }
 
-priv fn initialize2(path: str, uuid: [u8], durable: bool) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let b = initial_bytes(uuid)?
+priv fn initialize2(path: str, uuid: [u8], durable: bool, memory: bool) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let b = initial_at(uuid, 0, memory)?
     let fd = create_new(path)?
     defer std.sys.Fs.close(move fd)?
     std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
@@ -145,6 +147,7 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
     if slot.end < size && !recovery { fail err("ERR_TORN_TAIL") }
     let db = empty_db(seed, durable, slot.file_tag)
     db.floor = std.bytes.load_u64_le(b, 33)
+    db.memory = memory_flag(b)
     if slot.gen == 0 {
         if db.floor != 0 { fail err("ERR_CORRUPT") }
         return db

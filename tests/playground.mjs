@@ -62,6 +62,28 @@ try {
   await page.click("#ok");
   await page.getByRole("button", {name: "example", exact: true}).click();
   assert.equal(await page.inputValue("#content"), "<b>escaped</b>");
+  const run = async line => {
+    await page.fill("#query", line);
+    await page.click("#run");
+    return content("#result");
+  };
+  await page.setViewportSize({width: 1440, height: 900});
+  assert.match(await run("vector put task/42 [1,0,0,0]"), /@vector/);
+  assert.match(await run("edge add task/42 mentions notes/launch"), /@edge/);
+  assert.equal(JSON.parse(await run("vector search [1,0,0,0]")).hits[0].id, "task/42");
+  assert.equal(JSON.parse(await run("edge list task/42")).to, "notes/launch");
+  await page.getByRole("button", {name: "test", exact: true}).click();
+  assert.equal(JSON.parse(await run("vector search [1,0,0,0]")).hits.length, 0);
+  assert.match(await run("vector put task/42 [2,0,0,0]"), /Return to the branch/);
+  await page.click("#save");
+  await page.getByRole("button", {name: "example", exact: true}).click();
+  await page.fill("#content", "Unsaved");
+  await page.getByRole("button", {name: "config/api", exact: true}).click();
+  await page.click("#cancel");
+  assert.equal(await page.inputValue("#content"), "Unsaved");
+  await page.click("#delete");
+  await page.click("#ok");
+  assert.match(await run("get example"), /No live document/);
   assert.deepEqual(error, []);
   console.log("PASS offline Chrome, desktop and mobile, write, snapshot, fork, history, diff, file round trip");
 } finally {

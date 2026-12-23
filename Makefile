@@ -23,6 +23,17 @@ test: check build
 
 demo: build
 	./examples/demo_walkthrough.sh
+	$(PYTHON) examples/agent_memory.py
+
+.PHONY: demo-memory benchmark-memory benchmark-history
+demo-memory: build
+	$(PYTHON) examples/agent_memory.py
+
+benchmark-history: build
+	$(PYTHON) benchmarks/run_history.py --compiler "$(BLOOD)"
+
+benchmark-memory: build
+	$(PYTHON) benchmarks/run_memory.py --compiler "$(BLOOD)"
 
 probes:
 	$(PYTHON) research/probes/run.py

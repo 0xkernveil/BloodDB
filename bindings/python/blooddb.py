@@ -83,3 +83,34 @@ class Database:
             return self.execute("get", key, "--raw", *options)
         except ResponseTooLarge as exc:
             return self.execute("get", key, "--raw", *options, capacity=exc.size)
+
+    def batch(self, edits, *options, capacity=65536):
+        """Publish all edits atomically. Do not retry on ResponseTooLarge."""
+        rows = (json.dumps(e, allow_nan=False, ensure_ascii=False) for e in edits)
+        stream = "\n".join(rows).encode()
+        raw = self.execute("batch", "--atomic", *options, data=stream, capacity=capacity)
+        return [json.loads(row) for row in raw.splitlines()]
+
+    @staticmethod
+    def _embedding(values):
+        if isinstance(values, bytes):
+            return "--f32le", values
+        return "--stdin", json.dumps(list(values), allow_nan=False).encode()
+
+    def put_vector(self, key, values, *options):
+        mode, data = self._embedding(values)
+        return self.result("vector", "put", key, mode, *options, data=data)
+
+    def search(self, query, *options, limit=10, prefix="", capacity=65536):
+        """Pass a stored ID, a sequence of numbers, or packed f32 LE bytes."""
+        if isinstance(query, str):
+            selection, data = ("--id", query), b""
+        else:
+            mode, data = self._embedding(query)
+            selection = (mode,)
+        return self.result("vector", "search", *selection, "--limit", limit, "--prefix", prefix,
+                           *options, data=data, capacity=capacity)
+
+    def edges(self, key, *options, capacity=65536):
+        raw = self.execute("edge", "list", key, *options, capacity=capacity)
+        return [json.loads(line) for line in raw.splitlines()]

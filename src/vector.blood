@@ -1,0 +1,110 @@
+namespace blooddb
+
+@derive(Copy)
+priv struct Hit {
+    score: f64
+    rank: u64
+    rev: u64
+}
+
+/// A max-heap keeps the worst accepted hit at the root. Ties use the
+/// original UTF-8 key order even when the file is repacked differently.
+impl std.Ord for Hit {
+    fn cmp(a: Self, b: Self) -> Ordering {
+        if a.score > b.score { .Less }
+        else if a.score < b.score { .Greater }
+        else { std.Ord.cmp(a.rank, b.rank) }
+    }
+    fn unordered(_a: Self) -> bool { false }
+}
+
+@derive(Copy)
+priv struct Located { at: u64, rank: u64 }
+
+priv fn stored_vector(row: Row, w: Window) fails { Error } {
+    if row.h.kind != 4 || row.id == VECTOR_PREFIX { fail err("ERR_CORRUPT") }
+    check_vector(payload(w, row)) catch { Error { .. } => fail err("ERR_CORRUPT") }
+}
+
+priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    check_vector(query)?
+    if limit == 0 || limit > MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
+    let view = db.view
+    let entries = tree_entries(fd, view, "$VECTOR_PREFIX$prefix")?
+    // Scan in physical order. Interleaved updates would otherwise cause a
+    // fresh 256 KiB read per key. Hold just offsets, keys and a bounded heap.
+    let order: Vec<Located> = Vec.with_capacity(entries.len())
+    for i in 0..entries.len() { order.push(Located { at: entries[i].link.at, rank: i }) }
+    order.sort_by(|x: Located, y: Located| -> Ordering { std.Ord.cmp(x.at, y.at) })
+    let best: std.BinaryHeap<Hit> = std.BinaryHeap.with_capacity(limit)
+    let w = window()
+    let scanned: u64 = 0
+    let skipped: u64 = 0
+    for where in order {
+        let e = entries[where.rank]
+        let row = read_link(fd, mut w, e.link, view.point.at, e.key, view.state.latest, true)?
+        if row.h.deleted { continue }
+        stored_vector(row, w)?
+        let raw = payload(w, row)
+        if raw.len != query.len { skipped += 1; continue }
+        let score = cosine(raw, query)
+        if !score.is_finite() { fail err("ERR_CORRUPT") }
+        scanned += 1
+        let hit = Hit { score, rank: where.rank, rev: row.h.rev }
+        if best.len() == limit {
+            let .Some(worst) = best.peek_cloned() else { fail err("ERR_INTERNAL") }
+            if !(std.Ord.cmp(hit, worst) is .Less) { continue }
+            let _ = best.pop()
+        }
+        best.push(hit)
+    }
+    let hits = best.into_sorted_vec()
+    let result = "{\"commit\":${view.state.gen},\"dimensions\":${query.len / 4},\"scanned\":$scanned,\"skipped_dimensions\":$skipped,\"hits\":["
+    for i in 0..hits.len() {
+        let h = hits[i]
+        let key = std.text.strip_prefix(entries[h.rank].key, VECTOR_PREFIX) ?? ""
+        if i > 0 { result.push(",") }
+        result.push("{\"id\":${std.json.encode(key)},\"rev\":${h.rev},\"score\":${h.score}}")
+    }
+    result.push("]}")
+    out(result)?
+}
+
+priv fn vector_get(fd: std.os.Fd, db: Database, id: str, rev: Option<u64>, raw: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let cache = window()
+    let w = window()
+    let row = resolve2(fd, db, mut cache, mut w, vector_key(id)?, rev)?
+    stored_vector(row, w)?
+    let data = payload(w, row)
+    if raw { std.sys.Stdio.write_out(data)?; return }
+    let values: Vec<f32> = Vec.with_capacity(data.len / 4)
+    for i in 0..data.len / 4 { values.push(std.f32.from_bits(std.bytes.load_u32_le(data, 4 * i))) }
+    out("{\"id\":${std.json.encode(id)},\"rev\":${row.h.rev},\"dimensions\":${values.len()},\"vector\":${std.json.encode(values)}}")?
+}
+
+priv fn list_edges(fd: std.os.Fd, db: Database, id: str, relation: str, incoming: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    check_id(id)?
+    let prefix = EDGE_PREFIX
+    if !incoming {
+        prefix.push("${escape_segment(id)}/")
+        if !relation.is_empty() { prefix.push("${escape_segment(relation)}/") }
+    }
+    let entries = tree_entries(fd, db.view, prefix)?
+    let w = window()
+    for e in entries {
+        let edge = parse_edge(e.key) catch { Error { .. } => fail err("ERR_CORRUPT") }
+        if incoming && edge.target != id { continue }
+        if !relation.is_empty() && edge.relation != relation { continue }
+        let row = read_link(fd, mut w, e.link, db.view.point.at, e.key, db.view.state.latest, true)?
+        if row.h.deleted { continue }
+        if row.h.kind != 1 { fail err("ERR_CORRUPT") }
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"from\":${std.json.encode(edge.source)},\"relation\":${std.json.encode(edge.relation)},\"to\":${std.json.encode(edge.target)},\"rev\":${row.h.rev},\"properties\":")
+        emit_doc(mut b, payload(w, row), true)
+        b.push_str("}\n")
+        std.sys.Stdio.write_out(b)?
+    }
+}

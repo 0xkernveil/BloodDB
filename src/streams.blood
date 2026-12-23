@@ -103,7 +103,7 @@ priv struct Request {
     data: std.bytes.Bytes
 }
 
-priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool) -> Request
+priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool, memory: bool) -> Request
     fails { Error, std.json.Bad } {
     let p = std.json.Pull.with_surrogates(data, .Reject)
     p.enter_object()?
@@ -112,6 +112,10 @@ priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool) -> Request
     let rev: Option<u64> = .None
     let kind: u8 = 0
     let body = std.bytes.Bytes.new()
+    let source: Option<str> = .None
+    let relation: Option<str> = .None
+    let target: Option<str> = .None
+    let array = false
     while p.next_field_key()? is .Some(raw) {
         let k = std.json.key_str(raw)?
         match k {
@@ -131,6 +135,15 @@ priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool) -> Request
                 body.push_bytes(data[start..p.offset()])
                 kind = 1
             }
+            "vector" if kind == 0 && typed => {
+                if !memory { fail err("ERR_MEMORY_DISABLED") }
+                body = vector_input(p.read_raw()?)?
+                kind = 4
+                array = true
+            }
+            "from" if source.is_none() && typed => source = .Some(p.read_str()?)
+            "relation" if relation.is_none() && typed => relation = .Some(p.read_str()?)
+            "to" if target.is_none() && typed => target = .Some(p.read_str()?)
             "text" if kind == 0 && typed => {
                 body.push_str(p.read_str()?)
                 kind = 3
@@ -149,7 +162,30 @@ priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool) -> Request
     }
     if !p.at_end() { fail err("ERR_INVALID_JSON") }
     let .Some(action) = op else { fail err("ERR_INVALID_ARG") }
+    if typed && (action == "edge" || action == "unedge") {
+        if !memory { fail err("ERR_MEMORY_DISABLED") }
+        if id.is_some() || rev.is_some() || (action == "unedge" && kind != 0) || kind > 1 {
+            fail err("ERR_INVALID_ARG")
+        }
+        let .Some(a) = source else { fail err("ERR_INVALID_EDGE") }
+        let .Some(b) = relation else { fail err("ERR_INVALID_EDGE") }
+        let .Some(c) = target else { fail err("ERR_INVALID_EDGE") }
+        let key = edge_key(a, b, c)?
+        if action == "edge" {
+            if kind == 0 { body.push_str("{}") }
+            return Request { op: "put", id: key, kind: 1, data: move body }
+        }
+        return Request { op: "delete", id: key, data: move body }
+    }
+    if source.is_some() || relation.is_some() || target.is_some() { fail err("ERR_INVALID_ARG") }
     let .Some(key) = id else { fail err("ERR_INVALID_ID") }
+    if typed && (action == "vector" || action == "unvector") {
+        if !memory { fail err("ERR_MEMORY_DISABLED") }
+        let write = action == "vector"
+        if rev.is_some() || (write && kind != 4) || (!write && kind != 0) { fail err("ERR_INVALID_ARG") }
+        return Request { op: if write { "put" } else { "delete" }, id: vector_key(key)?, kind, data: move body }
+    }
+    if array { fail err("ERR_INVALID_ARG") }
     if (action == "put") != (kind != 0) || (rev.is_some() && action != "get" && action != "restore") ||
         (action == "restore" && rev.is_none()) { fail err("ERR_INVALID_ARG") }
     if body.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
@@ -159,7 +195,7 @@ priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool) -> Request
 
 priv fn batch_line(fd: std.os.Fd, mut idx: Index, mut buf: std.bytes.Bytes, data: [u8])
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError, std.json.Bad } {
-    let r = request(data, idx.seed, false)?
+    let r = request(data, idx.seed, false, false)?
     if r.op == "put" {
         let n = append(fd, mut idx, mut buf, r.id, r.data)?
         report_put(r.id, n)?

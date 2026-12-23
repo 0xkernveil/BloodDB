@@ -6,6 +6,8 @@ import {join, resolve} from "node:path";
 import {createBloodDB} from "../bindings/wasm/volume.mjs";
 
 const module = await WebAssembly.compile(readFileSync("build/blooddb.wasm"));
+assert.deepEqual(WebAssembly.Module.imports(module).map(x => x.module + "." + x.name).sort(),
+  ["input", "output", "random", "read", "size", "write"].map(s => "env.bdb_" + s));
 const db = await createBloodDB(module);
 assert.equal(db.json(["init"]).latest_rev, 0);
 db.json(["put", "task", '{"n":1.2300}']);
@@ -40,7 +42,30 @@ try {
   assert.equal(second.json(["get", "native"]).text, "Hello from arm64");
   assert.throws(() => db.json(["get", "native"]), {code: "ERR_NOT_FOUND"});
   for (let i = 0; i < 500; i++) assert.equal(second.json(["get", "entry-" + i]).doc.i, i);
-  console.log("PASS WASM memory volume, native interchange, CoW and 500 lookups");
+  const mem = await createBloodDB(module);
+  mem.json(["init", "--memory"]);
+  const rows = [
+    {op:"put", id:"a", doc:{value:1}},
+    {op:"vector", id:"a", vector:[1, 2, 3, 4, 5]},
+    {op:"vector", id:"b", vector:[-2, -4, -6, -8, -10]},
+    {op:"edge", from:"a", relation:"refers", to:"b", doc:{count:1}}
+  ];
+  assert.equal(mem.rows(["batch", "--atomic"], rows.map(r => JSON.stringify(r)).join("\n")).length, 4);
+  mem.json(["snapshot", "create", "vectors"]);
+  const search = ["search", "--id", "a"];
+  const hits = mem.json(["vector", ...search]);
+  assert.deepEqual(hits.hits.map(h => h.score), [1, -1]);
+  assert.equal(mem.rows(["scan", "--keys", "--prefix", "@vector/"]).length, 2);
+  assert.throws(() => mem.json(["vector", "put", "bad", "[0,0]"]), {code:"ERR_INVALID_VECTOR"});
+  writeFileSync(path, mem.image());
+  assert.deepEqual(JSON.parse(native("vector", ...search)), hits);
+  assert.equal(JSON.parse(native("edge", "list", "b", "--incoming")).from, "a");
+  native("vector", "delete", "b");
+  const fresh = await createBloodDB(module, readFileSync(path));
+  assert.equal(fresh.json(["vector", ...search]).hits.length, 1);
+  assert.deepEqual(fresh.json(["vector", ...search, "--snapshot", "vectors"]), hits);
+  assert.equal(fresh.json(["verify"]).latest_rev, 5);
+  console.log("PASS WASM memory volume, native interchange, CoW, 500 lookups, vectors and edges");
 } finally {
   rmSync(dir, {recursive: true, force: true});
 }

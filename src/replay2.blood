@@ -86,10 +86,11 @@ priv fn replay_file(src: std.os.Fd, target: std.os.Fd, size: u64, seed: std.cryp
     if chosen.end > size { fail err("ERR_CORRUPT") }
     if !recover && chosen.end != size { fail err("ERR_TORN_TAIL") }
     let floor = std.bytes.load_u64_le(initial, 33)
-    let expected = initial_at(initial.view_range(17, 33), floor)?
+    let expected = initial_at(initial.view_range(17, 33), floor, memory_flag(initial))?
     if rebuild { write_full(target, 0, expected)? }
     let db = empty_db(seed, false, chosen.file_tag)
     db.floor = floor
+    db.memory = memory_flag(initial)
     let report = Replay { slot: db.slot, older: db.slot }
     let bytes = std.bytes.Bytes.new()
     let out_at = FILE_HEADER + 8

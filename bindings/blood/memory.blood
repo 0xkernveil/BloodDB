@@ -8,7 +8,7 @@ priv shareable extern service Browser {
     fn read(pos: u32, mut dst: [u8]) -> u32 = "bdb_read"
     fn write(pos: u32, src: [u8]) -> u32 = "bdb_write"
     fn input(mut dst: [u8]) -> u32 = "bdb_input"
-    fn output(src: [u8]) -> u32 = "bdb_output"
+    fn output(src: [u8], diagnostic: u32) -> u32 = "bdb_output"
     fn random(mut dst: [u8]) = "bdb_random"
 }
 
@@ -39,10 +39,10 @@ priv layer BrowserIO: std.sys.Stdio, std.sys.Random needs { Browser } {
         web_read(mut into, 0, cap, true)?
     }
     fn write_out(data: [u8]) fails { std.sys.IoError } {
-        if Browser.output(data).to_u64() != data.len { fail std.sys.io(.Invalid, "") }
+        if Browser.output(data, 0).to_u64() != data.len { fail std.sys.io(.Invalid, "") }
     }
-    fn write_err_bytes(data: [u8]) { let _ = Browser.output(data) }
-    fn eprintln(s: str) { let _ = Browser.output(s) }
+    fn write_err_bytes(data: [u8]) { let _ = Browser.output(data, 0) }
+    fn eprintln(s: str) { let _ = Browser.output(s, 1) }
     fn is_tty(_fd: i32) -> bool { false }
 }
 
@@ -186,11 +186,11 @@ pub fn blooddb_mem_exec(argv: [u8]) -> u32 needs { Browser } {
         try { web_command(argv)?; 0 } catch {
             Error { code, line, imported, details } => {
                 let rc = exit_code(code)
-                let _ = Browser.output(diagnostic(Error { code, line, imported, details }))
+                let _ = Browser.output(diagnostic(Error { code, line, imported, details }), 1)
                 rc.to_u32()
             }
             std.sys.IoError { .. } | std.os.Errno { .. } => {
-                let _ = Browser.output(diagnostic(err("ERR_IO")))
+                let _ = Browser.output(diagnostic(err("ERR_IO")), 1)
                 1
             }
         }

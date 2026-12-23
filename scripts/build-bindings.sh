@@ -26,7 +26,7 @@ case "$target" in
     }' ;;
     *) exit 2 ;;
 esac
-cp "bindings/blood/$target.blood" "$pkg/src/"
+cp "bindings/blood/$target.blood" "$pkg/src/embedded_$target.blood"
 cat >"$pkg/package.blood" <<EOF
 Package {
     name: "blooddb"

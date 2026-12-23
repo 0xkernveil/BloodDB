@@ -66,6 +66,7 @@ priv fn add_revision(fd: std.os.Fd, db: Database, mut tx: Tx, key: str, kind: u8
     check_id(key)?
     if raw.len > MAX_DOC || tx.count >= MAX_ROWS || 44 + key.len() + raw.len > MAX_BATCH - tx.data.len() ||
         tx.count >= std.u64.MAX - db.current.latest { fail err("ERR_LIMIT_EXCEEDED") }
+    if db.memory { memory_value(key, kind, raw, db.adopting)? }
     let prev = if tx.delta.get_cloned_str(key) is .Some(old) { old }
         else { find_link(fd, db.view, key, mut tx.cache)? }
     if kind == 2 && !(tx.cmd.op == RETAIN && prev.at == 0 && rev <= db.floor) {

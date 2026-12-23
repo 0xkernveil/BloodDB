@@ -45,6 +45,13 @@ int main(void) {
     uint64_t count = blooddb_exec((const uint8_t *)query, strlen(query), NULL, 0, 1, small, sizeof small);
     assert(count == sizeof data && small[0] == 0x45);
     expect("[]", 2, "ERR_INVALID_ARG");
+    expect("[\"init\",\"memory.bdb\",\"--memory\"]", 0, "\"latest_rev\":0");
+    const float vec[] = {0.25f, -0.5f, 0.25f, 0.5f};
+    run("[\"vector\",\"memory.bdb\",\"put\",\"v\",\"--f32le\"]", vec, sizeof vec, 0);
+    expect("[\"vector\",\"memory.bdb\",\"search\",\"--id\",\"v\"]", 0, "\"score\":1");
+    expect("[\"edge\",\"memory.bdb\",\"add\",\"v\",\"ref\",\"w\"]", 0, "\"rev\":2");
+    expect("[\"edge\",\"memory.bdb\",\"list\",\"w\",\"--incoming\"]", 0, "\"from\":\"v\"");
+    expect("[\"verify\",\"memory.bdb\"]", 0, "\"ok\":true");
     blood_thread_leave();
     puts("PASS embedded native ABI, snapshot, scoped merge, raw bytes and output capacity");
     return 0;

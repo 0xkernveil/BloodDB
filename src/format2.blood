@@ -3,6 +3,7 @@ namespace blooddb
 // TXN2 is the portable, replayable command. The CoW pages that follow it
 // are derived. END2 seals the command, page run and prior chain together.
 priv const V2_FEATURES: u32 = 7
+priv const MEMORY_FEATURE: u32 = 16
 priv const TX_HEADER: u64 = 64
 priv const FOOT: u64 = 384
 priv const MAX_ROWS: u64 = 65536
@@ -37,11 +38,20 @@ priv fn crc_ok(b: [u8]) -> bool {
     b.len >= 4 && std.hash.crc32c(b[0..b.len - 4]) == std.bytes.load_u32_le(b, b.len - 4)
 }
 
-priv fn header2(uuid: [u8], floor: u64) -> std.bytes.Bytes fails { Error } {
+priv fn features(floor: u64, memory: bool) -> u32 {
+    let flags = if floor == 0 { V2_FEATURES } else { V2_FEATURES | 8 }
+    if memory { flags | MEMORY_FEATURE } else { flags }
+}
+
+priv fn memory_flag(b: [u8]) -> bool {
+    (std.bytes.load_u32_le(b, 12) & MEMORY_FEATURE) != 0
+}
+
+priv fn header2(uuid: [u8], floor: u64, memory: bool) -> std.bytes.Bytes fails { Error } {
     let b = file_header(uuid)?
     b.truncate(60)
     b.put_u16_le(8, 2)
-    b.put_u32_le(12, if floor == 0 { V2_FEATURES } else { V2_FEATURES | 8 })
+    b.put_u32_le(12, features(floor, memory))
     b.put_u64_le(33, floor)
     seal(mut b)
     b
@@ -50,7 +60,7 @@ priv fn header2(uuid: [u8], floor: u64) -> std.bytes.Bytes fails { Error } {
 priv fn header_tag(b: [u8]) -> u32 fails { Error } {
     if b.len < FILE_HEADER || !b[0..8].eq(MAGIC) || !crc_ok(b[0..FILE_HEADER]) { fail err("ERR_CORRUPT") }
     if std.bytes.load_u16_le(b, 8) != 2 || std.bytes.load_u16_le(b, 10) != 64 ||
-        std.bytes.load_u32_le(b, 12) != (if std.bytes.load_u64_le(b, 33) == 0 { V2_FEATURES } else { V2_FEATURES | 8 }) ||
+        std.bytes.load_u32_le(b, 12) != features(std.bytes.load_u64_le(b, 33), memory_flag(b)) ||
         b[16] != 1 || !zero(b[41..60]) {
         fail err("ERR_UNSUPPORTED_VERSION")
     }
@@ -89,12 +99,8 @@ priv fn parse_slot(b: [u8], file_tag: u32, side: u64) -> Option<Slot> {
     .Some(Slot { file_tag, gen, end, tag })
 }
 
-priv fn initial_bytes(uuid: [u8]) -> std.bytes.Bytes fails { Error } {
-    initial_at(uuid, 0)?
-}
-
-priv fn initial_at(uuid: [u8], floor: u64) -> std.bytes.Bytes fails { Error } {
-    let b = header2(uuid, floor)?
+priv fn initial_at(uuid: [u8], floor: u64, memory: bool) -> std.bytes.Bytes fails { Error } {
+    let b = header2(uuid, floor, memory)?
     let tag = header_tag(b)?
     let slot = slot_bytes(Slot { file_tag: tag, tag })
     b.resize(PAGE, 0)

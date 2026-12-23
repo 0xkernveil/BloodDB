@@ -32,8 +32,8 @@ priv fn run_request(fd: std.os.Fd, mut db: Database, mut cache: Window, r: Reque
     }
 }
 
-priv fn typed_request(line: [u8], seed: std.crypto.SipKey) -> Request fails { Error } {
-    request(line, seed, true) catch { std.json.Bad { .. } => fail err("ERR_INVALID_JSON"), _ => ? }
+priv fn typed_request(line: [u8], db: Database) -> Request fails { Error } {
+    request(line, db.seed, true, db.memory) catch { std.json.Bad { .. } => fail err("ERR_INVALID_JSON"), _ => ? }
 }
 
 priv fn batch2(fd: std.os.Fd, mut db: Database, atomic: bool)
@@ -47,7 +47,7 @@ priv fn batch2(fd: std.os.Fd, mut db: Database, atomic: bool)
         line += 1
         if blank(r.line) { continue }
         try {
-            let req = typed_request(r.line, db.seed)?
+            let req = typed_request(r.line, db)?
             if atomic {
                 let response = stage_request(fd, db, mut tx, req)?
                 answers.push_str(response)

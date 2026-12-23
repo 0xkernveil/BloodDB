@@ -83,10 +83,12 @@ priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str])
     let argument = ""
     let raw = false
     let all = false
+    let keys_only = false
     let jsonl = false
     let rev: Option<u64> = .None
     let starts: Option<str> = .None
     while i < a.len {
+        if a[i] == "--keys" && op == "scan" && !keys_only { keys_only = true; i += 1; continue }
         if a[i] == "--raw" && op == "get" && !raw { raw = true; i += 1; continue }
         if a[i] == "--all-revisions" && op == "export" && !all { all = true; i += 1; continue }
         if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
@@ -106,13 +108,14 @@ priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str])
     let cache = window()
     if op == "get" { query_one(fd, db, mut cache, a[2], rev, raw, false)? }
     else if op == "history" { query_history(fd, db, a[2], false)? }
-    else if op == "scan" || jsonl { export2(fd, db, all, starts ?? "")? }
+    else if op == "scan" || jsonl { export2(fd, db, all, starts ?? "", keys_only)? }
     else { fail err("ERR_INVALID_ARG") }
 }
 
 priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     match a[0] {
+        "vector" | "edge" => memory_command(fd, mut db, a)?
         "merge" => merge_command(fd, mut db, a)?
         "log" => log_history(fd, db, a)?
         "diff" => diff_views(fd, db, a)?
@@ -134,7 +137,7 @@ priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
         }
         "status" if a.len == 2 => {
             let v = db.view.state
-            out("{\"format\":2,\"branch\":${std.json.encode(db.current.active)},\"commit\":${v.gen},\"head_rev\":${v.latest},\"latest_rev\":${db.current.latest},\"bytes\":${db.slot.end},\"retained_from\":${db.floor},\"tail_rows\":${v.pending},\"tail_bytes\":${v.pending_bytes},\"index_field\":${std.json.encode(v.field)}}")?
+            out("{\"format\":2,\"memory\":${db.memory},\"branch\":${std.json.encode(db.current.active)},\"commit\":${v.gen},\"head_rev\":${v.latest},\"latest_rev\":${db.current.latest},\"bytes\":${db.slot.end},\"retained_from\":${db.floor},\"tail_rows\":${v.pending},\"tail_bytes\":${v.pending_bytes},\"index_field\":${std.json.encode(v.field)}}")?
         }
         _ => fail err("ERR_INVALID_ARG")
     }
@@ -143,6 +146,8 @@ priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
 priv fn execute2(fd: std.os.Fd, mut db: Database, a: [str])
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let first: u64 = match a[0] {
+        "vector" if a.len >= 3 && (a[2] == "put" || a[2] == "delete") => 4
+        "edge" if a.len >= 3 && (a[2] == "add" || a[2] == "remove") => 6
         "batch" => 2
         "put" | "delete" | "merge" => 3
         "restore" | "import" => 5

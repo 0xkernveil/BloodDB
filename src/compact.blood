@@ -99,7 +99,8 @@ priv fn retain(src: std.os.Fd, current: Database, dst: std.os.Fd, mut db: Databa
 
 priv fn compact_file(src: std.os.Fd, current: Database, a: [str], uuid: [u8])
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
-    if (a.len != 4 && a.len != 6) || a[2] != "--output" ||
+    let adopt = a.len == 5 && a[4] == "--memory"
+    if (a.len != 4 && a.len != 6 && !adopt) || a[2] != "--output" || a[3].is_empty() ||
         (a.len == 6 && a[4] != "--keep-last") { fail err("ERR_INVALID_ARG") }
     let keep = if a.len == 6 { parse_rev(a[5])? } else { 0 }
     let trim = keep > 0 && keep < current.current.latest
@@ -111,10 +112,12 @@ priv fn compact_file(src: std.os.Fd, current: Database, a: [str], uuid: [u8])
     errdefer { if owned { discard_temp(tmp) } }
     defer std.sys.Fs.close(move dst)?
     std.sys.Fs.lock(dst, .ExclusiveNonBlocking)?
-    let init = initial_at(uuid, floor)?
+    let init = initial_at(uuid, floor, current.memory || adopt)?
     write_full(dst, 0, init)?
     let db = empty_db(current.seed, false, header_tag(init)?)
     db.floor = floor
+    db.memory = current.memory || adopt
+    db.adopting = adopt && !current.memory
     let retained = if trim { retain(src, current, dst, mut db)? }
         else { repack(src, current, dst, mut db)?; origin.rows }
     if db.current.latest != current.current.latest { fail err("ERR_CORRUPT") }

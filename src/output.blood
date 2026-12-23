@@ -5,6 +5,7 @@ pub fn exit_code(code: str) -> u8 {
         "ERR_CONFLICT" | "ERR_PINNED" | "ERR_AMBIGUOUS_BASE" | "ERR_HEAD_CHANGED" => 5
         "ERR_NOT_FOUND" | "ERR_HISTORY_PRUNED" | "ERR_REV_OUT_OF_RANGE" | "ERR_NO_INDEX" => 3
         "ERR_CORRUPT" | "ERR_TORN_TAIL" | "ERR_UNSUPPORTED_VERSION" => 4
+        "ERR_MEMORY_DISABLED" | "ERR_INVALID_VECTOR" | "ERR_INVALID_EDGE" | "ERR_RESERVED_KEY" |
         "ERR_INVALID_ARG" | "ERR_INVALID_TEXT" | "ERR_INVALID_ID" | "ERR_INVALID_JSON" |
         "ERR_DUPLICATE_KEY" | "ERR_LIMIT_EXCEEDED" | "ERR_ALREADY_EXISTS" => 2
         _ => 1
@@ -18,6 +19,10 @@ pub fn diagnostic(e: Error) -> str {
         "ERR_CONFLICT" => "Resolve the listed keys before merging"
         "ERR_AMBIGUOUS_BASE" => "Choose one of the common ancestors with --base"
         "ERR_HEAD_CHANGED" => "The selected branch has advanced"
+        "ERR_MEMORY_DISABLED" => "Use init DB --memory or compact DB --output NEW_DB --memory"
+        "ERR_INVALID_VECTOR" => "Expected a nonzero vector of 1 to 16384 finite f32 values"
+        "ERR_INVALID_EDGE" => "Expected a valid directed edge key and JSON object"
+        "ERR_RESERVED_KEY" => "Existing history uses a reserved memory key"
         "ERR_INVALID_TEXT" => "Expected valid UTF-8 text"
         "ERR_NO_INDEX" => "No index on this field in the selected view"
         "ERR_INVALID_ID" => "Expected a nonempty ID without NUL, CR or LF"

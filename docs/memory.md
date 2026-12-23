@@ -1,0 +1,63 @@
+# Versioned agent memory
+
+Use this optional module to keep a local document, an embedding supplied by your application and directed links in the same versioned database. BloodDB runs an exhaustive cosine search. It has no model, tokenization, automatic re-embedding or network dependency. The tests and demo use synthetic coordinates. Choose a consistent model and normalization policy in your application.
+
+Run `make demo-memory` for a checked [branch review](../examples/agent_memory.py). It uses a temporary database and compares the transferred file byte-for-byte.
+
+## Enable it
+
+```sh
+b=./build/blooddb
+db=memory.bdb
+"$b" init "$db" --memory
+"$b" batch "$db" --atomic <<'JSONL'
+{"op":"put","id":"guide","text":"Local installation guide"}
+{"op":"vector","id":"guide","vector":[1,0,0]}
+{"op":"put","id":"faq","doc":{"title":"Questions"}}
+{"op":"vector","id":"faq","vector":[0.6,0.8,0]}
+{"op":"edge","from":"guide","relation":"links","to":"faq","doc":{"weight":0.8}}
+JSONL
+"$b" snapshot "$db" create baseline
+"$b" branch "$db" create editor
+"$b" vector "$db" put faq '[0,1,0]' --branch editor
+"$b" vector "$db" search '[1,0,0]' --branch editor --limit 2
+"$b" vector "$db" search --id guide --snapshot baseline
+"$b" edge "$db" list faq --incoming
+"$b" diff "$db" main editor
+"$b" merge "$db" editor --dry-run
+"$b" merge "$db" editor --if-head 1 --if-source 4
+"$b" verify "$db"
+```
+
+Every new memory file requires [format 2](format-v2.md) feature bit 16. Earlier readers fail closed. Use `status` to see `memory`. Plain databases keep unrestricted keys and reject domain commands with `ERR_MEMORY_DISABLED`. To enable the module for a plain format 2 file, use `compact old.bdb --output new.bdb --memory`. This creates a separate file with new commit IDs. It refuses to reinterpret existing names starting with `@vector/` or `@edge/`, even in deleted or unreferenced history. Migrate format 1 through `dump` and `load` first.
+
+## Vectors
+
+| Command after `vector DB` | Behavior |
+| --- | --- |
+| `put ID ARRAY` | Store a JSON array as 1–16,384 little-endian f32 components. |
+| `put ID --stdin` or `put ID --f32le` | Read the JSON array or packed binary coordinates from stdin. |
+| `get ID [--rev N] [--raw]` | Return decoded coordinates or exact packed bytes. Array output is for display and interchange. Use raw output for bitwise equality. |
+| `search ARRAY [--limit N] [--prefix ID]` | Return at most N hits. Default 10, maximum 1,024. The prefix applies to logical vector IDs. |
+| `search --stdin`, `search --f32le` or `search --id ID` | Supply the query by stdin or from the same selected view. A stored query can match itself. |
+| `delete ID` | Append a vector tombstone. |
+
+NaN, infinity, empty or zero-norm vectors and lengths that are not a multiple of four bytes fail with `ERR_INVALID_VECTOR`. JSON components are parsed as f64 and rounded to f32. A nonzero component that would become zero is rejected. Signed zeros are allowed inside a nonzero vector. The binary path preserves original bits. Oversized values fail with `ERR_LIMIT_EXCEEDED`.
+
+Search examines the selected view after tombstones. Vectors with a different number of components are skipped and counted in `skipped_dimensions`. `scanned` counts scored vectors. Scores are ordered from highest to lowest, with ties broken by ascending UTF-8 bytes of the ID. Rounding can affect nearly equal scores. Equal dimensionality does not guarantee compatible models. Separate models with ID prefixes and use `--prefix`.
+
+The [SIMD kernel](../src/vector_math.blood) folds groups of four f32 components into short partial sums and combines them in f64. Remainders use scalar operations. Tiny norms or a nonfinite intermediate retry in f64. The [scanner](../src/vector.blood) sorts matching row offsets before reading, checks row CRCs, and keeps a bounded heap. Memory scales with matching key metadata, the read window and the requested top K. All matching vectors are read. There is no approximate index. See the [admission evidence](../research/vector-readiness.md).
+
+## Directed edges
+
+- `edge DB add FROM REL TO [JSON]` creates or replaces one directed relation. Properties default to `{}` and must be a valid JSON object.
+- `edge DB list ID [--relation REL] [--incoming]` emits JSONL. The default lists outgoing edges via a prefix scan. The optional incoming view scans the edge namespace. Self-loops are valid.
+- `edge DB remove FROM REL TO` appends a tombstone. There are no foreign keys or cascading deletes. An edge can precede its endpoints. Editing or deleting a document does not implicitly change vectors or links.
+
+## Versioning and interoperability
+
+Reads accept `--branch`, `--snapshot` or `--commit`. Writes accept `--branch` and `--if-head`. A single `batch --atomic` can combine documents, vectors and edges. A vector operation accepts either `vector` or `base64` (packed f32 LE). Delete with `{"op":"unvector","id":"guide"}` or `{"op":"unedge","from":"guide","relation":"links","to":"faq"}`. Batch replies show physical keys.
+
+The opt-in module uses byte rows at `@vector/ID` and JSON rows at `@edge/FROM/REL/TO`. Edge segments replace `%` with `%25` and `/` with `%2F`, in that order. The full encoded key must fit 256 UTF-8 bytes. The reserved forms are validated on every write and during full replay. Raw KV commands, `history`, `restore`, `scan`, `diff` and `merge --resolve` use these physical keys. Vector conflicts use whole-value byte equality. Edge properties can use `--json-fields`. A document and its vector are independent keys even when written atomically. Review their combined diff before accepting concurrent edits.
+
+The [C, Python and WASM interfaces](embedding.md) call the same engine. Python also exposes `db.batch(edits)`, `db.put_vector(key, values)`, `db.search(query, limit=10, prefix="")` and `db.edges(key)`. Supply a sequence, packed bytes or an existing vector ID for search. For larger responses set `capacity=` explicitly. No external service sees the plaintext data.
