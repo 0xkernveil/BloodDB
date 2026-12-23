@@ -1,6 +1,8 @@
-# Embedding BloodDB on macOS and the web
+# Embedding BloodDB
 
 Both targets are built by [the binding script](../scripts/build-bindings.sh) from the same Blood storage and command sources as the native executable. They call the engine in-process. Each operation opens and closes one database, so batch small operations together. These interfaces are experimental.
+
+For agents, use the [MCP setup guide](../mcp/README.md) to scope tool access to a private file. The [Node SDK](../bindings/node/README.md) offers the same high-level operations on an in-process WASM image or a native file via a CLI subprocess. Check the [platform matrix](platforms.md) before building.
 
 ## Native calls
 
@@ -9,7 +11,7 @@ make test-bindings
 cc -std=c11 -Ibuild tests/embedded.c build/libblooddb.a -o build/client
 ```
 
-`make bindings` produces `build/blooddb.h`, `build/libblooddb.a` and `build/libblooddb.dylib`. The [C example](../tests/embedded.c) shows thread registration, error checking, snapshots, merge and binary data. The test links it both ways and independently opens its outputs with the CLI.
+`make bindings` produces `build/blooddb.h`, `build/libblooddb.a` and either `build/libblooddb.dylib` on macOS or `build/libblooddb.so` on Linux. For a Linux static link, add `-pthread -ldl -lm` after the archive above. The [C example](../tests/embedded.c) shows thread registration, error checking, snapshots, merge and binary data. The test links it both ways and independently opens its outputs with the CLI.
 
 - Include the generated header. Register each calling thread with `blood_thread_enter()`, check the return value, and call `blood_thread_leave()` when done. After every call check `blood_last_trap_code()` before interpreting the result.
 - `blooddb_exec` takes UTF-8 bytes for a JSON array of command arguments such as `["get","example.bdb","a","--raw"]`, an input byte slice for stdin, a `uint32_t` buffered flag (0 for Stable, 1 for buffered), and a caller-owned output byte slice. Use valid, non-overlapping buffers as the header specifies. Lengths exclude terminators. Avoid untrusted arguments, which can select native filesystem paths.
@@ -57,7 +59,17 @@ The [Blood memory layer](../bindings/blood/memory.blood) addresses one in-memory
 
 ## Offline playground
 
-Open `build/playground.html` directly in Chrome. It contains the module, CSS, JavaScript and a synthetic example. All processing happens locally. Open file reads a copy. Save revision changes that copy. Save file downloads a database. Closing or resetting the page discards unsaved work. The console accepts a command without a database path. Quote JSON arguments using single quotes. The editor supports text, JSON and base64 for binary data. The lists page through 100 names at a time. Saving an unedited text value preserves a leading BOM and CRLF bytes. Edited text uses the textarea's normalized line endings. On Chrome with source-aware JSON parsing the console retains large integers and decimal spellings. Use `execute(["get", key, "--raw"])` to preserve original JSON bytes in JavaScript. `json` and `rows` decode numbers as standard JavaScript numbers. Use the CLI for large datasets and exact byte-oriented editing.
+Run `make wasm`, then open `build/playground.html` or `site/index.html` directly in a modern browser. Both files include the same engine, CSS, JavaScript and synthetic data. No local server is needed. The [Pages workflow](../.github/workflows/pages.yml) publishes only the generated page after its tests pass.
+
+Each demo starts in its own WASM volume. Switch between light and dark modes, inspect the commands, or copy a demo into the editor after confirming replacement of its current contents.
+
+- **AI Agent Gone Rogue** shows a fabricated receipt and refund. Drop the fork or remove the false data, review a JSON field merge and preserve an independent change on main.
+- **Time-Travel & Key Restore** lets you select an earlier banner and append its value as a new revision. History remains available.
+- **Branchable Vector + Graph Memory** changes a document, its vector and its links together. Compare exact cosine rankings and directed edges on two branches with different queries.
+
+`make test-wasm` checks native file interchange, the embedded module and all three [scenario implementations](../tests/playground_guides.test.mjs) in Node. It exercises the bundled event handlers with simulated controls. Browser rendering is a separate check.
+
+In the editor, Open file reads a copy. Save revision changes that copy. Save file downloads a database. Closing or resetting the page discards unsaved work. The console accepts a command without a database path. Quote JSON arguments using single quotes. The editor supports text, JSON and base64 for binary data. The lists page through 100 names at a time. Saving an unedited text value preserves a leading BOM and CRLF bytes. Edited text uses the textarea's normalized line endings. On Chrome with source-aware JSON parsing the console retains large integers and decimal spellings. Use `execute(["get", key, "--raw"])` to preserve original JSON bytes in JavaScript. `json` and `rows` decode numbers as standard JavaScript numbers. Use the CLI for large datasets and exact byte-oriented editing.
 
 Optional browser acceptance uses a disposable Chrome profile, local files and no server.
 
@@ -68,7 +80,7 @@ make test-playground
 
 [The check](../tests/playground.mjs) exercises the real embedded module, navigation, editing, read-only snapshots, branches, history, diff, HTML escaping, reset, download, independent native verification and reopen. It fails on page errors, non-local requests or horizontal page overflow. It writes screenshots to `build/qa/view-{1536,1366,390}.png`.
 
-Local Chrome acceptance on 2026-12-23 used the following visual checks against the design study.
+The following Chrome results apply only to the **v0.4.1 editor** tested on 2026-12-23. Browser acceptance of the v0.5 layout and guides remains pending.
 
 | Area | Observed result |
 | --- | --- |

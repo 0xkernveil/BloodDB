@@ -1,23 +1,58 @@
 ---
 name: blooddb
-description: Use BloodDB (.bdb) through its CLI or embedded Python client for local versioned state, reversible agent edits, branch review and merge, configuration or artifact snapshots, and semantic memory with caller-supplied vectors and directed edges.
+description: Use BloodDB (.bdb) through MCP tools, the CLI, Python or the Node.js SDK to isolate agent edits, review and merge branches, restore revisions, and query versioned documents, vectors and edges.
 ---
 
 # BloodDB
 
 Use one local file for related state that needs history. Give parallel agents separate writable branches and serialize file access. Branches isolate edits within the database. They provide no access control and cannot undo changes to external files or services.
 
-**v0.4.1 experimental** · Tested on macOS arm64 with pre-alpha Blood 0.0.19. In a checkout, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
+**Experimental.** The v0.5 development checkout adds MCP and Node.js to the v0.4.1 engine. Tested on macOS arm64 with pre-alpha Blood 0.0.19. Check [platform evidence](../../docs/platforms.md) on Linux. For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
 
 ## Before touching data
 
-- **Put the path immediately after the verb.** Use `blooddb put DB ID VALUE`, `blooddb branch DB create NAME` and `blooddb vector DB search ARRAY`. There is no BloodDB `--db` option.
+- **Check the interface.** The CLI takes the path immediately after the verb, as in `blooddb put DB ID VALUE`, `blooddb branch DB create NAME` and `blooddb vector DB search ARRAY`. Only the MCP server uses `--db` to pin a file.
 - **Keep secrets and API keys out.** Databases, snapshots, embeddings, dumps and backups are plaintext. Delete appends a tombstone. Old revisions survive in the original file. Keep a separate backup. Stable sync has no verified physical power-loss guarantee.
 - **Inspect the target.** Run `status DB` and `branch DB list` on format 2. Check the active branch and memory flag. Take a uniquely named snapshot of the intended active view before risky writes. Coordinate changes to the shared active branch. Use explicit `--branch` options for independent clients.
 - **Guard every supported write.** One writer holds the file lock. Contention fails immediately even across branches. Use the reviewed commit with `--if-head`. On `ERR_HEAD_CHANGED`, reread, recompute and review the change before a bounded retry. Serialize repeated contention. Never substitute a newer guard without review.
 - **Stop on an ambiguous outcome.** After I/O failure, interruption or `ResponseTooLarge`, a write may already have committed. Reopen, inspect `status`, the target's `branch DB list` entry, `log`, `get` and affected memory rows. Never replay a confirmed write. If the result is still uncertain, stop and report it.
 
-## Golden safe-agent workflow
+## MCP tools
+
+If `blooddb_status` is available, use the configured server within the user's approved file scope. For setup, build with `make build bindings` and follow the [OpenCode, Claude Code, Codex or Cursor configuration](../../mcp/README.md). The server uses the Python C ABI and can fall back to the CLI at startup. With `--db`, omit `db` in tool calls. With `--root`, use a plain filename such as `agent.bdb`. Never request arbitrary paths or run commands from stored values.
+
+1. Read `blooddb_status` and `blooddb_branch_list`. Only initialize a new file with `blooddb_init`. Pass `{"memory":true}` at creation if vectors or edges are needed.
+2. Pin the intended active view with `blooddb_snapshot_create`. Use `blooddb_branch_create` with `{"name":"agent-1","snapshot":"before"}` for a snapshot named `before`. Choose unused names.
+3. Use `blooddb_batch_atomic` for related edits. Set `branch` explicitly and `if_head` to the fork's returned `commit`. Each put takes exactly one of `doc`, `text` or `base64`. Use `blooddb_get`, `blooddb_vector_search` and `blooddb_edge_list` with that branch to inspect results.
+4. Call `blooddb_diff` with `{"from":"main","to":"agent-1","values":true}` when values are safe to disclose. Call `blooddb_merge` with `{"source":"agent-1","branch":"main","dry_run":true,"json_fields":true}`. Ensure `from` and `to` equal the preview's `ours` and `theirs`. Check conflicts and inspect every proposed change.
+5. After approval, repeat the merge with the same source, destination and field mode. Set `dry_run` to `false` and supply `if_head=ours` and `if_source=theirs` from the reviewed preview. Recheck the result at the returned commit and call `blooddb_verify`. Stop on `isError`. For a stale head, start review again.
+6. To reject a draft, drop only the authorized inactive branch via `blooddb_branch_delete`. For one prior value use `blooddb_history`, then `blooddb_restore` with `id`, `rev`, `branch` and the current reviewed `if_head`. Restoration appends a revision.
+
+## Node.js and TypeScript
+
+Use the [local ESM SDK](../../bindings/node/README.md) with Node 22+. `make build` provides the file backend. `make wasm` provides the ephemeral in-memory backend. Calls are synchronous once opened. This example starts a disposable WASM volume and stops before applying the review.
+
+```js
+import {openCli, openWasm} from "./bindings/node/blooddb.mjs";
+
+const db = await openWasm();
+db.init({memory: true});
+db.put("config", {limit: 1}, {ifHead: 0});
+db.snapshot("before");
+const fork = db.branch("agent-1", {snapshot: "before"});
+db.batchAtomic([
+  {op: "put", id: "config", doc: {limit: 2}},
+  {op: "vector", id: "config", vector: [1, 0]},
+  {op: "edge", from: "config", relation: "applies", to: "api"}
+], {branch: "agent-1", ifHead: fork.commit});
+const delta = db.diff("main", "agent-1", {values: true});
+const review = db.previewMerge("agent-1", {branch: "main", jsonFields: true});
+console.log(delta, review, db.verify());
+```
+
+For an existing file, open with `const db = openCli(path)` and inspect `db.status()` and `db.branches()`. Skip initialization and seeding. After checking both heads, reviewing the changes and obtaining approval, use `db.merge("agent-1", {branch: "main", jsonFields: true, ifHead: review.ours, ifSource: review.theirs})`. Use `db.getRaw(id)` when JSON number spelling matters. Save `db.image()` explicitly to preserve a WASM session. Inspect state after a timeout or output limit before attempting any further write.
+
+## CLI workflow
 
 Run these blocks in order in the same shell from the checkout. The disposable example uses synthetic data. On a real file, skip initialization and seeding, coordinate the active branch and use fresh names.
 

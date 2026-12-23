@@ -4,7 +4,7 @@ Give a local agent a versioned database. It can fork an experiment, inspect the 
 
 ## Build and smoke-test
 
-From a trusted BloodDB checkout on macOS arm64 with the Xcode Command Line Tools installed, run the following.
+From a trusted BloodDB checkout on macOS arm64 with the Xcode Command Line Tools installed, run the following. For Linux builds check the [platform matrix](../docs/platforms.md) first.
 
 ```sh
 make bootstrap
@@ -22,7 +22,7 @@ The smoke test lists tools without creating a database. The default backend load
 
 ## Client configuration
 
-Replace `/absolute/BloodDB` with the checkout path and `/absolute/data` with an **existing private directory**. Merge the entry into existing settings. Start with a disposable file and review the client's tool permissions. The examples use one pinned file. Client-specific configuration formats are linked below. The automated tests exercise the wire protocol, not the client applications.
+Replace `/absolute/BloodDB` with the checkout path and `/absolute/data` with an **existing private directory**. Merge the entry into existing settings. Start with a disposable file and review the client's tool permissions. The examples use one pinned file. The [verification record](../docs/release-notes-v0.5.0-draft.md) covers these commands and the official TypeScript MCP clients. Testing inside the four agent applications is still pending.
 
 ### OpenCode · `opencode.json`
 

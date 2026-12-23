@@ -1,5 +1,7 @@
 # BloodDB verification record
 
+For the development branch, see the [v0.5 draft checks](release-notes-v0.5.0-draft.md) and [Linux portability evidence](platforms.md). The browser observations and test counts below belong to their named releases.
+
 ## v0.4.1 experimental · 2026-12-23 UTC
 
 Tested locally on Apple M4, 16 GiB, APFS, macOS 26.6.2 arm64. The [pinned compiler](../research/blood-capabilities.md) reports `blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)`. Product storage sources are at `193a539`. The [console and browser checks](../tests/playground.mjs) include the subsequent UI changes. Host checks are local and use synthetic data.
