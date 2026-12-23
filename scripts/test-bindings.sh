@@ -4,9 +4,14 @@ out=$PWD/build
 scratch=$(mktemp -d "$out/test-ffi.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 cc=${CC:-cc}
-"$cc" -std=c11 -Ibuild -Wall -Wextra -Werror tests/embedded.c -Lbuild -lblooddb \
+set --
+if [ "$(uname -s)" = Linux ]; then
+    # Keep system libraries after the archive for single-pass ELF linkers.
+    set -- -pthread -ldl -lm
+fi
+"$cc" -std=c11 -Ibuild -Wall -Wextra -Werror tests/embedded.c -Lbuild -lblooddb "$@" \
     -Wl,-rpath,"$out" -o "$scratch/client-dynamic"
-"$cc" -std=c11 -Ibuild -Wall -Wextra -Werror tests/embedded.c build/libblooddb.a -o "$scratch/client-static"
+"$cc" -std=c11 -Ibuild -Wall -Wextra -Werror tests/embedded.c build/libblooddb.a "$@" -o "$scratch/client-static"
 for kind in dynamic static; do
     mkdir "$scratch/$kind"
     (

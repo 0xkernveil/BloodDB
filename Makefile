@@ -8,7 +8,7 @@ build:
 	sh scripts/build-native.sh "$(BLOOD)" blooddb
 
 bootstrap:
-	sh scripts/bootstrap-macos.sh
+	sh scripts/bootstrap.sh
 
 check:
 	$(BLOOD) check
@@ -44,7 +44,7 @@ benchmark: build
 
 # Apple clang 17's ASan runtime may stall before main on macOS 26.
 # Limit the alternate compiler to the diagnostic builds.
-LLVM_PREFIX ?= /opt/homebrew/opt/llvm@22
+LLVM_PREFIX ?= $(if $(filter Darwin,$(shell uname -s)),/opt/homebrew/opt/llvm@22,/usr)
 sanitize:
 	@test -x "$(LLVM_PREFIX)/bin/clang" || { echo "Set LLVM_PREFIX to the installed LLVM 22 prefix" >&2; exit 1; }
 	CC="$(LLVM_PREFIX)/bin/clang" PATH="$(LLVM_PREFIX)/bin:$$PATH" sh scripts/build-native.sh "$(BLOOD)" blooddb-asan --asan
@@ -52,7 +52,7 @@ sanitize:
 	sh scripts/build-native.sh "$(BLOOD)" blooddb-ubsan --ubsan
 	BLOODDB_BIN=build/blooddb-ubsan $(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 
-.PHONY: bindings wasm test-bindings test-wasm test-playground test-node test-all
+.PHONY: bindings wasm test-bindings test-wasm test-playground test-node test-mcp test-all
 
 bindings:
 	sh scripts/build-bindings.sh "$(BLOOD)" native
@@ -75,5 +75,10 @@ test-playground: test-wasm
 test-node: build wasm
 	$(NODE) --no-warnings --test tests/node_sdk.test.mjs
 
-test-all: test test-bindings test-wasm test-node
+test-mcp: build bindings
+	$(PYTHON) -m unittest tests/test_mcp.py
+
+# Build the native library before Python discovery so the MCP ABI tests run
+# even on a checkout without previous build products.
+test-all: test-bindings test test-wasm test-node
 	$(PYTHON) tests/indexed_history.py

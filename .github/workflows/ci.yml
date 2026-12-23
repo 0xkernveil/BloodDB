@@ -1,0 +1,66 @@
+name: BloodDB CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.host }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: macOS arm64
+            runner: macos-26
+            arch: arm64
+          - host: Linux x86_64
+            runner: ubuntu-24.04
+            arch: x86_64
+          - host: Linux ARM64
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Confirm native architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          uname -sm
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+      - name: Install WASM tools on macOS
+        if: runner.os == 'macOS'
+        run: brew install llvm@22 lld@22
+      - name: Install Clang, LLVM and LLD on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-18 llvm-18 lld-18
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          echo "LLVM_PREFIX=/usr/lib/llvm-18" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=/usr/lib/llvm-18/bin/wasm-ld" >> "$GITHUB_ENV"
+          echo "CC=clang-18" >> "$GITHUB_ENV"
+      - name: Install verified Blood 0.0.19
+        run: make bootstrap
+      - name: Test engine, bindings, MCP, SDK and playground
+        run: make test-all

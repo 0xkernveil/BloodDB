@@ -42,15 +42,23 @@ esac
 cd "$pkg"
 "$compiler" --db store check
 if [ "$target" = native ]; then
-    "$compiler" --db store build blooddb --emit cdylib --emit-header blooddb.h -o libblooddb.dylib
+    case "$(uname -s)" in
+        Darwin) shared=libblooddb.dylib ;;
+        Linux) shared=libblooddb.so ;;
+        *) echo "Unsupported native library host" >&2; exit 1 ;;
+    esac
+    "$compiler" --db store build blooddb --emit cdylib --emit-header blooddb.h -o "$shared"
     "$compiler" --db store build blooddb --emit staticlib -o libblooddb.a
-    mv libblooddb.dylib libblooddb.a blooddb.h "$out/"
+    mv "$shared" libblooddb.a blooddb.h "$out/"
 else
-    if [ -z "${BLOOD_WASM_LD:-}" ] && [ -x /opt/homebrew/opt/lld@22/bin/wasm-ld ]; then
-        export BLOOD_WASM_LD=/opt/homebrew/opt/lld@22/bin/wasm-ld
+    llvm=${LLVM_PREFIX:-}
+    if [ "$(uname -s)" = Darwin ]; then
+        llvm=${llvm:-/opt/homebrew/opt/llvm@22}
+        if [ -z "${BLOOD_WASM_LD:-}" ] && [ -x /opt/homebrew/opt/lld@22/bin/wasm-ld ]; then
+            export BLOOD_WASM_LD=/opt/homebrew/opt/lld@22/bin/wasm-ld
+        fi
     fi
-    llvm=${LLVM_PREFIX:-/opt/homebrew/opt/llvm@22}
-    if [ -x "$llvm/bin/clang" ]; then
+    if [ -n "$llvm" ] && [ -x "$llvm/bin/clang" ]; then
         CC=$llvm/bin/clang
         export CC BLOOD_CC=$CC PATH="$llvm/bin:$PATH"
     fi
