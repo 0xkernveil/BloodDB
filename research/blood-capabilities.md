@@ -4,6 +4,18 @@
 
 **G1-B / paged index and CoW — GO WITH LIMITATIONS** for experiments. The compiler rejected the eight negative cases below and a guarded 4 KiB search passed. This does not prove variable-size slot safety, the absence of compiler bugs, a crash-safe root switch or a correct commit DAG. Keep runtime checks and the linear v0 format. Branches remain out of v0.1.
 
+## Follow-up on 2026-12-23 with Blood 0.0.19
+
+These checks extend the dated Stage B table below. Its initial outcomes remain visible for provenance.
+
+| Capability | New evidence on this Mac |
+| --- | --- |
+| C14 | Verified arm64 four-lane operations in [the product kernel](../src/vector_math.blood) using the compiled [probe](vector-probe/main.blood). [Full file search](../benchmarks/results/v041.md) also passed the opt-in budget. |
+| C17 | `make test-bindings` compiled a generated C header, a static archive and a dylib. A [C caller](../tests/embedded.c) linked against each library and produced independently verified databases. [Python ctypes](../tests/ffi_smoke.py) accessed independent files on four threads. |
+| C20 | `make test-wasm` compiled the same core with LLVM 22 and wasm-ld and tested native interchange in [Node](../tests/wasm.mjs). `make test-playground` exercised the standalone HTML in Chrome. The stock MemFs/Capture path still depended on a pthread symbol. A [dedicated Blood service](../bindings/blood/memory.blood) uses six host hooks instead. This verifies that adapter only. |
+
+[The verification record](../docs/validation.md) covers publication failure tests and compatibility. Compiler probes and host checks do not certify another target, ABI version or physical storage device.
+
 ## Provenance and reproduction
 
 [Official pre-alpha release](https://github.com/anomalyco/blood/releases/tag/v0.0.19), MIT, public tag v0.0.19. GitHub release digest and SHA256SUMS.txt matched the macOS arm64 archive before installation. The public source commit and the private CI binary's self-reported build ID differ. This is archive verification, not a reproducible build attestation.

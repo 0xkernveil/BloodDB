@@ -1,13 +1,22 @@
-# BloodDB v0.1 source
+# BloodDB source map
 
-Build with Blood 0.0.19 from the project root using `make build`. The output is `build/blooddb`.
+Run `make build` from the project root using Blood 0.0.19. The executable is `build/blooddb`. Product code is Blood. The [bindings](../bindings/blood/) adapt the same command implementation to native C callers and WebAssembly. Python and JavaScript provide host adapters and tests.
 
-- [codec](codec.blood) handles pure little-endian v0 encoding, CRC32C and bounds checks.
-- [document](document.blood) validates strict JSON, decoded duplicate keys, numeric bounds and import IDs.
-- [storage](storage.blood) reads windows, validates full logs and writes at the checked logical end. [files](files.blood) owns creation, locking and prefix recovery.
-- [index](index.blood) holds only per-key heads, revision and end offset. Each open uses a fresh random map key.
-- [api](api.blood) implements document operations including historical resolution and append-only restore.
-- [main](main.blood), [streams](streams.blood) and [output](output.blood) handle command parsing, JSONL and output.
-- [fault tests](fault_tests.blood) exercise real storage functions on SimDisk via substitutable filesystem layers.
+## Storage
 
-There is no C or SQLite dependency in the database. The native SQLite comparison is confined to the benchmark directory.
+| Layer | Files | Responsibility |
+| --- | --- | --- |
+| Pure decoding | [codec](codec.blood), [format2](format2.blood), [document](document.blood) | Little-endian frames, CRC32C, slot and seal decoding, ID and strict JSON validation |
+| Files | [storage](storage.blood), [files](files.blood) | Windowed reads, short I/O, locking, sync and file creation |
+| Primary and secondary indexes | [pages](pages.blood), [scalar](scalar.blood) | Checked 4 KiB pages, path copying, prefix scans and top-level JSON equality |
+| Open and read | [open2](open2.blood), [query](query.blood) | Header, latest roots, bounded edit overlay, typed reads and selected first-parent history |
+| Write | [transaction](transaction.blood), [stream2](stream2.blood) | Stage changes, build pages, publish with a linear permit, batch and grouped import |
+| Recovery | [replay2](replay2.blood), [recovery2](recovery2.blood), [archive](archive.blood), [compact](compact.blood) | Deterministic replay, verification, repair, migration and retention |
+| Format 1 compatibility | [index](index.blood), [api](api.blood), [streams](streams.blood) | Original RAM index, operations, whole-file validation and shared JSONL parsing |
+
+## Views and adapters
+
+- [graph](graph.blood), [diff](diff.blood), [merge](merge.blood) and [merge_json](merge_json.blood) traverse commits, compare visible data and reconcile two histories.
+- [memory](memory.blood), [memory_cli](memory_cli.blood), [vector](vector.blood) and [vector_math](vector_math.blood) encode reserved keys, validate packed embeddings, traverse edges and score candidates.
+- [main](main.blood), [cli2](cli2.blood) and [output](output.blood) dispatch commands, route old formats and format replies.
+- Native tests live next to their modules. [FaultFs](fault_tests.blood) and [publication tests](publication_tests.blood) exercise production code on SimDisk. [External tests](../tests/) run compiled artifacts. The [oracle](../reference/model.py) is only a comparison target.

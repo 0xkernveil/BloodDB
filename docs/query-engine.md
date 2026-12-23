@@ -1,4 +1,18 @@
-# BloodDB Query Engine Design & Compile-Time Specialization Research
+# BloodDB queries
+
+## v0.4.1 on format 2
+
+- `get DB ID` resolves the current key through a bounded overlay and the primary tree. `--rev N` and `history DB ID` additionally follow decreasing offsets in the selected history.
+- `scan DB [--prefix X] [--keys]` descends to the matching key range and merges pending heads. Deleted values are omitted. `--keys` returns ID, revision and type. Row data is still read and checked. Prefixes and sort order use UTF-8 bytes with no case folding or Unicode normalization.
+- `index DB create --field state` builds one optional secondary tree. Only top-level JSON scalar values contribute entries. Strings compare after escape decoding, including escaped field names. Number spellings compare exactly. Booleans, null, strings and numbers occupy distinct key spaces. A missing property, object, array, byte value or text value has no entry.
+- `find DB --field state --eq '"done"'` narrows candidates by hash, reads the stored rows and checks [the actual scalar](../src/scalar.blood). There is no implicit fallback scan when an index is missing. Expect `ERR_NO_INDEX` for an undeclared field and `ERR_ALREADY_EXISTS` for an additional declaration. A declared index forces pending edits into pages on each data publication in that view.
+- Branches inherit index declarations from their starting commits. Older snapshots keep their own roots. Merge retains the destination declaration. [Tests](../tests/test_v2.py) cover typed comparisons, escaped strings, overwrites and deletions. See [memory queries](memory.md) for vectors and directed relations.
+
+There is no SQL evaluator or projection command. [The original research](../research/blood-capabilities.md) verified derived decoding only.
+
+---
+
+## Historical query design notes
 
 **Design notes** · v0.1 implements the P0 operations below. The projection scanner and specialized queries are research proposals. B2 measures a full CLI export with Python projection. [C13](../research/blood-capabilities.md) verified derived decoding only.
 
@@ -8,7 +22,7 @@
 
 | Query Mode | When Queries Are Known | Primary Consumer | Execution Strategy |
 |---|---|---|---|
-| **Dynamic Runtime Queries** | Supplied at runtime via CLI `argv` or dynamic API (`get`, `history`, `find --field status --eq completed`, `export`) | BloodDB CLI (P0/P1), generic tools, AI agents | Conventional interpreter / index lookup + **zero-DOM raw byte-scanner fast path** (no JIT!). |
+| **Dynamic Runtime Queries** | Supplied at runtime via CLI `argv` or dynamic API (`get`, `history`, `find DB --field status --eq '"completed"'`, `export`) | BloodDB CLI (P0/P1), generic tools, AI agents | Conventional interpreter / index lookup + **zero-DOM raw byte-scanner fast path** (no JIT!). |
 | **Compile-Time Specialized Queries** | Known statically when compiling a host Blood program against a BloodDB library | Future Blood-native apps embedding BloodDB (P2) | Research Blood metaprogramming (`C13`) to generate typed decoders, field extractors, and predicate filters without runtime type dispatch. |
 
 ---

@@ -1,5 +1,31 @@
 # BloodDB durability and recovery
 
+## v0.4.1 on native format 2
+
+A commit is a sealed group of edits. `batch --atomic` and a merge publish at most one group. Ordinary `batch` acknowledges each successful edit independently. Import can commit multiple groups. Metadata uses the same slot publication sequence. The write lock covers the complete operation.
+
+1. Prepare the logical command, row frames, derived pages and seal. Append them at the committed end.
+2. In default durable mode request `Fs.sync(fd, .Stable)`, then publish the new root in the alternate file slot. Request Stable again before reporting success. Buffered mode skips both syncs. A successful buffered acknowledgement can be lost on a crash.
+3. On an I/O failure the writer is unusable. A failed operation or a missing reply may still have reached disk. Reopen, inspect `status`, `log` and `history`, and use the recorded heads for guarded retries.
+
+### Inspection and recovery
+
+Ordinary open requires both valid slots and the exact published end. It checks the referenced paths and bounded overlay. Run `verify DB` for a full replay. For suspected damage, preserve the source and try `recover DB --output NEW_DB`. The [format contract](format-v2.md#verification-transfer-and-recovery) covers complete unpublished groups, torn tails, damaged derived pages and bad committed rows. An intact, fully sealed but unacknowledged group may be present after recovery. An incomplete unpublished group contributes no rows.
+
+`repair DB [--backup PATH]` reconstructs a temporary sibling. On a change it creates an exclusive, synchronized backup first (default `DB.bak`), rechecks the source identity and size, then renames and syncs the directory. This path forces durable publication. Repair affects that pathname only. Existing backups and outputs are never overwritten. The caller must coordinate with other users of that directory. A late I/O error can leave complete output or a backup. Inspect both before retrying.
+
+### Fault evidence and limits
+
+[The F13 test](../src/publication_tests.blood) starts with one acknowledged value and a pinned snapshot, then attempts a 601-edit group spanning CoW pages. Seven service call boundaries × 16 simulated restarts plus a success case exercise both barriers and root publication. It checks the entire old or new view and the old snapshot. [Native process tests](../tests/test_v2.py) include truncation around the seal, a published end beyond EOF, damaged slots, swapped pages, backup refusal and F14 termination during buffered import. [Compatibility tests](../tests/test_layout.py) exercise repair and page replay on the earlier layout.
+
+Darwin Stable may fall back to `fsync` as described below. Simulation and SIGKILL do not reproduce physical power loss or every device failure. The [browser volume](embedding.md#webassembly) has no durable mode.
+
+---
+
+## Historical format 1 policy and original fault matrix
+
+The sections below describe the v0.1 log. F13 is covered on format 2 above. The v0.4.1 CLI also supports backed-up repair of a recognized format 1 torn suffix.
+
 **v0.1 experimental** · macOS arm64 · Blood 0.0.19
 
 ## Commit unit

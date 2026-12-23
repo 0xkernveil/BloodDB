@@ -1,5 +1,19 @@
 # BloodDB Security Model & Verifiable Safety Boundaries
 
+## v0.4.1 additions for format 2
+
+Use a trusted local directory, coordinate writers and back up data separately. CRC32C and linked page tags detect accidental damage. They do not authenticate files. Treat database files, archives, saved browser images, and backups as sensitive plaintext. A dropped branch, deletion or compaction output does not erase source data.
+
+- Fast open checks the paths it reads. Run `verify` to replay all groups. Neither path establishes the origin or trustworthiness of a file. See [recovery](durability.md).
+- Typed values have a 16 MiB payload limit. An atomic group admits at most 32 MiB of row frames and 65,536 edits. Merge candidates, snapshots, staged pages, JSON validation structures and captured output may require additional memory. Apply external resource limits for large files.
+- Arguments to the native [C and Python adapters](embedding.md) can select filesystem paths. Pass trusted commands and buffers, check the packed status and avoid blind write retries. Exposure through a service would need its own access policy and path controls.
+- The [offline example](../examples/playground/index.html) loads one local copy, inserts data as text and blocks network connections with a content security policy. The 64 MiB image limit is independent of working memory. An embedding host supplies the actual storage and randomness.
+- In [memory-enabled files](memory.md), embedding data and graph links are ordinary versioned rows with reserved key rules. Treat them as sensitive data too. An application controls model provenance and consistency with source documents.
+
+## Original format 1 review
+
+The following describes the original full-scan log and its resource limits. The additional behaviors above apply to new files.
+
 **v0.1 experimental** · macOS arm64 · 2026-12-23
 
 ---

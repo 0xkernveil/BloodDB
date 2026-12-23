@@ -1,4 +1,31 @@
-# Private v0.1 verification record
+# BloodDB verification record
+
+## v0.4.1 experimental · 2026-12-23 UTC
+
+Tested locally on Apple M4, 16 GiB, APFS, macOS 26.6.2 arm64. The [pinned compiler](../research/blood-capabilities.md) reports `blood 0.0.19 (#54f5e63e, store vintage #c0ae8ad1)`. Product storage sources are at `193a539`. The [console and browser checks](../tests/playground.mjs) include the subsequent UI changes. Host checks are local and use synthetic data.
+
+| Check | Observed result |
+| --- | --- |
+| `make test` | Blood check passed, zero lint findings. Native tests 17/17. Python discovery 73/73 across the oracle and compiled executable. Three golden scenarios and 3,000 differential operations with seeds 13, 42 and 129. |
+| [Branch model](../tests/test_branches.py) and [DAG model](../tests/test_dag.py) | Three 250-step runs and an independent 285-operation, five-branch ancestry model. All branch pairs, merge bases, checkpoints, diff, source and destination guards and compacted views checked. |
+| [Merge cases](../tests/test_merge.py) | Eighteen randomized fork and merge cycles plus conflicting keys, nested values, lexeme preservation, criss-cross bases, rollback, compaction, anchors and pinned branches. |
+| [Recovery](durability.md) | SimDisk publication at seven service boundaries × 16 seeds plus a successful run. Real child termination during import. Corrupted frames, pages, slots, histories and archives, exclusive backups, torn tail and successful repair tested separately. |
+| [Compatibility](../tests/test_layout.py) | A fixed file header, 3,400 seeded edits and a snapshot reproduce the v0.4.0 digest. Dump/load and repair reproduce its bytes. Compaction emits the new layout. Boundary and interleaved-branch tests open full pending windows. |
+| `make sanitize` | Both diagnostic targets passed all 73 Python tests. ASan used Homebrew LLVM 22. In Blood 0.0.19 UBSan covers C and Objective-C sources only. Neither run establishes absence of bugs. |
+| `make test-bindings` | The C example linked and ran against both native libraries. The CLI independently verified both files. Python ctypes passed on eight independent files with four threads. Eight writers raced for one reviewed branch head for 20 rounds. Exactly one complete document, vector and edge group committed per round. |
+| `make test-wasm` | Node checked six imports, native interchange in both directions, a 1,200-row batch, 500 lookups, memory queries and snapshots. |
+| `make test-playground` | Chrome opened the offline file at three layout sizes. It exercised editing, a fork, snapshots, diff, unsaved edits, escaped data, vectors, edges, native file interchange, large i64 display, paged keys, BOM and CRLF, and rejected a corrupt file without losing the open view. |
+| `make demo` | Both temporary walkthroughs finished. The memory example checks guarded merge, pre/post search and byte equality after dump/load. |
+
+A clean Git archive at `a47bb79` built with the pinned compiler passed `make test-all demo` and the offline Chrome suite. The CLI, C header, archive, dylib, WebAssembly module and standalone HTML matched the development outputs byte for byte. `otool -L` listed only libSystem for the CLI.
+
+The retained v0.4.0 executable verified a new append to an original format 2 file. Separate runs appended with v0.4.1 to a 600-edit file from v0.4.0 and to an earlier memory file, then verified both with the originating builds. Both old readers rejected the packed compaction outputs with `ERR_UNSUPPORTED_VERSION`. Format 1 golden files are also exercised by the [migration suite](../tests/test_v2.py).
+
+The [measurements](../benchmarks/results/v041.md) include all three raw result files and unfavorable cases. They use the SHA-256 of the current native executable. See [how to reproduce](benchmark-methodology.md), [native embedding and browser prerequisites](embedding.md), and [limitations](roadmap-and-open-questions.md). The browser is volatile. Physical power loss, other operating systems and multi-writer throughput remain unverified. G4 requires owner review.
+
+---
+
+## Historical v0.1 verification record
 
 Local run on 2026-12-23 (Moscow time), Apple M4, macOS 26.6.2 arm64, APFS. The production sources are at `ca4f9ce`, with additional tests at `60d4e7b` and an isolated build at `817e5d9`. Benchmark tooling is separate from the database. The native CLI was built with Blood 0.0.19 from the [pinned release](../research/blood-capabilities.md). The executable linked only to libSystem according to `otool -L`.
 
@@ -10,7 +37,7 @@ make probes
 make test
 make sanitize     # optional diagnostic builds, needs LLVM 22 for ASan
 make demo
-make benchmark    # long-running comparison, run on an idle Mac
+make benchmark    # archived comparison at 2c1ce2c, run on an idle Mac
 ```
 
 ## G2 results
@@ -39,7 +66,7 @@ On this Mac the existing Blood 0.0.19 store produced a 417,604-byte executable a
 
 ## G3 checks on this Mac
 
-All three recorded phases used the same executable (SHA-256 `8b4d202388ae4802ab646f0870b987a22628b4d4c568da23ea37b22318b8f43c`). The measured source hashes match this checkout. Running the summary generator again reproduced both output files byte-for-byte. The native and Python measurements use synthetic seed-42 data. The normalized B2 projection, B3 lookup, B4 history and B4 as-of results also matched the corresponding stored digests in the [December 13 baseline](../benchmarks/results/standard_latest.json). The current CLI and the native SQLite comparator produced matching normalized full histories for both 100k streams.
+All three recorded phases used the same executable (SHA-256 `8b4d202388ae4802ab646f0870b987a22628b4d4c568da23ea37b22318b8f43c`). The measured source hashes refer to the v0.1 checkout at `2c1ce2c`. Running the summary generator again reproduced both output files byte-for-byte. The native and Python measurements use synthetic seed-42 data. The normalized B2 projection, B3 lookup, B4 history and B4 as-of results also matched the corresponding stored digests in the [December 13 baseline](../benchmarks/results/standard_latest.json). The original CLI and the native SQLite comparator produced matching normalized full histories for both 100k streams.
 
 An exploratory sync matrix overlapped with development work and a separate period of sustained disk activity. Its slowest observed durable 10k run exceeded 100 seconds. That entire pilot used an earlier executable. A subsequent run on the development store is preserved in commit `6949b0e`. The recorded series uses the same final executable for all phases, with tests completed before timing and no individual outliers removed.
 

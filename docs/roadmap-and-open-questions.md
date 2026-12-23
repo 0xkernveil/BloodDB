@@ -1,6 +1,6 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.1 experimental** · Local Mac status on 2026-12-23
+**v0.4.1 experimental** · Private Mac build · 2026-12-23
 
 ---
 
@@ -22,28 +22,26 @@
 - **G3 measured locally.** The [M4 results](../benchmarks/results/native_summary.md) separate prepared SQLite C, CLI process costs, Python automation, JSONL and per-record sync. The product case is the document history and restore workflow. No general engine speed claim.
 - **G4 pending.** The owner must review the artifact, limitations and suitability for public release. No alpha tag, external publication or announcement has been made.
 
-### `v0.2` — Immutable Paged Index, Snapshots & Multi-Payload KV (Bridge to CoW)
-- **Immutable 4 KiB Sorted On-Disk Paged Index** (binary search, prefix scans, lazy page reads, bounded log tail) — proposed to reduce the current O(S) open cost. Measure the effect and test page-bound checks before considering CoW.
-- **Multi-Payload Support (Planned — beyond JSON):** Expose the byte-agnostic Versioned KV core to support `json` (default), `text` (Markdown, YAML/TOML configs, prompts), and opaque `bytes`/blobs (MessagePack, CBOR, Protobuf, binary artifacts) via explicit feature-gated content-type flags (`required_features` / `record_flags`) without altering the core value log.
-- **O(1) Named Read-Only Snapshots** (`snapshot create/list`, `get --snapshot <name>`).
-- **Lossless History Transfer (`dump` / `load`)** + explicit `verify` vs fast-open modes + in-place `repair`.
+### v0.2 through v0.4.1 on the Mac
 
-### `v0.3` — CoW Index & Writable Branches (True "SQLite Meets Git")
-- **Batched CoW Persistent Index** over the same append-only value log + dual superblock atomic root switching + **Commit DAG (`CommitId`, `ParentCommit`, `Branch`)** → lightweight writable branches (`branch`, `use`, `diff`) across JSON, text, and binary values (key-level conflict flagging for opaque bytes).
+| Version | Implemented | Evidence and boundaries |
+| --- | --- | --- |
+| v0.2 · `4835512` | Typed [format 2](format-v2.md), immutable 4 KiB pages, bounded overlay, scalar equality, snapshots, verify, lossless migration and recovery | Snapshot creation copies a bounded reference path. Format 1 keeps its full replay. |
+| v0.3 · `f4579e3` | [Writable branches](branches.md), per-invocation selection, commit DAG and diff over the CoW index | Two publication slots protect whole groups. Writers take turns under one file lock. |
+| v0.4 · `54ebbd0` | Three-way merge, explicit conflict choices, compaction, retention, [native and browser hosts](embedding.md) | C ABI, Python via ctypes, JavaScript plus WebAssembly. Browsers use a volatile single-file adapter. |
+| v0.4.1 · `0e96b8a`, `9042e8c`, `193a539` | [Versioned vectors and edges](memory.md), bounded bulk staging, balanced page splits and coalesced pending reads | [Local admission checks](../research/vector-readiness.md) passed for an opt-in module. Search is exhaustive. Applications supply their own embeddings. |
 
-### `v0.4+` — Merge, Retention, Embedded Library & Conditional Versioned AI Memory
-- Explicit three-way `merge` with deterministic conflict surfacing, retention/compaction (`compact --output`), C-ABI / FFI bindings, and WASM `MemFs` playground.
-- **Conditional (Blocker-Gated): Versioned AI-Agent Memory (Vectors + Lightweight Graph):** Store local `f32` embeddings alongside documents/text and optional versioned entity-relation edges on top of the exact same branchable KV engine, allowing parallel agents to branch, search, diff, and merge memory safely. **Gate criteria (must have zero blockers):** verified Blood SIMD/`f32` throughput (`C14`) without `unsafe`/C-FFI hacks, stable `v0.3` Commit DAG branching, and clean RAM/latency benchmarks.
+[ADR-006](decisions/ADR-006-embedded-versioned-evolution-path-c.md) remains the design decision. The implementation introduced publication slots and grouped CoW pages in the v0.2 storage work, then added branch operations in v0.3. See [validation](validation.md) and [repeated measurements](../benchmarks/results/v041.md). G4 remains pending. The private development commits have no public release tag.
 
 ---
 
-## 2. Explicitly Rejected / Deferred Alternatives (and Why)
+## 2. Original MVP decisions
 
 | Alternative | Status | Why Rejected / Deferred for MVP |
 |---|---|---|
-| **Copy-on-write B+tree / Prolly tree (LMDB / redb / Dolt style)** | Deferred / Rejected for v0 | High page-management complexity and B-tree write amplification on interleaved updates; append-only log wins on simplicity, auditability, and sequential B4 mutation speed. |
+| **Copy-on-write B+tree / Prolly tree (LMDB / redb / Dolt style)** | Deferred for v0, batched CoW implemented in format 2 | High page-management complexity and B-tree write amplification on interleaved updates; append-only log wins on simplicity, auditability, and sequential B4 mutation speed. |
 | **Structural JSON Merkle-DAG / page-level sharing (SirixDB / TerminusDB style)** | Rejected for MVP | Multi-year engineering scope; risks `sled`-style pre-1.0 stall on a brand-new compiler. |
-| **Mandatory CAS dedup hash table on all writes** | Rejected for P0 | Adds ~64–80 MiB RAM per 1M unique keys and mandatory crypto-hash CPU tax on unique corpora; opt-in `PUT_REF` in P1 avoids taxing non-repetitive workloads. |
+| **Mandatory CAS dedup hash table on all writes** | Rejected for P0 | Adds ~64–80 MiB RAM per 1M unique keys and mandatory crypto-hash CPU tax on unique corpora; no deduplication in the current file format. |
 | **`mmap`-based storage engine** | Rejected for P0 | Cross-platform `SIGBUS` / error-handling hazards and tension with zero-`unsafe` guarantees. |
 | **JIT query compiler / SQL engine** | Rejected | Out of product scope ("Do not replace SQLite/DuckDB/PostgreSQL"). |
 | **Hidden SQLite/DuckDB/Rust backend** | Permanently Forbidden | Violates core mission: BloodDB's storage engine must be genuine Blood code. |
@@ -54,9 +52,9 @@
 
 1. **Sync.** Stable attempts `F_FULLFSYNC` with a possible fallback to `fsync`. Actual physical power loss and device-specific fallback remain untested.
 2. **Enforcement.** Compile-fail probes demonstrate service checks and specific ownership and guarded refinement cases. Production code keeps runtime length, CRC, chain and arithmetic checks. The cost of the effect boundary has not been isolated.
-3. **Memory.** The 100k short-key map probe estimated approximately 122 bytes per key including allocator slack. Measure larger real key distributions and a million keys separately before promising a RAM budget.
-4. **JSON.** The default cursor accepted inputs outside our contract. Strict Pull parsing with surrogate rejection, keyed duplicate detection, depth limits and numerical checks is used on ingest and replay.
-5. **Performance.** G3 covers the current 100k profiles and one-shot reads and writes up to 1,000 MiB. The [1,000 MiB run](../benchmarks/results/native_summary.md) measured a median 317.09 ms standalone get and 312.75 ms open with full replay. The next comparison needs the same fixtures, a persisted index and an explicit full verification path.
-6. **Checkpoint consistency.** A future checkpoint must bind to the exact database state. Recovery preserves UUID and offsets, so two copies can diverge at the same revision and size. Test stale, mismatched and torn checkpoints, divergent copies and unverified historical bytes.
-7. **Migration.** Keep unsupported feature bits gated. Define lossless dump and load before changing the format. Exported envelopes cannot be fed directly to import to recreate history.
-8. **Versioned AI memory.** Keep this gated on measured SIMD and vector throughput, stable branching, practical RAM use and representative workloads. The scalar C14 probe alone does not establish feasibility.
+3. **Space.** Individual commits retain both values and old paths. Measure long-lived, branch-heavy workloads, especially with a scalar index, before setting a disk budget. Keep the archived v0.1 data as a reference.
+4. **Resource limits.** Point reads have a bounded overlay. Scans, replay of large groups, merge candidate sets, deep histories and output capture have separate costs. Measure adversarial key distributions and multi-million-key collections before promising a RAM budget.
+5. **Compatibility.** Keep known file layouts deterministic. Unknown required features must fail closed. Use dump/load for lossless transfer and compare revisions across readers. A new compaction output may have different commit IDs.
+6. **Embedding.** Exercise additional operating systems, toolchains and host lifetimes. Native callers currently execute one command per open. The browser has a 64 MiB image limit and requires an explicit save.
+7. **Application validation.** Compare search quality and throughput on representative local collections with an explicit embedding model and scale. Synthetic top-K accuracy alone cannot establish real retrieval quality. Keep numerical checks and the exact implementation as a reference.
+8. **Release decision.** Review the public surface, documentation, rights, archive contents, unsupported environments and compatibility expectations with the owner before changing visibility or distributing a package.

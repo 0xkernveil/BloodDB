@@ -1,5 +1,45 @@
 # BloodDB Normative Semantics Specification
 
+## v0.4.1 command contract
+
+The native CLI accepts `blooddb [--durability durable|buffered] COMMAND DB ...`. The [command list](../src/main.blood) is available through `--help`. New files use [format 2](format-v2.md) unless `init DB --format v0` is requested. Legacy JSON IDs, object validation and numeric limits below apply to both formats. These additions govern format 2.
+
+### Values, revisions and views
+
+- `put DB ID VALUE` stores a JSON object by default. `--type text` accepts UTF-8 including empty text and `--type bytes` accepts arbitrary bytes. Use `--stdin` or `--file PATH` for binary input, leading option words or long payloads. Each value may contain up to 16 MiB. Key length is 1–256 UTF-8 bytes.
+- `get DB ID` returns `id` and `rev` with a `doc` object, `type:"text"` and `text`, or `type:"bytes"` and standard `base64`. `--raw` returns only the original bytes with no trailing newline. `history DB ID` lists the selected first-parent path in ascending order, including tombstones. `restore DB ID --rev N` appends a copy of the value at or before N. The source must have been live.
+- `--rev N` requires a positive revision no later than the file's global high-water mark. It acts as a ceiling within the selected history. A revision on a sibling branch never exposes that branch's rows. `--commit 0` selects the empty view. A single commit may contain multiple revisions. A metadata operation may consume a generation without consuming a revision.
+- Read a view with one of `--snapshot NAME`, `--branch NAME` or `--commit N`. `use DB NAME` changes shared selection. Prefer `--branch NAME` for independent clients. [Branches and merge](branches.md) defines view selection, diff endpoints, guarded writes, ambiguity handling and retention.
+- `status DB` distinguishes `latest_rev` (file-wide) from `head_rev` and `commit` (active view). The same response includes the required feature mask, retention floor, overlay, memory and scalar index state.
+
+### Streams and queries
+
+- `batch DB` accepts the operations in the legacy examples below, plus typed puts. Use exactly one of `doc`, `text` and `base64`. Blank lines are ignored. Nonfatal validation and lookup errors are replies in the stream. Each successful mutation is independent. A framing, storage or integrity failure may end the session.
+- `batch DB --atomic` accepts mutations only. Replies follow publication. A rejected request includes its physical line number and leaves the group unpublished. Earlier staged edits affect subsequent writes. Restore sources are read from committed history. The group limit is 65,536 frames and 32 MiB of encoded row data. A format 2 batch input line is limited to 32 MiB.
+- `import DB FILE --id-field FIELD` reads raw JSONL objects. It commits groups after 16,384 rows or 8 MiB of staged rows. An invalid object can leave a committed prefix. Use the atomic batch option for all-or-nothing edits.
+- `scan DB [--prefix KEY] [--keys]` lists current live values or just ID, revision and type in UTF-8 key order. `export DB --format jsonl [--prefix KEY]` emits live envelopes. With `--all-revisions` it follows the selected first parent history, including deletes. JSONL export omits the rest of the graph and can change whitespace. `dump DB --output ARCHIVE` followed by `load NEW_DB ARCHIVE` retains the full logical history.
+- `index DB create --field NAME` declares one top-level scalar index in the active view. `find DB --field NAME --eq '"done"'` matches a JSON string. `--eq 1` and `--eq 1.0` are distinct. See [query rules](query-engine.md). For memory-enabled files see [vectors and edges](memory.md).
+
+### Outcomes
+
+Success is exit 0. Standalone errors are JSON on stderr. A streaming consumer must check final status even if output has already arrived. Native ABI callers use the [packed result](embedding.md).
+
+| Exit | Meaning |
+| ---: | --- |
+| 1 | I/O or internal failure. An interrupted write may have committed. Inspect the file before retrying. |
+| 2 | Invalid input, limits, existing destination, disabled memory module, invalid vector, edge or reserved key |
+| 3 | Missing data, out-of-range or pruned history, unavailable index |
+| 4 | Corruption, torn tail or unsupported format |
+| 5 | `ERR_CONFLICT`, `ERR_AMBIGUOUS_BASE`, `ERR_HEAD_CHANGED` or `ERR_PINNED` |
+
+`merge --dry-run` reports proposed changes and unresolved keys as data. A real merge with unresolved keys aborts. See [publication and recovery](durability.md) for failure semantics.
+
+---
+
+## Historical v0.1 contract
+
+The following is the original format 1 contract. Its full-open behavior, transaction limits and four nonzero exit classes describe that format only.
+
 **v0.1 CLI and Python oracle** · 2026-12-23
 
 The [native CLI](../src/main.blood) and the [behavioral oracle](../reference/model.py) share the operation contract below. The oracle models logical state. Files, locking, sync and recovery are exercised against the compiled executable.

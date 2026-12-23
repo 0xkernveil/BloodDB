@@ -1,40 +1,34 @@
-# BloodDB v0.1 architecture
+# BloodDB v0.4.1 architecture
 
-The [Path C decision](decisions/ADR-006-embedded-versioned-evolution-path-c.md) separates an append-only value log, a derived index and document semantics. The first implementation is a local CLI on macOS arm64. It accepts JSON objects only.
+[Path C](decisions/ADR-006-embedded-versioned-evolution-path-c.md) separates the history of values from indexes that can be rebuilt. A file contains its own roots, named references, history and data. A verified logical archive can recreate a format 2 file including its page layout. See the [source map](../src/README.md) and [wire format](format-v2.md).
 
 ## Boundaries
 
-| Module | Responsibility |
-|---|---|
-| [codec](../src/codec.blood) | Pure v0 framing, little-endian fields, ID checks, header CRC32C and frame CRC32C. |
-| [document](../src/document.blood) | Pure JSON parsing, decoded key uniqueness, depth and number limits. Receives a random map key from the caller. |
-| [storage](../src/storage.blood) | Exact offset I/O, bounded read windows, replay, append and sync. Receives a mandatory value validator from the API when scanning. |
-| [files](../src/files.blood) | Exclusive creation, locks and publication of recovery output. |
-| [index](../src/index.blood) | Rebuildable keyed map of ID to latest revision, offset and tombstone flag. Also tracks the global revision and verified end. |
-| [api](../src/api.blood) | JSON validation policy, latest and historical lookup, delete, history and restore. |
-| [main](../src/main.blood), [streams](../src/streams.blood), [output](../src/output.blood) | CLI arguments, input framing, JSONL envelopes, diagnostics and output. |
+The CLI, native ABI and memory-backed WebAssembly module dispatch the same commands. The core asks Blood for filesystem, randomness and standard I/O services. Native file locking and sync belong to the system filesystem implementation. The fault suite replaces that service with a simulated disk. The browser replaces it with a single volatile volume. The product core has no SQL runtime, remote service, clock dependency or model inference.
 
-The file boundary uses Blood's `std.sys.Fs` service. [Fault tests](../src/fault_tests.blood) replace the service while calling the production functions. The CLI declares no network or clock capability. The separate benchmark entry point adds a clock.
+The pure codec validates framing and checksums. The payload layer validates JSON objects, text and optional memory records at write time and during replay. Raw bytes use the same record structure. The primary tree maps keys to tagged offsets, including tombstones. An optional secondary tree maps scalar hash and ID to the same rows. The catalog tree holds named references. Each root points into the same file.
 
-## Opening the file
+## Opening a view
 
-The CLI opens a regular file, takes a nonblocking advisory lock and reads the file size under that lock. The 64-byte header is checked first. Sequential reads prefetch up to 256 KiB for ordinary records. If a checked frame is larger than the window, the reader loads that frame in full. An untrusted length cannot cause an arbitrary seek or allocation before the header checksum and size checks.
+1. Open a regular file, acquire a nonblocking cooperative lock and measure its length under lock. Read the header and check its required features.
+2. On format 2, validate both publication slots, select the newest generation, check the last seal and committed end, then resolve the active head. A named lookup can select another head without changing the file.
+3. Rebuild only the pending overlay for that view. With packed pages the upper bounds are 512 rows, 512 KiB of frame bytes and 512 commits. The reader prefetches a contiguous region before the tip, following older interleaved commits separately when needed.
+4. Look in the overlay and descend the immutable primary tree on a miss. Verify visited pages and target records. A historical read additionally walks previous offsets for that key. Revision and byte offsets decrease along this path.
 
-Every record must have the next global revision and point to the exact previous head of its ID. Replay verifies the full-frame checksum, ID and every historical payload, even if a later record hides it. A first or repeated tombstone is invalid. The index contains no document bodies. A new random SipHash key is used on every open.
+The cost of a current point read depends on the bounded overlay, tree height and value size. Reading an arbitrary commit by number can require a backwards seal walk. `verify` rebuilds all groups and compares them byte for byte. It can detect old or unrelated damage that a point lookup would miss. [Format 1](file-format.md) still checks all records and builds a keyed RAM index on every open.
 
-Opening costs O(S) for S bytes of history. A new CLI process pays this cost for each operation. `batch` holds the lock and index across requests. See [measurements](../benchmarks/results/native_summary.md) for the individual costs. A persisted index and an explicit choice between fast open and full verification are planned for v0.2.
+## A transaction
 
-## Writes and reads
+1. Hold the exclusive file lock. Validate the selected head and optional write guards. Stage validated rows with global revisions and previous offsets. Later writes to the same key in a group see the earlier staged heads.
+2. Either extend the bounded overlay or fold its changes into sorted page updates. Copy affected tree paths, reusing untouched older children. An indexed view also updates the scalar tree. A snapshot writes a reference to a commit and copies a bounded catalog path. It copies no values.
+3. Append the logical command, rows, derived pages and seal. In durable mode request Stable sync. Consume a linear `PreparedRoot` permit to publish the next slot, then sync again. Advance the handle and acknowledge. On failure discard the handle. See [ambiguous outcomes](durability.md).
+4. The resulting data commit has one parent, or two for a merge. A scoped writer can advance an inactive branch while keeping the active head fixed. The last scoped commit is implicit until superseded or materialized in the catalog. This avoids a checksum cycle.
 
-1. Validate the ID and input. For restore, resolve a live version at the requested global revision.
-2. Frame the bytes with the next revision and the head offset for that key. An empty payload denotes deletion. A restore appends the original bytes as a new put.
-3. Write at the verified logical end, retry short writes and apply the configured sync policy. The handle is marked degraded until this sequence and the index update succeed.
-4. Only then acknowledge the operation. Failed writes and syncs end the command. An unacknowledged frame may be visible on a subsequent open.
+The [commit graph](branches.md) supplies ancestry for merge bases and log traversal. Per-key history follows the destination's first parent, with accepted source edits materialized at new revisions. Equality uses value kind and exact bytes. Optional JSON reconciliation compares top-level properties.
 
-Latest lookup starts with an expected O(1) map operation, then reads and verifies the frame. Historical lookup walks backward at most k records for an ID with k revisions. Both revisions and offsets must decrease and all IDs must match. History first collects those k offsets, then streams rows in ascending order. Live export sorts the unique IDs by UTF-8 bytes. Full export walks the log in revision order.
+## Space and work bounds
 
-## Memory and growth
-
-RAM scales with the number and length of distinct IDs, including deleted IDs. A document can also require the input buffer, frame buffer, decoded key sets and output buffer. Full history for a single key needs O(k) temporary offsets. Live export needs a sorted key list. Input limits bound individual records, while the database and total RAM usage can keep growing. There is no compaction in v0.1.
-
-See the [format](file-format.md), [operation contract](semantics.md) and [failure policy](durability.md).
+- Point reads need bounded metadata plus the value and output. Multi-key operations may collect matching key metadata, commit paths or merge candidates. A single-key history may hold all offsets for that key.
+- Atomic transactions hold staged frames, a change map, generated pages and responses. Limits apply to the encoded input. They do not cap total process memory.
+- [Vector search](memory.md) collects candidate offsets, scans matching embeddings and retains a bounded top K. Outgoing edges use a prefix. Incoming edges inspect the edge namespace.
+- The append log retains superseded pages, revisions and dropped references. [Compaction](branches.md#compaction-and-retention) verifies a new output file. Space savings depend on group size and workload. [Mac measurements](../benchmarks/results/v041.md) include both the cost of individual commits and grouped writes.
