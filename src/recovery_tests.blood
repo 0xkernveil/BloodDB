@@ -125,3 +125,24 @@ test "missing path after lock propagates stat failure and releases the descripto
         command(["put", "/moved", "retry", "{}"], true)?
     }
 }
+
+test "recovery rejects contradictory root slot end offsets" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed } {
+        command(["init", "/db"], true)?
+        let base = std.sys.Fs.read("/db")?
+        command(["put", "/db", "small", "{}"], true)?
+        command(["put", "/db", "two", "{}"], true)?
+        let small = std.sys.Fs.read("/db")?
+        std.sys.Fs.write("/db", base)?
+        let big_payload = "{\"v\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}"
+        command(["put", "/db", "big", big_payload], true)?
+        let divergent = std.sys.Fs.read("/db")?
+        assert divergent.len() > small.len()
+        // Mix gen 2 (smaller end) with divergent gen 1 (larger end) under the same file header.
+        let mixed = small.clone()
+        for i in 2 * PAGE..START { mixed[i] = divergent[i] }
+        std.sys.Fs.write("/db", mixed)?
+        expect_command_error(["recover", "/db", "--output", "/out"], "ERR_CORRUPT")?
+        expect_command_error(["repair", "/db"], "ERR_CORRUPT")?
+    }
+}

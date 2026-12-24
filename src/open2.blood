@@ -57,9 +57,10 @@ priv fn choose_slot(b: [u8], mode: SlotMode) -> Slot fails { Error } {
         if c is .Some(y) {
             let recent = if x.gen > y.gen { x } else { y }
             let old = if x.gen > y.gen { y } else { x }
+            if recent.gen > 0 && old.end >= recent.end { fail err("ERR_CORRUPT") }
             // Only full recovery replay can validate the chain across a missing publication.
             if mode is .Recover { return recent }
-            if recent.gen > 0 && (recent.gen - 1 != old.gen || old.end >= recent.end) {
+            if recent.gen > 0 && recent.gen - 1 != old.gen {
                 fail Error { code: "ERR_CORRUPT", details: ",\"hint\":\"Use recover with a new output file\"" }
             }
             return recent
