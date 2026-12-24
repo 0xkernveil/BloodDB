@@ -56,7 +56,7 @@ const write = ["branch", "ifHead"];
 const switches = ["dryRun", "jsonFields", "values", "incoming", "memory"];
 function flags(options, allowed) {
   const keys = Object.keys(record(options));
-  if (keys.filter(k => view.includes(k)).length > 1) throw new TypeError("Select one read view");
+  if (keys.filter(k => view.includes(k) || k === "at").length > 1) throw new TypeError("Select one read view");
   const result = [];
   for (const key of keys) {
     if (!allowed.includes(key)) throw new TypeError("Unknown option " + key);
@@ -65,8 +65,8 @@ function flags(options, allowed) {
     if (switches.includes(key)) {
       if (typeof value !== "boolean") throw new TypeError("Expected a boolean for " + key);
       if (value) result.push(flag);
-    } else if (["ifHead", "ifSource", "commit", "base", "limit", "rev"].includes(key)) {
-      result.push(flag, integer(value, key === "limit" || key === "rev" ? 1 : 0));
+    } else if (["ifHead", "ifSource", "commit", "base", "limit", "rev", "at"].includes(key)) {
+      result.push(flag, integer(value, key === "limit" || key === "rev" || key === "at" ? 1 : 0));
     } else {
       result.push(flag, string(value));
     }
@@ -156,6 +156,14 @@ function database(backend, invoke) {
       return json(["vector", "put", id, mode, ...flags(options, write)], data);
     },
     search(query, options = {}) {
+      if (query && Object.hasOwn(query, "text")) {
+        const {text, vector, ...extra} = record(query);
+        if (Object.keys(extra).length) throw new TypeError("Unknown search field");
+        const args = ["search", "--text", string(text), ...flags(options, [...view, "at", "prefix", "limit"])];
+        if (vector === undefined) return json(args);
+        const [mode, data] = embedding(vector);
+        return json([...args, "--vector", mode], data);
+      }
       const [mode, data] = typeof query === "string" ? ["--id", undefined] : embedding(query);
       const selection = mode === "--id" ? [mode, query] : [mode];
       return json(["vector", "search", ...selection, ...flags(options, [...view, "prefix", "limit"])], data);

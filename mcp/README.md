@@ -98,8 +98,11 @@ All names below have the `blooddb_` prefix. The default view is the file's activ
 | `batch_atomic` | `edits` is an array of 1–1,024 [batch objects](../docs/memory.md) with op `put`, `delete`, `restore`, `vector`, `unvector`, `edge` or `unedge`. Returns `rows`. |
 | `diff` | `to`, optional `from`, `prefix` and `values`. Endpoints accept a branch, `snapshot:NAME`, `commit:N` or `@`. |
 | `merge` | `source`, optional target `branch`, `dry_run` and `json_fields`. Applying requires both `if_head` and `if_source`. |
+| `search` | Read-only BM25 over JSON strings and text. Required `text`, optional `vector` for hybrid RRF, `prefix`, `limit` and one of `at`, `branch`, `snapshot`, `commit`. |
 | `vector_put` / `vector_search` | `id` and `vector` for put. Search with `query` (stored ID or numeric array), optional `limit` and `prefix`. Supply your own embeddings. |
 | `edge_put` / `edge_list` | `from`, `relation`, `to`, optional `doc`. List by `id`, optional `incoming` and `relation`. Returns `edges`. |
+
+Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.22 before starting this server.
 
 For get, history, vector search and edge list choose at most one of `branch`, `snapshot` or `commit`. Value edits, restore, atomic batches, merge and memory edits accept `branch` and `if_head` (a commit, including zero). Names and IDs must also fit the engine's UTF-8 byte limits.
 

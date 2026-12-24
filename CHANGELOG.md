@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.0-dev] — Unreleased
+
+- Added deterministic [BM25 and hybrid search](docs/query-engine.md#text-and-hybrid-search) to the CLI, C ABI, Python, Node/TypeScript, WASM and MCP. Format 2 is unchanged.
+- Pinned Blood 0.0.22 and versioned the bootstrap cache. Existing database writes and repair now return `ERR_IO` when the locked descriptor reports multiple hard links.
+
 ## [0.5.1] - 2026-12-24
 
 ### Fixed

@@ -103,8 +103,24 @@ class Database:
         mode, data = self._embedding(values)
         return self.result("vector", "put", key, mode, *options, data=data)
 
-    def search(self, query, *options, limit=10, prefix="", capacity=65536):
-        """Pass a stored ID, a sequence of numbers, or packed f32 LE bytes."""
+    def search(self, query=None, *options, text=None, vector=None, limit=10, prefix="",
+               branch=None, snapshot=None, at=None, commit=None, capacity=65536):
+        """Use text= for BM25, optionally with vector=. Positional queries keep vector search."""
+        for flag, name in (("--branch", branch), ("--snapshot", snapshot),
+                           ("--at", at), ("--commit", commit)):
+            if name is not None:
+                options += (flag, name)
+        if text is not None:
+            if query is not None or not isinstance(text, str):
+                raise TypeError("Pass text as a string without a positional query")
+            data = b""
+            args = ["--text", text, "--limit", limit, "--prefix", prefix]
+            if vector is not None:
+                mode, data = self._embedding(vector)
+                args.extend(["--vector", mode])
+            return self.result("search", *args, *options, data=data, capacity=capacity)
+        if query is None or vector is not None or at is not None:
+            raise TypeError("Pass a vector query or use text= for lexical or hybrid search")
         if isinstance(query, str):
             selection, data = ("--id", query), b""
         else:

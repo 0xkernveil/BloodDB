@@ -57,7 +57,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # Blood 0.0.19 emits getelementptr nuw in its WASM IR.
+          # Keep the LLVM 19+ minimum for WASM IR compatibility.
           ver=20
           for pkg in clang llvm lld; do
             if ! apt-cache show --no-all-versions "$pkg-20" >/dev/null 2>&1; then
@@ -72,7 +72,7 @@ jobs:
           echo "LLVM_PREFIX=$prefix" >> "$GITHUB_ENV"
           echo "BLOOD_WASM_LD=$prefix/bin/wasm-ld" >> "$GITHUB_ENV"
           echo "CC=clang-$ver" >> "$GITHUB_ENV"
-      - name: Install verified Blood 0.0.19
+      - name: Install verified Blood 0.0.22
         run: make bootstrap
       - name: Test engine, bindings, MCP, SDK and playground
         run: make test-all

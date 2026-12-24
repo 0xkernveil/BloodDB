@@ -1,4 +1,4 @@
-# BloodDB v0.5.1 architecture
+# BloodDB v0.6.0-dev architecture
 
 [Path C](decisions/ADR-006-embedded-versioned-evolution-path-c.md) separates the history of values from indexes that can be rebuilt. A file contains its own roots, named references, history and data. A verified logical archive can recreate a format 2 file including its page layout. See the [source map](../src/README.md) and [wire format](format-v2.md).
 
@@ -30,5 +30,6 @@ The [commit graph](branches.md) supplies ancestry for merge bases and log traver
 
 - Point reads need bounded metadata plus the value and output. Multi-key operations may collect matching key metadata, commit paths or merge candidates. A single-key history may hold all offsets for that key.
 - Atomic transactions hold staged frames, a change map, generated pages and responses. Limits apply to the encoded input. They do not cap total process memory.
+- [Text and hybrid search](query-engine.md#text-and-hybrid-search) resolve live rows in one view, count matching terms and rank the full candidate union before limiting output.
 - [Vector search](memory.md) collects candidate offsets, scans matching embeddings and retains a bounded top K. Outgoing edges use a prefix. Incoming edges inspect the edge namespace.
 - The append log retains superseded pages, revisions and dropped references. [Compaction](branches.md#compaction-and-retention) verifies a new output file. Space savings depend on group size and workload. [Mac measurements](../benchmarks/results/v041.md) include both the cost of individual commits and grouped writes.

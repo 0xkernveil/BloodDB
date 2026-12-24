@@ -113,6 +113,9 @@ def catalog(pinned):
         {"id": ID, "rev": REV, **WRITE}, "id", "rev")
     add("vector_put", "Store a nonzero f32 embedding in a memory-enabled database.",
         {"id": ID, "vector": VECTOR, **WRITE}, "id", "vector")
+    add("search", "BM25 over text and JSON strings, optionally fused with exact cosine via RRF.",
+        {"text": {**STRING, "minLength": 1, "maxLength": 16384}, "vector": VECTOR,
+         "limit": {**REV, "maximum": 1024}, "prefix": PREFIX, "at": REV, **VIEW}, "text", read=True)
     add("vector_search", "Exact cosine search by coordinates or stored vector ID in one view.",
         {"query": {"oneOf": [ID, VECTOR]}, "limit": {**REV, "maximum": 1024},
          "prefix": PREFIX, **VIEW}, "query", read=True)
@@ -179,8 +182,8 @@ def command(name, args):
     op = name.removeprefix("blooddb_")
     data = b""
     rows = None
-    if len(args.keys() & VIEW.keys()) > 1:
-        raise InvalidInput("Choose one of branch, snapshot or commit")
+    if len(args.keys() & (VIEW.keys() | {"at"})) > 1:
+        raise InvalidInput("Choose one of branch, snapshot, commit or at")
     if op == "branch_create" and "from" in args and "snapshot" in args:
         raise InvalidInput("Choose from or snapshot")
     if op in ("status", "verify", "init"):
@@ -219,6 +222,11 @@ def command(name, args):
     elif op == "vector_put":
         argv = ["vector", "put", args["id"], "--stdin"]
         data = encode(args["vector"]).encode()
+    elif op == "search":
+        argv = ["search", "--text", args["text"]]
+        if "vector" in args:
+            argv += ["--vector", "--stdin"]
+            data = encode(args["vector"]).encode()
     elif op == "vector_search":
         query = args["query"]
         argv = ["vector", "search"]
@@ -240,7 +248,7 @@ def command(name, args):
             argv += ["--relation", args["relation"]]
     else:
         raise InvalidInput("Unsupported operation")
-    for key in ("rev", "branch", "snapshot", "commit", "if_head", "if_source", "prefix", "limit"):
+    for key in ("rev", "at", "branch", "snapshot", "commit", "if_head", "if_source", "prefix", "limit"):
         if key in args:
             argv += ["--" + key.replace("_", "-"), str(args[key])]
     for key in ("memory", "dry_run", "json_fields", "values", "incoming"):

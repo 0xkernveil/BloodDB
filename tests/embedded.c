@@ -52,6 +52,10 @@ int main(void) {
     expect("[\"edge\",\"memory.bdb\",\"add\",\"v\",\"ref\",\"w\"]", 0, "\"rev\":2");
     expect("[\"edge\",\"memory.bdb\",\"list\",\"w\",\"--incoming\"]", 0, "\"from\":\"v\"");
     expect("[\"verify\",\"memory.bdb\"]", 0, "\"ok\":true");
+    expect("[\"put\",\"memory.bdb\",\"v\",\"--type\",\"text\",\"blooddb_exec\"]", 0, "\"rev\":3");
+    expect("[\"search\",\"memory.bdb\",\"--text\",\"BLOODDB_EXEC\",\"--vector\",\"[1,0,0,0]\"]",
+           0, "\"text_rank\":1");
+    assert(strstr((const char *)output, "\"vector_rank\":1"));
     blood_thread_leave();
     puts("PASS embedded native ABI, snapshot, scoped merge, raw bytes and output capacity");
     return 0;

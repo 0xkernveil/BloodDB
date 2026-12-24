@@ -45,7 +45,7 @@ try {
   const mem = await createBloodDB(module);
   mem.json(["init", "--memory"]);
   const rows = [
-    {op:"put", id:"a", doc:{value:1}},
+    {op:"put", id:"a", doc:{value:1, title:"blooddb_exec"}},
     {op:"vector", id:"a", vector:[1, 2, 3, 4, 5]},
     {op:"vector", id:"b", vector:[-2, -4, -6, -8, -10]},
     {op:"edge", from:"a", relation:"refers", to:"b", doc:{count:1}}
@@ -59,6 +59,10 @@ try {
   assert.throws(() => mem.json(["vector", "put", "bad", "[0,0]"]), {code:"ERR_INVALID_VECTOR"});
   writeFileSync(path, mem.image());
   assert.deepEqual(JSON.parse(native("vector", ...search)), hits);
+  const hybrid = ["search", "--text", "BLOODDB_EXEC", "--vector", "[1,2,3,4,5]", "--snapshot", "vectors"];
+  const ranked = mem.json(hybrid);
+  assert.equal(ranked.hits[0].score, 2 / 61);
+  assert.deepEqual(JSON.parse(native(...hybrid)), ranked);
   assert.equal(JSON.parse(native("edge", "list", "b", "--incoming")).from, "a");
   native("vector", "delete", "b");
   const fresh = await createBloodDB(module, readFileSync(path));

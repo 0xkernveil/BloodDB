@@ -7,7 +7,7 @@ description: Use BloodDB (.bdb) through MCP tools, the CLI, Python or the Node.j
 
 Use one local file for related state that needs history. Give parallel agents separate writable branches and serialize file access. Branches isolate edits within the database. They provide no access control and cannot undo changes to external files or services.
 
-**v0.5.1 experimental** · Tested on macOS arm64 with pre-alpha Blood 0.0.19. See [platform evidence](../../docs/platforms.md) for Linux x86-64 and arm64 CI coverage. For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
+**v0.6.0-dev experimental** · Tested on macOS arm64 with pre-alpha Blood 0.0.22. See [platform evidence](../../docs/platforms.md) for Linux x86-64 and arm64 CI coverage. For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
 
 ## Before touching data
 
@@ -23,7 +23,7 @@ If `blooddb_status` is available, use the configured server within the user's ap
 
 1. Read `blooddb_status` and `blooddb_branch_list`. Only initialize a new file with `blooddb_init`. Pass `{"memory":true}` at creation if vectors or edges are needed.
 2. Pin the intended active view with `blooddb_snapshot_create`. Use `blooddb_branch_create` with `{"name":"agent-1","snapshot":"before"}` for a snapshot named `before`. Choose unused names.
-3. Use `blooddb_batch_atomic` for related edits. Set `branch` explicitly and `if_head` to the fork's returned `commit`. Each put takes exactly one of `doc`, `text` or `base64`. Use `blooddb_get`, `blooddb_vector_search` and `blooddb_edge_list` with that branch to inspect results.
+3. Use `blooddb_batch_atomic` for related edits. Set `branch` explicitly and `if_head` to the fork's returned `commit`. Each put takes exactly one of `doc`, `text` or `base64`. Use `blooddb_get`, `blooddb_search`, `blooddb_vector_search` and `blooddb_edge_list` with that branch to inspect results.
 4. Call `blooddb_diff` with `{"from":"main","to":"agent-1","values":true}` when values are safe to disclose. Call `blooddb_merge` with `{"source":"agent-1","branch":"main","dry_run":true,"json_fields":true}`. Ensure `from` and `to` equal the preview's `ours` and `theirs`. Check conflicts and inspect every proposed change.
 5. After approval, repeat the merge with the same source, destination and field mode. Set `dry_run` to `false` and supply `if_head=ours` and `if_source=theirs` from the reviewed preview. Recheck the result at the returned commit and call `blooddb_verify`. Stop on `isError`. For a stale head, start review again.
 6. To reject a draft, drop only the authorized inactive branch via `blooddb_branch_delete`. For one prior value use `blooddb_history`, then `blooddb_restore` with `id`, `rev`, `branch` and the current reviewed `if_head`. Restoration appends a revision.
@@ -209,11 +209,14 @@ One top-level scalar index per view. Create on the active branch. Branches inher
 vector DB put ID (ARRAY | --stdin | --f32le) [WRITE]
 vector DB get ID [--rev N] [--raw] [VIEW]
 vector DB delete ID [WRITE]
+search DB --text QUERY [--vector ARRAY] [--limit N] [--prefix KEY] [VIEW | --at REV]
 vector DB search (ARRAY | --stdin | --f32le | --id ID) [--limit N] [--prefix KEY] [VIEW]
 edge DB add FROM REL TO [JSON] [WRITE]
 edge DB list ID [--relation REL] [--incoming] [VIEW]
 edge DB remove FROM REL TO [WRITE]
 ```
+
+Use `search DB --text QUERY` or MCP `blooddb_search` with `text` for BM25 on JSON strings and text. Add `vector` for hybrid RRF (k = 60). Inspect both ranks and scores. A missing side is null and a vector-only hit can lack a document. Pin one view, or use `--at` for a revision on the active branch. Prefixes constrain both channels before scoring. See [search semantics](../../docs/query-engine.md#text-and-hybrid-search). In Python use `db.search(text="guide", vector=[1,0,0], snapshot="base")`.
 
 Use `init DB --memory` or `compact old.bdb --output new.bdb --memory` on plain format 2. Supply embeddings yourself. BloodDB runs exact exhaustive cosine search without a model or automatic re-embedding. Use 1–16,384 finite components with nonzero norm. Quote JSON arrays. Binary stdin and raw vector output use little-endian f32. Search defaults to 10 hits, maximum 1,024. Stored queries may match themselves. Check `skipped_dimensions` and isolate different models by ID prefix.
 

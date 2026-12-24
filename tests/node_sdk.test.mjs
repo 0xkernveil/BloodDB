@@ -28,6 +28,22 @@ for (const backend of ["cli", "wasm"]) {
     return db;
   }
 
+  test(backend + " / BM25 and hybrid search use one view", async t => {
+    const db = await fresh(t, true);
+    db.put("a", {title: "ERR_CORRUPT"});
+    db.putVector("a", [0, 1]);
+    db.snapshot("before");
+    db.branch("draft");
+    db.put("a", "changed", {branch: "draft"});
+    assert.deepEqual(db.search({text: "err_corrupt"}, {branch: "draft"}).hits, []);
+    const query = {text: "err_corrupt", vector: [0, 1]};
+    const hit = db.search(query, {snapshot: "before"}).hits[0];
+    assert.equal(hit.score, 2/61);
+    assert.equal(hit.vector_score, 1);
+    assert.equal(db.search(query, {at: 1}).hits[0].vector_rank, null);
+    assert.throws(() => db.search(query, {at: 1, branch: "draft"}), TypeError);
+  });
+
   test(backend + " / review, guarded field merge and append-only restore", async t => {
     const db = await fresh(t);
     const task = {state: "queued", owner: "Jo"};

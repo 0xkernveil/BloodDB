@@ -1,8 +1,14 @@
 # Versioned agent memory
 
-Use this optional module to keep a local document, an embedding supplied by your application and directed links in the same versioned database. BloodDB runs an exhaustive cosine search. It has no model, tokenization, automatic re-embedding or network dependency. The tests and demo use synthetic coordinates. Choose a consistent model and normalization policy in your application.
+Use this optional module to keep a local document, an embedding supplied by your application and directed links in the same versioned database. BloodDB runs an exhaustive cosine search. It has no model, automatic re-embedding or network dependency. The tests and demo use synthetic coordinates. Choose a consistent model and normalization policy in your application.
 
 Run `make demo-memory` for a checked [branch review](../examples/agent_memory.py). It uses a temporary database and compares the transferred file byte-for-byte.
+
+## Text and hybrid retrieval
+
+BloodDB v0.6.0-dev (Blood 0.0.22) supports `search DB --text QUERY` on plain and memory-enabled format 2 databases. Add `--vector ARRAY` for reciprocal rank fusion of BM25 and exact SIMD cosine (k = 60). Both channels honor the same prefix and selected branch, snapshot, commit or revision. [Scoring rules](query-engine.md#text-and-hybrid-search) cover tokenization, ties, missing scores and cost. A vector-only result can lack a live document. Delete both records together when that matters.
+
+In Python, call `db.search(text="installation", snapshot="baseline")` or `db.search(text="installation", vector=[1, 0, 0], branch="editor", limit=3)`. Use `at=3` for a revision ceiling. Positional `db.search("guide")` still uses the stored vector ID.
 
 ## Enable it
 
@@ -22,6 +28,7 @@ JSONL
 "$b" vector "$db" put faq '[0,1,0]' --branch editor
 "$b" vector "$db" search '[1,0,0]' --branch editor --limit 2
 "$b" vector "$db" search --id guide --snapshot baseline
+"$b" search "$db" --text installation --vector '[1,0,0]' --snapshot baseline
 "$b" edge "$db" list faq --incoming
 "$b" diff "$db" main editor
 "$b" merge "$db" editor --dry-run

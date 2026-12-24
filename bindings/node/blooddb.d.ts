@@ -79,6 +79,13 @@ export interface MergeReview {
 }
 export interface Preview extends MergeReview { dry_run: true }
 export interface MergeResult extends MergeReview { commit: number; up_to_date: boolean }
+export type TextSearchOptions = ((View & { at?: never }) |
+  { at: number; branch?: never; snapshot?: never; commit?: never }) & { limit?: number; prefix?: string };
+export interface TextSearchResult {
+  commit: number;
+  hits: Array<{ id: string; score: number; text_score: number | null; text_rank: number | null;
+    vector_score: number | null; vector_rank: number | null }>;
+}
 export interface SearchResult {
   commit: number;
   dimensions: number;
@@ -131,6 +138,7 @@ export interface Database {
   previewMerge(source: string, options?: PreviewOptions): Preview;
   merge(source: string, options: MergeOptions): MergeResult;
   putVector(id: string, values: Embedding, options?: Write): WriteResult & { commit: number };
+  search(query: { text: string; vector?: Embedding }, options?: TextSearchOptions): TextSearchResult;
   search(query: string | Embedding, options?: View & { limit?: number; prefix?: string }): SearchResult;
   putEdge(from: string, relation: string, to: string, doc?: JsonObject, options?: Write): WriteResult & { commit: number };
   edges(id: string, options?: View & { relation?: string; incoming?: boolean }): Edge[];

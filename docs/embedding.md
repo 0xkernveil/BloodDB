@@ -39,7 +39,7 @@ PY
 
 ## WebAssembly
 
-`make wasm` uses Blood 0.0.19 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. Set `LLVM_PREFIX` and `BLOOD_WASM_LD` for other installations. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).
+`make wasm` uses Blood 0.0.22 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. Set `LLVM_PREFIX` and `BLOOD_WASM_LD` for other installations. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).
 
 ```js
 import {readFile} from "node:fs/promises";

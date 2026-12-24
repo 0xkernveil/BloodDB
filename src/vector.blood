@@ -21,6 +21,13 @@ impl std.Ord for Hit {
 @derive(Copy)
 priv struct Located { at: u64, rank: u64 }
 
+priv fn physical_order(entries: [Entry]) -> Vec<Located> {
+    let order: Vec<Located> = Vec.with_capacity(entries.len)
+    for i in 0..entries.len { order.push(Located { at: entries[i].link.at, rank: i }) }
+    order.sort_by(|x: Located, y: Located| -> Ordering { std.Ord.cmp(x.at, y.at) })
+    order
+}
+
 priv fn stored_vector(row: Row, w: Window) fails { Error } {
     if row.h.kind != 4 || row.id == VECTOR_PREFIX { fail err("ERR_CORRUPT") }
     check_vector(payload(w, row)) catch { Error { .. } => fail err("ERR_CORRUPT") }
@@ -34,9 +41,7 @@ priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: st
     let entries = tree_entries(fd, view, "$VECTOR_PREFIX$prefix")?
     // Scan in physical order. Interleaved updates would otherwise cause a
     // fresh 256 KiB read per key. Hold just offsets, keys and a bounded heap.
-    let order: Vec<Located> = Vec.with_capacity(entries.len())
-    for i in 0..entries.len() { order.push(Located { at: entries[i].link.at, rank: i }) }
-    order.sort_by(|x: Located, y: Located| -> Ordering { std.Ord.cmp(x.at, y.at) })
+    let order = physical_order(entries)
     let best: std.BinaryHeap<Hit> = std.BinaryHeap.with_capacity(limit)
     let w = window()
     let scanned: u64 = 0

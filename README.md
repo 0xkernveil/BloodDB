@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1d34?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-v0.5.1%20experimental-18181b?style=flat-square" alt="v0.5.1 experimental" />
-  <img src="https://img.shields.io/badge/written%20in-Blood%200.0.19-dc1d34?style=flat-square" alt="Written in Blood 0.0.19" />
+  <img src="https://img.shields.io/badge/version-v0.6.0--dev%20experimental-18181b?style=flat-square" alt="v0.6.0-dev experimental" />
+  <img src="https://img.shields.io/badge/written%20in-Blood%200.0.22-dc1d34?style=flat-square" alt="Written in Blood 0.0.22" />
   <img src="https://img.shields.io/badge/runtime-CLI%20%7C%20C%20%7C%20Python%20%7C%20WASM%20%7C%20Node%20%7C%20MCP-18181b?style=flat-square" alt="CLI C Python WASM Node MCP" />
 </p>
 
@@ -20,9 +20,9 @@
 Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1 GiB database, fork an isolated **writable branch** for an AI agent, inspect a field-level **diff**, run a guarded **3-way merge**, and query **exact SIMD vector embeddings and knowledge-graph edges** across any branch or point in history — all inside one `.bdb` file with zero servers, zero daemons, and zero hidden engines.
 
 > [!NOTE]
-> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.19`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Tested on Apple Silicon (macOS arm64 / APFS).
+> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.22`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Tested on Apple Silicon (macOS arm64 / APFS).
 
-## Try BloodDB v0.5.1
+## Try BloodDB v0.6.0-dev
 
 - **Run the [offline playground](docs/embedding.md#offline-playground).** After bootstrap, run `make wasm` and open `site/index.html`. Discard a rogue agent's changes, restore a past revision or compare vector search across branches. Each demo uses the real Blood engine and disposable data.
 - **[Connect an agent over MCP](mcp/README.md).** Copy the local stdio configuration for OpenCode, Claude Code, Codex or Cursor. Start with one private database and ask your agent to preview a merge.
@@ -110,7 +110,7 @@ Install Python 3, Make and curl. On macOS arm64, install the Xcode Command Line 
 git clone https://github.com/0xkernveil/BloodDB.git
 cd BloodDB
 
-make bootstrap    # downloads pinned Blood 0.0.19 compiler into build/toolchain (SHA-256 verified)
+make bootstrap    # downloads pinned Blood 0.0.22 compiler into build/toolchain (SHA-256 verified)
 make build        # compiles standalone native ./build/blooddb
 make demo-memory  # runs end-to-end versioned agent memory walkthrough
 ```
@@ -142,6 +142,15 @@ db=notes.bdb
 "$b" verify "$db"
 ```
 
+### Search a version of your data
+
+```sh
+"$b" search "$db" --text done
+"$b" search "$db" --text open --snapshot original
+```
+
+[BM25 search](docs/query-engine.md#text-and-hybrid-search) reads UTF-8 text and nested JSON string values on any format 2 file. Add a query embedding in a memory-enabled file to combine lexical and exact cosine ranks. Both scans use the same view and key prefix. Search builds no persistent index.
+
 ### Versioned Agent Memory (Docs + Vectors + Graph in One Atomic Write)
 
 ```sh
@@ -157,6 +166,10 @@ JSONL
 "$b" snapshot memory.bdb create baseline
 "$b" branch memory.bdb create experiment
 "$b" vector memory.bdb put faq '[0,1,0]' --branch experiment
+
+# Fuse the BM25 and cosine rankings, or inspect a revision with BM25 alone
+"$b" search memory.bdb --text installation --vector '[1,0,0]' --branch experiment
+"$b" search memory.bdb --text questions --at 3
 
 # Compare semantic search on the draft branch vs. the pinned baseline
 "$b" vector memory.bdb search '[1,0,0]' --branch experiment --limit 2
@@ -182,7 +195,8 @@ JSONL
 
 We publish limits upfront so you never hit surprises:
 
-- **Platforms:** Blood `0.0.19` is pre-alpha. The full v0.5.1 suite ran on macOS arm64. The [platform matrix](docs/platforms.md) covers earlier Linux tests. Hosted v0.5.1 checks on Linux x86-64 and arm64 are pending. Windows is unverified.
+- **File links:** Opening an existing file for mutation fails with `ERR_IO` if the locked descriptor reports multiple hard links. Keep the directory trusted against concurrent link changes.
+- **Platforms:** Blood `0.0.22` is pre-alpha. The full v0.6.0-dev suite ran on macOS arm64. The [platform matrix](docs/platforms.md) covers earlier Linux tests. Hosted v0.6.0-dev checks on Linux x86-64 and arm64 are pending. Windows is unverified.
 - **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.

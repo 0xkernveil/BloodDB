@@ -12,6 +12,9 @@ function exercise(db: Database) {
   const result: Row = db.get("guide", {branch: "agent"});
   if (result.type === "bytes") result.base64.toLowerCase();
   if (result.type === "text") result.text.toLowerCase();
+  db.search({text: "first", vector: [1, 0]}, {at: 1}).hits[0].text_score?.toFixed();
+  // @ts-expect-error Revision and snapshot are exclusive.
+  db.search({text: "first"}, {at: 1, snapshot: "before"});
   const delta = db.diff("main", "agent", {values: true});
   const review = db.previewMerge("agent", {branch: "main", jsonFields: true});
   if (delta.from !== review.ours || delta.to !== review.theirs) throw new Error("Repeat review");

@@ -1,5 +1,15 @@
 # BloodDB verification record
 
+## v0.6.0-dev · 2026-12-24
+
+Local integration on macOS 26.6.2 arm64 used Blood `0.0.22 (#609f4152, store vintage #97d9c993)`, Python 3.14.5 and Node 22.22.3. A clean bootstrap with an empty download cache passed. See [platforms](platforms.md) for all three archive checks.
+
+- `make test-all` passed 25 native Blood tests, 109 Python tests, three 1,000-step differential runs (13, 42, 129), static and shared C clients, ctypes, WASM interchange, six playground guide tests, 16 Node SDK tests and indexed history through 25,583 revisions. Lint reported zero findings.
+- [Search tests](../tests/test_search.py) compare BM25, cosine and RRF against a Python reference on synthetic inputs. They cover prefixes, diverged branches, snapshots, revision ceilings within a batch, mixed dimensions, missing channels, query permutations, ties and compaction. An additional local check compared 500 randomized queries with the independent reference (seed 599, 121 synthetic IDs). Hard-linked write attempts failed before the file changed. Separate MCP (23 tests, included in Python discovery), Node (16 tests) and strict TypeScript 6.0.3 checks passed.
+- A CLI built from `df9cc4b` with its pinned Blood 0.0.19 created a format 2 memory database with JSON, a vector, snapshot and branch. Hybrid search on the snapshot left the file byte-identical. After v0.6.0-dev edited the branch, v0.5.1 read that edit and both versions verified the file at revision 3.
+- `make sanitize` passed 109 tests against each diagnostic CLI (ASan and UBSan). The native library and WASM were built separately. This does not establish full instrumentation coverage.
+- WASM checks ran in Node. Both generated HTML files matched byte-for-byte (1,261,102 bytes). Browser UI and Linux execution were outside this local run.
+
 ## v0.5.1 experimental · 2026-12-24
 
 Local checks used macOS 26.6.2 arm64, Blood `0.0.19 (#54f5e63e, store vintage #c0ae8ad1)`, Python 3.14.5 and Node 22.22.3. The CLI reported `blooddb 0.5.1-experimental`.

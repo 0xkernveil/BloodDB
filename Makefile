@@ -86,7 +86,7 @@ test-node-types:
 test-mcp: build bindings
 	$(PYTHON) -m unittest tests/test_mcp.py
 
-# Build the native library before Python discovery so the MCP ABI tests run
-# even on a checkout without previous build products.
-test-all: test-bindings test test-wasm test-node
+# Build the native and WASM adapters before Python discovery so a clean
+# checkout runs both the MCP ABI and cross-backend search tests.
+test-all: test-bindings test-wasm test test-node
 	$(PYTHON) tests/indexed_history.py

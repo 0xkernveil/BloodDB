@@ -1,6 +1,6 @@
 # BloodDB Normative Semantics Specification
 
-## v0.5.1 command contract
+## v0.6.0-dev command contract
 
 The native CLI accepts `blooddb [--durability durable|buffered] COMMAND DB ...`. The [command list](../src/main.blood) is available through `--help`. New files use [format 2](format-v2.md) unless `init DB --format v0` is requested. Legacy JSON IDs, object validation and numeric limits below apply to both formats. These additions govern format 2.
 
@@ -17,6 +17,8 @@ The native CLI accepts `blooddb [--durability durable|buffered] COMMAND DB ...`.
 `recover DB --output NEW_DB [--fallback-slot]` writes a separate file. Only explicit `--fallback-slot` authorizes rollback to an older valid root after corruption. When used, rollback reports `fallback_slot: true`, `dropped_gen` and `recovered_gen`. See [durability and recovery](durability.md) for the risks of buffered writes and the limits of repair.
 
 ### Streams and queries
+
+- `search DB --text QUERY [--vector ARRAY] [--prefix KEY] [--limit N]` uses [BM25 and optional hybrid ranking](query-engine.md#text-and-hybrid-search). Choose one read view or a positive `--at` revision on the active branch.
 
 - `batch DB` accepts the operations in the legacy examples below, plus typed puts. Use exactly one of `doc`, `text` and `base64`. Blank lines are ignored. Nonfatal validation and lookup errors are replies in the stream. Each successful mutation is independent. A framing, storage or integrity failure may end the session.
 - `batch DB --atomic` accepts mutations only. Replies follow publication. A rejected request includes its physical line number and leaves the group unpublished. Earlier staged edits affect subsequent writes. Restore sources are read from committed history. The group limit is 65,536 frames and 32 MiB of encoded row data. A format 2 batch input line is limited to 32 MiB.

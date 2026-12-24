@@ -15,7 +15,7 @@ LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/l
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get history "
-         "delete batch_atomic diff merge restore vector_put vector_search edge_put edge_list verify")
+         "delete batch_atomic diff merge restore vector_put vector_search search edge_put edge_list verify")
 
 
 def line(value):
@@ -244,6 +244,8 @@ class Protocol(StdioCase):
             ("batch_atomic", {"edits": [{"op": "import", "id": "a"}]}),
             ("batch_atomic", {"edits": [{"op": "put", "id": "a", "doc": {}, "path": "b"}]}),
             ("batch_atomic", {"edits": [{"op": "put", "id": "a"}]}),
+            ("search", {"text": "query", "at": 1, "snapshot": "a"}),
+            ("search", {"text": "query", "vector": [True]}),
             ("vector_search", {"query": [True]}),
             ("vector_search", {"query": [1], "limit": 1025}),
             ("merge", {"source": "a", "if_head": 0}),
@@ -354,6 +356,22 @@ class Workflows(StdioCase):
             self.assertEqual(self.db.read_bytes(), before)
             self.assertEqual(self.call("get", id="doc", branch="main")["doc"], {"name": "first"})
         self.assertTrue(self.call("verify")["ok"])
+
+    def test_search_bm25_and_rrf(self):
+        import math
+        self.call("put", id="p/a", text="err_corrupt")
+        self.call("vector_put", id="p/a", vector=[0, 1])
+        self.call("vector_put", id="p/b", vector=[1, 0])
+        self.call("snapshot_create", name="base")
+        self.call("delete", id="p/a")
+        self.assertEqual(self.call("search", text="err_corrupt")["hits"], [])
+        for view in ({"at": 3}, {"snapshot": "base"}):
+            hits = self.call("search", text="ERR_CORRUPT", vector=[1, 0], prefix="p/", **view)["hits"]
+            self.assertEqual([x["id"] for x in hits], ["p/a", "p/b"])
+            self.assertAlmostEqual(hits[0]["text_score"], math.log(4/3))
+            self.assertEqual(hits[0]["vector_score"], 0)
+            self.assertEqual(hits[0]["score"], 1/61 + 1/62)
+            self.assertIsNone(hits[1]["text_rank"])
 
     def test_atomic_memory_and_error_rollback(self):
         edge = {"from": "a", "relation": "links", "to": "b"}

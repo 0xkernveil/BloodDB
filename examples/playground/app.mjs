@@ -230,13 +230,14 @@ async function run(e) {
   e.preventDefault();
   const args = parseCommand(el("query").value.trim());
   const op = args[0];
-  const readMemory = op === "vector" && ["get", "search"].includes(args[1]) || op === "edge" && args[1] === "list";
+  const readMemory = op === "search" || op === "vector" && ["get", "search"].includes(args[1]) || op === "edge" && args[1] === "list";
   const readonly = ["get", "status", "history", "scan", "export", "log", "find", "diff", "verify"].includes(op)
     || (["snapshot", "branch"].includes(op) && args[1] === "list") || readMemory
     || op === "merge" && args[2] === "--dry-run";
   if (snapshot && !readonly) throw new Error("Return to the branch before editing");
   if (snapshot && (readMemory || ["get", "history", "scan", "export", "find", "log"].includes(op)) &&
-      !args.some(x => ["--commit", "--branch", "--snapshot"].includes(x))) {
+      !(op === "search" ? args.filter((_, i) => i % 2 === 1) : args)
+        .some(x => ["--commit", "--branch", "--snapshot", "--at"].includes(x))) {
     args.push(...getSelector());
   }
   if (!readonly && !(await canLeave())) return;
@@ -262,6 +263,7 @@ const examples = [
   "branch create agent", `put notes/launch --type text 'Ready to ship' --branch agent`,
   "diff main agent", "merge agent --dry-run", "merge agent",
   "vector put task/42 [1,0,0]", "vector put notes/launch [0.6,0.8,0]",
+  "search --text offline", "search --text offline --vector [1,0,0]",
   "vector search [1,0,0]", "edge add task/42 mentions notes/launch", "edge list task/42"
 ];
 

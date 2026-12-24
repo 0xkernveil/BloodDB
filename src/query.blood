@@ -23,16 +23,22 @@ priv fn resolve2(fd: std.os.Fd, db: Database, mut cache: Window, mut w: Window, 
     if target > db.current.latest { fail err("ERR_REV_OUT_OF_RANGE") }
     let link = find_link(fd, db.view, id, mut cache)?
     if link.at == 0 { fail err("ERR_NOT_FOUND") }
+    let .Some(row) = visible_row(fd, db, mut w, link, id, target, false)? else { fail err("ERR_NOT_FOUND") }
+    row
+}
+
+priv fn visible_row(fd: std.os.Fd, db: Database, mut w: Window, link: Link, id: str, target: u64, prefetch: bool)
+    -> Option<Row> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let at = link.at
-    let row = read_link(fd, mut w, link, db.view.point.at, id, db.view.state.latest, false)?
+    let row = read_link(fd, mut w, link, db.view.point.at, id, db.view.state.latest, prefetch)?
     while row.h.rev > target {
-        if row.h.prev == 0 { fail err("ERR_NOT_FOUND") }
+        if row.h.prev == 0 { return .None }
         let next = row.h.prev
         row = historical_row(fd, mut w, next, at, id, row.h.rev - 1)?
         at = next
     }
-    if row.h.deleted { fail err("ERR_NOT_FOUND") }
-    row
+    if row.h.deleted { return .None }
+    .Some(move row)
 }
 
 priv fn query_one(fd: std.os.Fd, db: Database, mut cache: Window, id: str, rev: Option<u64>, raw: bool, line: bool)

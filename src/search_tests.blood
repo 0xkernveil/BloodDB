@@ -1,0 +1,16 @@
+namespace blooddb
+
+test "query tokens fold ASCII, deduplicate terms and preserve identifiers" {
+    let t = Terms { index: std.SecureMap.with_key(test_seed()), counts: [] }
+    tokenize(mut t, "ERR_CORRUPT err_corrupt CVE-2026-1234 Пример", true)?
+    assert t.counts.len() == 5
+    t.length = 0
+    tokenize(mut t, "err_corrupt ERR_CORRUPT! Пример err corrupt", false)?
+    assert t.length == 5 && t.counts[0] == 2 && t.counts[4] == 1
+}
+
+test "BM25 length normalization and reciprocal rank missing side" {
+    assert bm25(3, 1, 1, 2, 2.0) > bm25(3, 1, 1, 4, 2.0)
+    assert bm25(3, 1, 1, 2, 2.0) > bm25(3, 2, 1, 2, 2.0)
+    assert reciprocal(0) == 0.0 && reciprocal(1) == 1.0 / 61.0
+}

@@ -230,7 +230,7 @@ class NativeTests(unittest.TestCase):
         self.call("put", alias, "k", "{}", error="ERR_IO", rc=1)
         hardlink = self.dir / "same-file"
         os.link(self.db, hardlink)
-        self.call("import", self.db, hardlink, "--id-field", "id", error="ERR_INVALID_ARG", rc=2)
+        self.call("import", self.db, hardlink, "--id-field", "id", error="ERR_IO", rc=1)
         for out in (alias, hardlink, self.db):
             self.call("recover", self.db, "--output", out, error="ERR_ALREADY_EXISTS", rc=2)
         self.assertTrue(alias.is_symlink())

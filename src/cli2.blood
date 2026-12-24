@@ -115,6 +115,7 @@ priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str])
 priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     match a[0] {
+        "search" => search_command(fd, mut db, a)?
         "vector" | "edge" => memory_command(fd, mut db, a)?
         "merge" => merge_command(fd, mut db, a)?
         "log" => log_history(fd, db, a)?

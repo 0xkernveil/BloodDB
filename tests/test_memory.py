@@ -173,6 +173,7 @@ class MemoryTests(StoreCase):
         self.raw("compact", "--output", target, "--keep-last", "2")
         self.db = target
         self.assertEqual(struct.unpack_from("<I", self.db.read_bytes(), 12)[0], 63)
+        self.fail_with("ERR_HISTORY_PRUNED", "search", "--text", "p", "--at", "3", rc=3)
         self.fail_with("ERR_HISTORY_PRUNED", "vector", "get", "p", "--rev", "3", rc=3)
         self.assertEqual(self.result("vector", "get", "p", "--rev", "4")["vector"], [2, 1])
         self.assertEqual(self.result("vector", "search", "[1,2]")["hits"][0]["id"], "q")
