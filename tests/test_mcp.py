@@ -1,0 +1,405 @@
+"""Black-box stdio transport, safety checks and native/CLI BloodDB workflows."""
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / "mcp/blooddb_mcp.py"
+CLI = Path(os.environ.get("BLOODDB_BIN", ROOT / "build/blooddb")).resolve()
+LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/libblooddb.so")
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}}
+TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get history "
+         "delete batch_atomic diff merge restore vector_put vector_search edge_put edge_list verify")
+
+
+def line(value):
+    return json.dumps(value, ensure_ascii=False).encode() + b"\n"
+
+
+class StdioCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db = self.root / "agent demo.bdb"
+        self.serial = 0
+
+    def start(self, *args, initialize=True, env=None, cli=CLI):
+        self.proc = subprocess.Popen([sys.executable, "-B", SERVER, "--cli", cli, *args], env=env,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, cwd=self.root)
+        self.addCleanup(self.finish, self.proc)
+        if initialize:
+            self.initialize()
+
+    def finish(self, proc):
+        proc.stdin.close()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            self.fail("Server failed to exit on EOF")
+        finally:
+            extra, errors = proc.stdout.read(), proc.stderr.read()
+            proc.stdout.close()
+            proc.stderr.close()
+        self.assertEqual((proc.returncode, extra, errors), (0, b"", b""))
+
+    def send(self, raw):
+        self.proc.stdin.write(raw)
+        self.proc.stdin.flush()
+
+    def read(self, raw):
+        self.send(raw)
+        self.assertTrue(select.select([self.proc.stdout], [], [], 10)[0], "No MCP reply")
+        reply = json.loads(self.proc.stdout.readline())
+        self.assertEqual(reply["jsonrpc"], "2.0")
+        return reply
+
+    def rpc(self, method, params=None, error=None):
+        self.serial += 1
+        request = {"jsonrpc": "2.0", "id": self.serial, "method": method}
+        if params is not None:
+            request["params"] = params
+        reply = self.read(line(request))
+        self.assertEqual(reply["id"], self.serial)
+        if error is not None:
+            self.assertEqual(reply["error"]["code"], error, reply)
+            return reply["error"]
+        self.assertIn("result", reply)
+        return reply["result"]
+
+    def initialize(self, version="2025-11-25"):
+        reply = self.rpc("initialize", {"protocolVersion": version, "capabilities": {},
+                                        "clientInfo": {"name": "tests", "version": "1"}})
+        self.assertIn("tools", reply["capabilities"])
+        self.assertEqual(reply["serverInfo"]["name"], "blooddb")
+        self.send(line({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        return reply["protocolVersion"]
+
+    def call(self, tool, error=None, **args):
+        reply = self.rpc("tools/call", {"name": "blooddb_" + tool, "arguments": args})
+        result = reply["structuredContent"]
+        self.assertEqual(reply["isError"], error is not None, result)
+        self.assertEqual(json.loads(reply["content"][0]["text"]), result)
+        if error:
+            self.assertEqual(result["error"]["code"], error, result)
+            return result["error"]
+        return result
+
+
+@unittest.skipUnless(CLI.is_file(), "make build first")
+class Protocol(StdioCase):
+    def test_modern_per_request_version_and_discovery(self):
+        self.start("--db", self.db, initialize=False)
+        self.rpc("tools/list", error=-32600)
+        meta = {**META, "io.modelcontextprotocol/protocolVersion": "2099-01-01"}
+        unsupported = self.rpc("server/discover", {"_meta": meta}, -32022)
+        self.assertIn("2026-07-28", unsupported["data"]["supported"])
+        result = self.rpc("server/discover", {"_meta": META})
+        self.assertEqual(result["supportedVersions"], ["2026-07-28"])
+        self.assertEqual(result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "blooddb")
+        self.assertIn("tools", result["capabilities"])
+        self.assertEqual(result["cacheScope"], "private")
+        self.rpc("ping", {"_meta": META}, -32601)  # removed in 2026-07-28
+        listing = self.rpc("tools/list", {"_meta": META})
+        self.assertEqual(listing["resultType"], "complete")
+        self.assertEqual(listing["_meta"], result["_meta"])
+        self.assertEqual(listing["ttlMs"], 0)
+        self.assertEqual({t["name"] for t in listing["tools"]}, {"blooddb_" + k for k in TOOLS.split()})
+        for tool in listing["tools"]:
+            schema = tool["inputSchema"]
+            self.assertFalse(schema["additionalProperties"])
+            self.assertNotIn("db", schema["required"])
+        call = {"name": "blooddb_init"}
+        self.rpc("tools/call", call, -32600)  # discovery does not create a session
+        self.assertFalse(self.db.exists())
+        created = self.rpc("tools/call", {**call, "_meta": META})
+        self.assertFalse(created["isError"])
+        self.assertEqual(created["_meta"], result["_meta"])
+        self.assertEqual(created["resultType"], "complete")
+
+    def test_legacy_errors_notifications_and_recovery(self):
+        self.start("--db", self.db, initialize=False)
+        self.assertEqual(self.initialize("2099-01-01"), "2025-11-25")
+        self.assertEqual(self.rpc("ping"), {})
+        self.rpc("no-such-method", error=-32601)
+        self.rpc("tools/list", {"cursor": "bogus"}, -32602)
+        self.rpc("tools/call", {"name": "blooddb_shell"}, -32602)
+        self.rpc("tools/call", {"name": "blooddb_status", "arguments": []}, -32602)
+        self.rpc("tools/call", [], -32602)
+        for bad in (b"not-json", b"\xff", b'{"a":1,"a":2}', b'{"a":1e9999}', b'{"id":"\\ud800"}'):
+            self.assertEqual(self.read(bad + b"\n")["error"]["code"], -32700)
+        for bad in ([], 1, {"method": "ping"}, {"jsonrpc": "2.0", "id": True, "method": "ping"}):
+            self.assertEqual(self.read(line(bad))["error"]["code"], -32600)
+        self.send(line({"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "blooddb_init"}}))
+        self.send(line({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}}))
+        self.assertEqual(self.read(b'{"jsonrpc":"2.0","id":"abc","method":"ping"}\r\n')["id"], "abc")
+        self.assertFalse(self.db.exists())
+        self.assertEqual(self.read(b"x" * (4 * 1024**2 + 20) + b"\n")["error"]["code"], -32600)
+        self.assertEqual(self.rpc("ping"), {})
+        self.call("init")
+        self.call("put", id="a", text="safe\n--file")
+        self.assertEqual(self.call("get", id="a")["text"], "safe\n--file")
+
+    def test_march_batch_protocol_negotiates_supported_version_without_writes(self):
+        self.start("--db", self.db, initialize=False)
+        self.assertEqual(self.initialize("2025-03-26"), "2025-11-25")
+        batch = [{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                  "params": {"name": "blooddb_init"}},
+                 {"jsonrpc": "2.0", "id": 3, "method": "ping"}]
+        reply = self.read(line(batch))
+        self.assertEqual((reply["id"], reply["error"]["code"]), (None, -32600))
+        self.assertFalse(self.db.exists())
+        self.assertEqual(self.rpc("ping"), {})
+
+    def test_june_protocol_accepts_single_requests(self):
+        self.start("--db", self.db, initialize=False)
+        self.assertEqual(self.initialize("2025-06-18"), "2025-06-18")
+        self.assertEqual(self.call("init"), {"latest_rev": 0})
+
+    def test_auto_fallback_and_legacy_text_reply(self):
+        self.start("--db", self.db, "--library", self.root / "missing", initialize=False)
+        self.assertEqual(self.initialize("2024-11-05"), "2024-11-05")
+        result = self.rpc("tools/call", {"name": "blooddb_init"})
+        self.assertNotIn("structuredContent", result)
+        self.assertEqual(json.loads(result["content"][0]["text"]), {"latest_rev": 0})
+        self.assertTrue(self.db.is_file())
+
+    def test_require_native_fails_before_cli_or_database_access(self):
+        proc = subprocess.run([sys.executable, "-B", SERVER, "--db", self.db, "--cli", CLI,
+                               "--backend", "native", "--library", self.root / "missing"],
+                              input=b"", capture_output=True, timeout=10)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, b"")
+        self.assertIn(b"Cannot load BloodDB library", proc.stderr)
+        self.assertFalse(self.db.exists())
+
+    def test_lost_cli_result_is_not_replayed(self):
+        # The real CLI commits. A transport error then hides its response.
+        # Inspect history independently to catch an accidental write retry.
+        wrapper = self.root / "drop-response"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = put ]; then\n"
+            "  \"$BLOODDB_TEST_CLI\" \"$@\" >/dev/null || exit $?\n"
+            "  exit 1\n"
+            "fi\n"
+            "exec \"$BLOODDB_TEST_CLI\" \"$@\"\n"
+        )
+        wrapper.chmod(0o700)
+        self.start("--db", self.db, "--backend", "cli", cli=wrapper,
+                   env={**os.environ, "BLOODDB_TEST_CLI": str(CLI)})
+        self.call("init")
+        self.call("put", id="a", text="once", error="ERR_BACKEND")
+        rows = json.loads(subprocess.check_output([CLI, "history", self.db, "a"]))["revisions"]
+        self.assertEqual([row["text"] for row in rows], ["once"])
+        self.assertEqual(self.call("verify")["latest_rev"], 1)
+
+    def test_per_call_scope_and_link_rejection(self):
+        self.start("--root", self.root)
+        for tool in self.rpc("tools/list")["tools"]:
+            self.assertIn("db", tool["inputSchema"]["required"])
+        self.call("init", error="ERR_INVALID_ARG")
+        for bad in ("", "evil", ".git.bdb", "../evil.bdb", str(self.db), "a/b.bdb",
+                    "a\\b.bdb", "a\x00.bdb", "bad\n.bdb", "--file.bdb", "x.db"):
+            self.call("init", db=bad, error="ERR_INVALID_ARG")
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.call("init", db=self.db.name)
+        self.call("init", db="other.bdb", memory=True)
+        self.assertTrue(self.call("status", db="other.bdb")["memory"])
+        self.assertFalse(self.call("status", db=self.db.name)["memory"])
+        (self.root / "link.bdb").symlink_to(self.db)
+        (self.root / "dir.bdb").mkdir()
+        os.mkfifo(self.root / "pipe.bdb")
+        os.link(self.db, self.root / "hard.bdb")
+        for name in ("link.bdb", "dir.bdb", "pipe.bdb", "hard.bdb", self.db.name):
+            self.call("status", db=name, error="ERR_INVALID_ARG")
+
+    def test_invalid_inputs_cannot_write(self):
+        self.start("--db", self.db)
+        self.call("init", db="other.bdb", error="ERR_INVALID_ARG")
+        self.call("init", memory=1, error="ERR_INVALID_ARG")
+        self.call("init", db=self.db.name)
+        self.call("init", error="ERR_ALREADY_EXISTS")
+        before = self.db.read_bytes()
+        for op, args in [
+            ("put", {"id": "a", "file": "secret"}),
+            ("put", {"id": "a", "doc": {}, "base64": ""}),
+            ("put", {"id": "a", "doc": [], "if_head": False}),
+            ("put", {"id": "a", "text": "", "if_head": False}),
+            ("put", {"id": "a", "base64": "!!"}),
+            ("put", {"id": "bad\n", "text": ""}),
+            ("get", {"id": "a", "branch": "main", "commit": 0}),
+            ("restore", {"id": "a", "rev": 0}),
+            ("branch_create", {"name": "a", "from": "main", "snapshot": "a"}),
+            ("batch_atomic", {"edits": []}),
+            ("batch_atomic", {"edits": [{"op": "import", "id": "a"}]}),
+            ("batch_atomic", {"edits": [{"op": "put", "id": "a", "doc": {}, "path": "b"}]}),
+            ("batch_atomic", {"edits": [{"op": "put", "id": "a"}]}),
+            ("vector_search", {"query": [True]}),
+            ("vector_search", {"query": [1], "limit": 1025}),
+            ("merge", {"source": "a", "if_head": 0}),
+        ]:
+            with self.subTest(op=op, args=args):
+                self.call(op, error="ERR_INVALID_ARG", **args)
+        self.call("vector_put", id="a", vector=[1], error="ERR_MEMORY_DISABLED")
+        self.assertEqual(before, self.db.read_bytes())
+
+
+class Workflows(StdioCase):
+    def setUp(self):
+        super().setUp()
+        self.start("--db", self.db, "--backend", "cli")
+        self.call("init", memory=True)
+
+    def number_call(self, tool, args, token):
+        # Construct the wire token directly: json.dumps(float("1e-400")) loses it.
+        self.serial += 1
+        request = {"jsonrpc": "2.0", "id": self.serial, "method": "tools/call",
+                   "params": {"name": "blooddb_" + tool, "arguments": args}}
+        return self.read(line(request).replace(b'"TOKEN"', token))
+
+    def test_invalid_numbers_never_reach_a_write(self):
+        before = self.db.read_bytes()
+        doc = {"nested": [{"n": "TOKEN"}]}
+        calls = [
+            ("put", {"id": "a", "doc": doc}),
+            ("batch_atomic", {"edits": [{"op": "put", "id": "first", "text": "safe"},
+                                        {"op": "put", "id": "a", "doc": doc}]}),
+            ("edge_put", {"from": "a", "relation": "link", "to": "b", "doc": doc}),
+            ("vector_put", {"id": "a", "vector": [1, "TOKEN"]}),
+        ]
+        for token in (b"1e-400", b"-0.01E-399", b"1e309", b"NaN", b"-Infinity",
+                      b"9" * 129, b"9" * 4500, b"-" + b"1" * 128, b"1." + b"0" * 127):
+            for tool, args in calls:
+                with self.subTest(tool=tool, token=token[:12], size=len(token)):
+                    reply = self.number_call(tool, args, token)
+                    self.assertEqual((reply["id"], reply["error"]["code"]), (None, -32700))
+        self.assertEqual(before, self.db.read_bytes())
+        self.assertEqual(self.call("verify")["latest_rev"], 0)
+
+    def test_number_boundaries_and_lossless_round_trip(self):
+        # A transport integer can be wider than a signed document integer.
+        ident = 10 ** 127
+        self.assertEqual(self.read(line({"jsonrpc": "2.0", "id": ident, "method": "ping"}))["id"], ident)
+        numbers = b"[-0,0e-400,5e-324,9223372036854775807,1.23456789012345678900,1." + b"0" * 126 + b"]"
+        reply = self.number_call("put", {"id": "a", "doc": {"n": "TOKEN"}}, numbers)
+        self.assertFalse(reply["result"]["isError"], reply)
+        raw = subprocess.check_output([CLI, "get", self.db, "a", "--raw"])
+        self.assertEqual(raw, b'{"n":' + numbers + b'}')
+        result = self.rpc("tools/call", {"name": "blooddb_get", "arguments": {"id": "a"}})
+        self.assertIn(numbers.decode(), result["content"][0]["text"])
+        self.assertEqual(result["structuredContent"]["doc"]["n"], json.loads(numbers))
+
+    def test_branch_review_guarded_merge_and_rollback(self):
+        first = {"state": "open", "owner": "Jo"}
+        self.call("put", id="task", doc=first, if_head=0)
+        snap = self.call("snapshot_create", name="base")
+        self.call("branch_create", name="agent", snapshot="base")
+        self.call("put", id="task", doc={**first, "owner": "Sam"}, branch="agent", if_head=snap["commit"])
+        self.call("put", id="task", doc={**first, "state": "done"}, branch="main")
+        self.assertEqual(self.call("get", id="task", commit=snap["commit"])["doc"], first)
+        delta = self.call("diff", **{"from": "snapshot:base", "to": "agent", "values": True})
+        self.assertEqual(delta["changes"][0]["after"]["doc"]["owner"], "Sam")
+        self.assertEqual(self.call("diff", to="agent", prefix="other")["count"], 0)
+        before = self.db.read_bytes()
+        conflict = self.call("merge", source="agent", dry_run=True)
+        self.assertEqual(conflict["conflicts"][0]["id"], "task")
+        guards = {"if_head": conflict["ours"], "if_source": conflict["theirs"]}
+        self.call("merge", source="agent", error="ERR_CONFLICT", **guards)
+        preview = self.call("merge", source="agent", dry_run=True, json_fields=True)
+        self.assertEqual(preview["conflicts"], [])
+        for field in guards:
+            self.call("merge", source="agent", json_fields=True, error="ERR_HEAD_CHANGED",
+                      **{**guards, field: 0})
+        self.assertEqual(before, self.db.read_bytes())
+        merged = self.call("merge", source="agent", branch="main", json_fields=True, **guards)
+        self.assertEqual(self.call("get", id="task")["doc"], {"owner": "Sam", "state": "done"})
+        self.assertEqual(self.call("get", id="task", snapshot="base")["doc"], first)
+        self.call("branch_delete", name="agent")
+        self.call("branch_create", name="rogue", **{"from": "main"})
+        self.call("delete", id="task", branch="rogue", if_head=merged["commit"])
+        self.call("get", id="task", branch="rogue", error="ERR_NOT_FOUND")
+        self.call("branch_delete", name="rogue")
+        self.assertEqual([x["name"] for x in self.call("branch_list")["branches"]], ["main"])
+        self.assertEqual(self.call("status")["commit"], merged["commit"])
+        self.call("delete", id="task")
+        prior = self.call("history", id="task")["revisions"]
+        self.assertEqual(prior[-1]["op"], "delete")
+        restored = self.call("restore", id="task", rev=prior[0]["rev"])
+        self.assertGreater(restored["rev"], prior[-1]["rev"])
+        self.assertEqual(self.call("get", id="task")["doc"], first)
+        self.assertTrue(self.call("verify")["ok"])
+        self.assertEqual(json.loads(subprocess.check_output([CLI, "get", self.db, "task"]))["doc"], first)
+
+    def test_another_writer_moves_either_reviewed_head(self):
+        self.call("put", id="doc", doc={"name": "first"})
+        self.call("branch_create", name="agent")
+        self.call("put", id="doc", doc={"name": "second"}, branch="agent")
+        for target in ("main", "agent"):
+            review = self.call("merge", source="agent", branch="main", dry_run=True)
+            self.assertEqual(review["conflicts"], [])
+            subprocess.check_output([CLI, "put", self.db, "concurrent-" + target, "{}", "--branch", target])
+            before = self.db.read_bytes()
+            self.call("merge", source="agent", branch="main", if_head=review["ours"],
+                      if_source=review["theirs"], error="ERR_HEAD_CHANGED")
+            self.assertEqual(self.db.read_bytes(), before)
+            self.assertEqual(self.call("get", id="doc", branch="main")["doc"], {"name": "first"})
+        self.assertTrue(self.call("verify")["ok"])
+
+    def test_atomic_memory_and_error_rollback(self):
+        edge = {"from": "a", "relation": "links", "to": "b"}
+        edits = [{"op": "put", "id": "a", "text": "📎\nПример"},
+                 {"op": "vector", "id": "a", "vector": [1, 0]},
+                 {"op": "edge", **edge, "doc": {"weight": 4}},
+                 {"op": "put", "id": "b", "base64": "AP8="}]
+        self.assertEqual(len(self.call("batch_atomic", edits=edits, if_head=0)["rows"]), 4)
+        self.assertEqual(self.call("verify")["transactions"], 1)
+        self.assertEqual(self.call("get", id="a")["text"], "📎\nПример")
+        self.assertEqual(self.call("get", id="b")["base64"], "AP8=")
+        self.call("snapshot_create", name="base")
+        self.call("branch_create", name="memory")
+        self.call("vector_put", id="b", vector=[0, 1], branch="memory")
+        self.call("edge_put", **edge, doc={"weight": 6}, branch="memory")
+        self.assertEqual(self.call("vector_search", query=[0, 1], branch="memory",
+                                   limit=1)["hits"][0]["id"], "b")
+        self.assertEqual(self.call("vector_search", query="a", snapshot="base")["scanned"], 1)
+        self.assertEqual(self.call("edge_list", id="b", incoming=True, branch="memory",
+                                   relation="links")["edges"][0]["properties"]["weight"], 6)
+        self.assertEqual(self.call("edge_list", id="a")["edges"][0]["properties"]["weight"], 4)
+        self.assertEqual(self.call("edge_list", id="b")["edges"], [])
+        before = self.db.read_bytes()
+        bad = [{"op": "delete", "id": "a"}, {"op": "vector", "id": "b", "vector": [0, 0]}]
+        err = self.call("batch_atomic", edits=bad, error="ERR_INVALID_VECTOR")
+        self.assertEqual(err["line"], 2)
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertTrue(self.call("verify")["ok"])
+
+    def test_oversized_response_and_no_retry(self):
+        self.call("put", id="large", text="x" * (2 * 1024**2))
+        err = self.call("get", id="large", error="ERR_RESPONSE_TOO_LARGE")
+        self.assertEqual(err["status"], 0)
+        self.assertEqual(self.call("verify")["latest_rev"], 1)
+        self.call("put", id="--file", text="--stdin")
+        self.assertEqual(self.call("get", id="--file")["text"], "--stdin")
+
+
+@unittest.skipUnless(LIB.is_file(), "make bindings first")
+class NativeWorkflows(Workflows):
+    def setUp(self):
+        StdioCase.setUp(self)
+        # Auto must take the ABI path even when there is no CLI to fall back to.
+        self.start("--db", self.db, cli=self.root / "missing")
+        self.call("init", memory=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

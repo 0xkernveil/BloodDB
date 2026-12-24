@@ -174,7 +174,15 @@ priv fn web_command(argv: [u8]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Rando
     if args[1] != "/memory.bdb" { fail err("ERR_INVALID_ARG") }
     match args[0] {
         "repair" | "recover" | "dump" | "load" | "compact" | "import" => fail err("ERR_INVALID_ARG")
-        "put" => { for arg in args { if arg == "--file" { fail err("ERR_INVALID_ARG") } } }
+        "put" => {
+            // A key or branch named "--file" is data. Skip the branch
+            // operand, but still reject an actual file input on either side.
+            let i: u64 = 3
+            while i < args.len() {
+                if args[i] == "--file" { fail err("ERR_INVALID_ARG") }
+                if args[i] == "--branch" { i += 2 } else { i += 1 }
+            }
+        }
         _ => ()
     }
     command(args, false)?

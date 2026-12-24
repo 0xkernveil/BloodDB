@@ -4,13 +4,93 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>BloodDB · Playground</title>
+  <title>BloodDB Playground</title>
+  <meta name="description" content="Try BloodDB in 10 seconds. Branch a local database, rewind a key and compare vector search in WebAssembly.">
   <style>/* CSS */</style>
 </head>
 <body>
+  <div class="topbar">
+    <strong class="brand">
+      <svg aria-hidden="true" width="27" height="32" viewBox="0 0 32 38">
+        <path fill="currentColor" d="M16 0C11 9 2 17 2 24a14 14 0 0 0 28 0C30 17 21 9 16 0Z"/>
+        <g fill="none" stroke="var(--paper)" stroke-width="2.4">
+          <path d="M12 16v14m0-4c0-5 9-1 9-7"/>
+          <circle cx="12" cy="15" r="2"/><circle cx="21" cy="17" r="2"/><circle cx="12" cy="31" r="2"/>
+        </g>
+      </svg>Blood<span>DB</span>
+    </strong>
+    <div class="mode" role="group" aria-label="Playground mode">
+      <button id="guide-tab" aria-controls="guide" aria-pressed="true">Guided demos</button>
+      <button id="workbench-tab" aria-controls="workbench" aria-pressed="false">Editor</button>
+    </div>
+    <span class="runtime">Local WebAssembly</span>
+    <button id="theme" aria-label="Toggle dark theme" aria-pressed="false" title="Toggle theme">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <path class="moon" d="M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11Z"/>
+        <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5M18.5 18.5 20 20M4 20l1.5-1.5M18.5 5.5 20 4"/></g>
+      </svg>
+    </button>
+  </div>
+  <main id="guide">
+    <div class="intro">
+      <div>
+        <h1>Try BloodDB in <em>10 seconds.</em></h1>
+        <p>Pick a scenario. Each runs in a fresh database in this tab.</p>
+      </div>
+      <svg class="rail" viewBox="0 0 276 80" fill="none" stroke-width="2.2" aria-hidden="true">
+        <path stroke="var(--line)" stroke-dasharray="4 5" d="M0 22H276"/>
+        <path stroke="var(--ink)" d="M29 22H245"/>
+        <path stroke="var(--accent)" d="M63 22c33 0 16 39 52 39h51c36 0 19-39 52-39"/>
+        <g fill="var(--paper)" stroke="var(--ink)">
+          <circle cx="29" cy="22" r="5"/><circle cx="63" cy="22" r="5"/><circle cx="140" cy="22" r="5"/>
+          <circle cx="218" cy="22" r="5"/><circle cx="245" cy="22" r="5"/>
+        </g>
+        <g fill="var(--paper)" stroke="var(--accent)"><circle cx="113" cy="61" r="5"/><circle cx="166" cy="61" r="5"/></g>
+        <circle cx="218" cy="22" r="11" stroke="var(--accent)" opacity=".4"/>
+      </svg>
+    </div>
+    <div class="scenarios" role="group" aria-label="Start a demo">
+      <button data-demo="agent" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14m0-4c0-6 12 0 12-8"/><circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="5" r="2"/></svg>
+        <span><small>01 &nbsp; Branch &amp; merge</small>AI Agent Gone Rogue</span>
+      </button>
+      <button data-demo="time" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2"/></svg>
+        <span><small>02 &nbsp; Revision history</small>Time Travel &amp; Key Restore</span>
+      </button>
+      <button data-demo="memory" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 16 5-9m2 0 5 9M7 18h10"/><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="18" r="2.5"/><circle cx="19" cy="18" r="2.5"/></svg>
+        <span><small>03 &nbsp; Exact cosine search</small>Branchable Vector + Graph Memory</span>
+      </button>
+    </div>
+    <section class="lab" aria-labelledby="demo-title">
+      <div class="lab-top">
+        <span id="demo-kicker">Starting WebAssembly…</span>
+        <button id="restart">↻ Restart demo</button>
+      </div>
+      <div id="demo-summary" role="status" aria-live="polite">
+        <h2 id="demo-title">Loading the engine</h2>
+        <p id="demo-copy">The engine is bundled in this page.</p>
+      </div>
+      <div id="demo-view"></div>
+      <div id="demo-actions"></div>
+      <p id="demo-error" role="alert" hidden></p>
+      <div class="lab-bottom">
+        <span id="proof"></span>
+        <button id="inspect" disabled>Open a copy in editor →</button>
+      </div>
+    </section>
+    <details class="transcript">
+      <summary>Commands behind this demo</summary>
+      <p>Recent engine calls, newest last. The in-memory file path is implicit. Batch rows follow their command.</p>
+      <pre id="trace"></pre>
+    </details>
+    <div class="fineprint">Synthetic data · No upload · Refreshing discards unsaved changes</div>
+    <noscript>Enable JavaScript and WebAssembly to run the playground.</noscript>
+  </main>
+  <div id="workbench" hidden>
   <header>
-    <strong class="wordmark">Blood<span>DB</span></strong>
-    <span class="title">Playground</span>
+    <strong class="title">Database editor</strong>
     <div class="actions">
       <button id="open">Open file</button><input id="file" type="file" accept=".bdb,.db" hidden>
       <button id="download">Save file</button>
@@ -67,6 +147,7 @@
     </section>
   </main>
   <footer><span id="state">Starting…</span><span>WebAssembly</span></footer>
+  </div>
   <dialog id="dialog">
     <form method="dialog" id="dialog-form">
       <h2 id="question"></h2>
@@ -80,6 +161,8 @@
   </dialog>
   <script type="module">/* VOLUME */
   const encoded = "WASM_BASE64";
+  /* SCENARIOS */
+  /* GUIDE */
   /* APP */
   </script>
 </body>

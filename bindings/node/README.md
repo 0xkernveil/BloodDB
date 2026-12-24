@@ -1,0 +1,42 @@
+# BloodDB for Node.js
+
+A checkout-local ES module with TypeScript declarations. Requires Node 22+ and the BloodDB build for your chosen backend. The module uses Node built-ins and the [shared WASM host](../wasm/volume.mjs). No npm install is needed. The package is private and no registry release is implied.
+
+From the repository root, run `make build` for the file-backed CLI, `make wasm` for the in-memory volume or `make test-node` for both builds and their shared tests. With TypeScript installed, run `make test-node-types` to check the declarations without DOM types. See [embedding](../../docs/embedding.md) for the WASM compiler requirements.
+
+```js
+import assert from "node:assert/strict";
+import {openCli, openWasm} from "./bindings/node/blooddb.mjs";
+
+const db = await openWasm();
+// For a new local file use const db = openCli("agent.bdb") instead.
+db.init({memory: true});
+db.batchAtomic([
+  {op: "put", id: "guide", doc: {status: "draft", owner: "Jo"}},
+  {op: "vector", id: "guide", vector: [1, 0]},
+  {op: "edge", from: "guide", relation: "links", to: "api"}
+], {ifHead: 0});
+const base = db.snapshot("before");
+db.branch("agent", {snapshot: "before"});
+db.put("guide", {status: "draft", owner: "Sam"}, {branch: "agent", ifHead: base.commit});
+db.put("guide", {status: "ready", owner: "Jo"}, {branch: "main", ifHead: base.commit});
+
+const delta = db.diff("main", "agent", {values: true});
+const review = db.previewMerge("agent", {branch: "main", jsonFields: true});
+assert(delta.from === review.ours && delta.to === review.theirs, "Heads changed. Repeat the review.");
+console.log(delta, review);
+if (!review.conflicts.length) {
+  // Review the diff before approving real edits.
+  db.merge("agent", {branch: "main", jsonFields: true, ifHead: review.ours, ifSource: review.theirs});
+}
+console.log(db.get("guide").doc, db.search("guide").hits, db.edges("guide"), db.verify());
+```
+
+- `openCli(path, {binary, timeoutMs, maxBuffer})` invokes a trusted local executable once per call, without a shell. Defaults are the checkout's `build/blooddb`, 60 seconds and 64 MiB per output stream. Existing files open on use. Only call `init` for a new file.
+- `await openWasm({module, image})` accepts a compiled module or bytes and a copied database image. Both arguments are optional. The default module is `build/blooddb.wasm`. Save `db.image()` explicitly or reopen it with `await openWasm({image: db.image()})`. `fromVolume(volume)` shares an existing [volume](../wasm/volume.mjs). WASM has no persistence or cross-instance locking. Its image, input and aggregate output each have a 64 MiB limit.
+- Operations are **synchronous** after opening. Use a worker for latency-sensitive applications. A batch groups writes under one transaction. `put` accepts a JSON object, string or `Uint8Array`. `get` returns the engine envelope. `getRaw` preserves the stored bytes, including JSON number spellings. Ordinary JavaScript JSON decoding can round large numbers.
+- Call `history(id)` and `restore(id, rev, {branch, ifHead})` to append an earlier value. Reads accept one of `branch`, `snapshot` or `commit`. Use `branches()` for non-active heads. A commit is distinct from a revision.
+- `putVector` and `search` accept arrays, `Float32Array` or packed little-endian f32 bytes. `search` also accepts a vector ID. Use `putEdge(from, relation, to, properties, options)` or include an edge in a batch. In CLI mode edge properties are passed via argv. Prefer batches for long values.
+- `BloodDBError` carries `code`, `status` and `details`. Re-review after `ERR_HEAD_CHANGED`. Inspect the file after a timeout, output limit or I/O error. A write may have succeeded. Neither backend automatically retries. Use low-level `execute`, `json` and `rows` only with trusted argument arrays, as CLI commands may access additional files.
+
+See [API types](blooddb.d.ts), [backend parity tests](../../tests/node_sdk.test.mjs) and the [compile-time checks](../../tests/node_sdk.types.mts).

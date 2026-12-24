@@ -37,3 +37,6 @@ Thumbs.db
 
 # Local-only social media drafts and promo video renders
 marketing/
+
+# Self-contained GitHub Pages build
+/site/index.html

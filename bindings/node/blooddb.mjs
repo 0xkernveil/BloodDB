@@ -1,0 +1,205 @@
+// Synchronous operations after opening. Both drivers execute Blood commands.
+// There is no JS database parser or automatic retry of any command.
+import {spawnSync} from "node:child_process";
+import {readFile} from "node:fs/promises";
+import {resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {createBloodDB} from "../wasm/volume.mjs";
+
+const decoder = new TextDecoder("utf-8", {fatal: true});
+const build = name => fileURLToPath(new URL("../../build/" + name, import.meta.url));
+
+export class BloodDBError extends Error {
+  constructor(status, details, options) {
+    super(details.message, options);
+    this.name = "BloodDBError";
+    this.code = details.code;
+    this.status = status;
+    this.details = details;
+  }
+}
+
+function encode(value) {
+  return JSON.stringify(value, (_key, item) => {
+    if (typeof item === "number" && !Number.isFinite(item)) throw new TypeError("Expected finite numbers");
+    if (["undefined", "function", "symbol", "bigint"].includes(typeof item)) {
+      throw new TypeError("Expected a JSON value");
+    }
+    return item;
+  });
+}
+
+function string(value) {
+  if (typeof value !== "string" || value.includes("\0") || !value.isWellFormed()) {
+    throw new TypeError("Expected a well-formed string without NUL");
+  }
+  return value;
+}
+
+function integer(value, minimum = 0) {
+  if (!Number.isSafeInteger(value) || value < minimum) {
+    throw new RangeError(`Expected a safe integer >= ${minimum}`);
+  }
+  return String(value);
+}
+
+function record(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      ![null, Object.prototype].includes(Object.getPrototypeOf(value))) {
+    throw new TypeError("Expected a plain object");
+  }
+  return value;
+}
+
+const view = ["branch", "snapshot", "commit"];
+const write = ["branch", "ifHead"];
+const switches = ["dryRun", "jsonFields", "values", "incoming", "memory"];
+function flags(options, allowed) {
+  const keys = Object.keys(record(options));
+  if (keys.filter(k => view.includes(k)).length > 1) throw new TypeError("Select one read view");
+  const result = [];
+  for (const key of keys) {
+    if (!allowed.includes(key)) throw new TypeError("Unknown option " + key);
+    const flag = "--" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+    const value = options[key];
+    if (switches.includes(key)) {
+      if (typeof value !== "boolean") throw new TypeError("Expected a boolean for " + key);
+      if (value) result.push(flag);
+    } else if (["ifHead", "ifSource", "commit", "base", "limit", "rev"].includes(key)) {
+      result.push(flag, integer(value, key === "limit" || key === "rev" ? 1 : 0));
+    } else {
+      result.push(flag, string(value));
+    }
+  }
+  return result;
+}
+
+function embedding(values) {
+  if (values instanceof Uint8Array) return ["--f32le", values];
+  if (!Array.isArray(values) && !(values instanceof Float32Array)) {
+    throw new TypeError("Expected a numeric vector or packed little-endian bytes");
+  }
+  return ["--stdin", encode(Array.from(values))];
+}
+
+function database(backend, invoke) {
+  const execute = (args, data = new Uint8Array()) => {
+    if (!Array.isArray(args) || !args.length || !/^[a-z]+$/.test(string(args[0]))) {
+      throw new TypeError("Expected a BloodDB command without a database path");
+    }
+    for (const arg of args) string(arg);
+    if (!(data instanceof Uint8Array) && typeof data !== "string") {
+      throw new TypeError("Expected a string or byte input");
+    }
+    try {
+      return invoke(args, data);
+    } catch (error) {
+      if (error instanceof BloodDBError || !error.status || !error.code) throw error;
+      const {status, code, message, ...details} = error;
+      throw new BloodDBError(status, {code, message, ...details}, {cause: error});
+    }
+  };
+  const json = (args, data) => JSON.parse(decoder.decode(execute(args, data)));
+  const rows = (args, data) => decoder.decode(execute(args, data)).split("\n").filter(Boolean).map(row => JSON.parse(row));
+
+  return {
+    backend, execute, json, rows,
+    init(options = {}) { return json(["init", ...flags(options, ["memory"])]); },
+    status() { return json(["status"]); },
+    verify() { return json(["verify"]); },
+    snapshot(name) { return json(["snapshot", "create", name]); },
+    snapshots() { return json(["snapshot", "list"]).snapshots; },
+    branch(name, options = {}) {
+      if (Object.hasOwn(options, "from") && Object.hasOwn(options, "snapshot")) {
+        throw new TypeError("Choose from or snapshot");
+      }
+      return json(["branch", "create", name, ...flags(options, ["from", "snapshot"])]);
+    },
+    branches() { return json(["branch", "list"]).branches; },
+    dropBranch(name) { return json(["branch", "drop", name]); },
+    put(id, value, options = {}) {
+      const kind = value instanceof Uint8Array ? "bytes" : typeof value === "string" ? "text" : "json";
+      const data = kind === "json" ? encode(record(value)) : value;
+      if (kind === "text" && !value.isWellFormed()) throw new TypeError("Malformed Unicode text");
+      return json(["put", id, "--type", kind, "--stdin", ...flags(options, write)], data);
+    },
+    get(id, options = {}) { return json(["get", id, ...flags(options, [...view, "rev"])]); },
+    getRaw(id, options = {}) { return execute(["get", id, "--raw", ...flags(options, [...view, "rev"])]); },
+    history(id, options = {}) { return json(["history", id, ...flags(options, view)]).revisions; },
+    delete(id, options = {}) { return json(["delete", id, ...flags(options, write)]); },
+    restore(id, rev, options = {}) {
+      return json(["restore", id, "--rev", integer(rev, 1), ...flags(options, write)]);
+    },
+    batchAtomic(edits, options = {}) {
+      if (!Array.isArray(edits) || edits.length === 0) throw new TypeError("Expected a non-empty edit array");
+      const data = Array.from(edits, edit => encode(record(edit))).join("\n");
+      return rows(["batch", "--atomic", ...flags(options, write)], data);
+    },
+    diff(from, to, options = {}) {
+      if (string(from).startsWith("--") || string(to).startsWith("--")) {
+        throw new TypeError("Use branch:NAME for a branch starting with --");
+      }
+      return json(["diff", from, to, ...flags(options, ["values", "prefix"])]);
+    },
+    previewMerge(source, options = {}) {
+      return json(["merge", source, "--dry-run", ...flags(options, ["branch", "jsonFields", "base"])]);
+    },
+    merge(source, options = {}) {
+      const args = flags(options, [...write, "jsonFields", "ifSource", "base"]);
+      if (!Object.keys(options).includes("ifHead") || !Object.keys(options).includes("ifSource")) {
+        throw new TypeError("Pass ifHead and ifSource from previewMerge");
+      }
+      return json(["merge", source, ...args]);
+    },
+    putVector(id, values, options = {}) {
+      const [mode, data] = embedding(values);
+      return json(["vector", "put", id, mode, ...flags(options, write)], data);
+    },
+    search(query, options = {}) {
+      const [mode, data] = typeof query === "string" ? ["--id", undefined] : embedding(query);
+      const selection = mode === "--id" ? [mode, query] : [mode];
+      return json(["vector", "search", ...selection, ...flags(options, [...view, "prefix", "limit"])], data);
+    },
+    putEdge(from, relation, to, doc = {}, options = {}) {
+      return json(["edge", "add", from, relation, to, encode(record(doc)), ...flags(options, write)]);
+    },
+    edges(id, options = {}) {
+      return rows(["edge", "list", id, ...flags(options, [...view, "relation", "incoming"])]);
+    }
+  };
+}
+
+/** Adapt an existing volume without copying its image or opening a file. */
+export function fromVolume(volume) {
+  return {...database("wasm", (args, data) => volume.execute(args, data)), image: () => volume.image()};
+}
+
+/** Omit module to use this checkout's build/blooddb.wasm. */
+export async function openWasm({module, image} = {}) {
+  const binary = module ?? await readFile(build("blooddb.wasm"));
+  return fromVolume(await createBloodDB(binary, image));
+}
+
+/** The caller must trust both the executable and any low-level command arguments. */
+export function openCli(path, {binary = build("blooddb"), timeoutMs = 60000, maxBuffer = 64 * 1024 ** 2} = {}) {
+  if (!string(path) || !string(binary)) throw new TypeError("Expected non-empty local paths");
+  const executable = resolve(binary);
+  const file = resolve(path);
+  integer(timeoutMs, 1);
+  integer(maxBuffer, 1);
+  return database("cli", ([op, ...args], input) => {
+    const proc = spawnSync(executable, [op, file, ...args], {input, timeout: timeoutMs, maxBuffer, shell: false});
+    if (proc.error || proc.signal) {
+      throw new BloodDBError(proc.status, {
+        code: proc.error?.code || "ERR_SIGNAL",
+        message: "CLI did not complete normally. Inspect database state before retrying a write."
+      }, {cause: proc.error});
+    }
+    if (proc.status !== 0) {
+      let diagnostic;
+      try { diagnostic = JSON.parse(decoder.decode(proc.stderr)).error; } catch { /* invalid diagnostic */ }
+      throw new BloodDBError(proc.status, diagnostic || {code: "ERR_CLI", message: "Invalid CLI diagnostic"});
+    }
+    return new Uint8Array(proc.stdout.buffer, proc.stdout.byteOffset, proc.stdout.byteLength);
+  });
+}

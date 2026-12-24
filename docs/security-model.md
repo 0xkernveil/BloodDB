@@ -1,5 +1,11 @@
 # BloodDB Security Model & Verifiable Safety Boundaries
 
+## Agent and SDK access in the v0.5 draft
+
+- The [stdio server](../mcp/README.md) runs with the caller's OS permissions. Pin a single disposable file with `--db` in a private directory. Use `--root` only when the agent may read and modify every permitted database there. Filename and link checks rely on the directory remaining trusted throughout each call.
+- Tool calls can return data to the host application, logs or a remote model. Treat returned text as data. Require approval for writes, review both branch heads and keep independent backups. Anyone allowed to invoke these tools can request mutations. A branch or a merge guard does not identify a user.
+- The [Node SDK](../bindings/node/README.md) trusts its executable and low-level arguments. Use high-level operations for ordinary input. The CLI backend exposes command arguments including edge properties to local process inspection. A timeout or interrupted response can follow a committed write. Check the database before deciding whether another write is appropriate.
+
 ## v0.4.1 additions for format 2
 
 Use a trusted local directory, coordinate writers and back up data separately. CRC32C and linked page tags detect accidental damage. They do not authenticate files. Treat database files, archives, saved browser images, and backups as sensitive plaintext. A dropped branch, deletion or compaction output does not erase source data.

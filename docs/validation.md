@@ -1,6 +1,10 @@
 # BloodDB verification record
 
+For the v0.5 development branch, see the [draft checks](release-notes-v0.5.0-draft.md) and [platform matrix](platforms.md).
+
 ## Linux x86-64 · 2026-12-24
+
+[SemihMutlu07](https://github.com/SemihMutlu07) verified [PR #1](https://github.com/0xkernveil/BloodDB/pull/1) at `90af11b` on Arch / Omarchy Linux x86-64. These results cover the PR before the MCP, Node SDK and new playground changes.
 
 Tested on an Intel Core i7-1165G7, 16 GB, btrfs, Omarchy (Arch Linux, kernel 7.3.10, glibc 2.44), with clang and LLD 23.1.5, Node 26.14.0, Python 3.14.10 and Google Chrome 159. The pinned compiler reports `blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)`. No product Blood source changed.
 

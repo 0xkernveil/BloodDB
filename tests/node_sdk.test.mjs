@@ -1,0 +1,215 @@
+import assert from "node:assert/strict";
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import test from "node:test";
+import {BloodDBError, fromVolume, openCli, openWasm} from "../bindings/node/blooddb.mjs";
+import {createBloodDB} from "../bindings/wasm/volume.mjs";
+
+const module = await WebAssembly.compile(readFileSync(new URL("../build/blooddb.wasm", import.meta.url)));
+const decode = bytes => new TextDecoder().decode(bytes);
+
+function tempFile(t) {
+  const dir = mkdtempSync(join(tmpdir(), "blooddb-sdk-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  return join(dir, "agent's notes ; test.bdb");
+}
+
+function error(code, status) {
+  return e => e instanceof BloodDBError && e.code === code && e.details.code === code && e.status === status;
+}
+
+for (const backend of ["cli", "wasm"]) {
+  async function fresh(t, memory = false) {
+    const db = backend === "cli" ? openCli(tempFile(t)) : await openWasm({module});
+    assert.equal(db.backend, backend);
+    assert.deepEqual(db.init({memory}), {latest_rev: 0});
+    assert.equal(db.status().memory, memory);
+    return db;
+  }
+
+  test(backend + " / review, guarded field merge and append-only restore", async t => {
+    const db = await fresh(t);
+    const task = {state: "queued", owner: "Jo"};
+    const write = db.put("task", task, {ifHead: 0});
+    const base = db.snapshot("base");
+    assert.equal(db.snapshots()[0].commit, base.commit);
+    const agent = db.branch("agent", {snapshot: "base"});
+    db.put("task", {...task, owner: "Sam"}, {branch: "agent", ifHead: agent.commit});
+    db.put("task", {...task, state: "done"}, {branch: "main", ifHead: base.commit});
+    assert.deepEqual(db.get("task", {snapshot: "base"}).doc, task);
+    assert.deepEqual(db.get("task", {commit: base.commit}).doc, task);
+    assert.equal(db.diff("snapshot:base", "agent", {values: true}).changes[0].after.doc.owner, "Sam");
+    assert.equal(db.diff("main", "agent", {prefix: "other/"}).count, 0);
+    const conflict = db.previewMerge("agent");
+    assert.equal(conflict.conflicts[0].id, "task");
+    const reviewed = db.previewMerge("agent", {branch: "main", jsonFields: true});
+    assert.deepEqual(reviewed.conflicts, []);
+    const guards = {ifHead: reviewed.ours, ifSource: reviewed.theirs};
+    assert.throws(() => db.merge("agent", guards), error("ERR_CONFLICT", 5));
+    assert.throws(() => db.merge("agent", {...guards, ifHead: 0}), error("ERR_HEAD_CHANGED", 5));
+    assert.throws(() => db.merge("agent", {...guards, ifSource: 0}), e =>
+      error("ERR_HEAD_CHANGED", 5)(e) && e.details.actual === reviewed.theirs);
+    const merged = db.merge("agent", {...guards, branch: "main", jsonFields: true});
+    assert.equal(db.status().commit, merged.commit);
+    assert.deepEqual(db.get("task").doc, {state: "done", owner: "Sam"});
+    assert.equal(db.branches().length, 2);
+    db.dropBranch("agent");
+    assert.deepEqual(db.branches().map(b => b.name), ["main"]);
+    db.delete("task", {ifHead: merged.commit});
+    assert.throws(() => db.get("task"), error("ERR_NOT_FOUND", 3));
+    assert.deepEqual(db.get("task", {rev: write.rev}).doc, task);
+    assert.equal(db.restore("task", write.rev).restored_from_rev, write.rev);
+    assert.deepEqual(db.history("task").map(r => r.op), ["put", "put", "put", "delete", "put"]);
+    assert.deepEqual(db.get("task").doc, task);
+    assert.ok(db.verify().ok);
+  });
+
+  test(backend + " / a source write between diff and preview invalidates review", async t => {
+    const db = await fresh(t);
+    const fork = db.branch("agent");
+    db.put("task", "reviewed", {branch: "agent", ifHead: fork.commit});
+    const delta = db.diff("main", "agent", {values: true});
+    db.put("task", "unseen", {branch: "agent", ifHead: delta.to});
+    const review = db.previewMerge("agent", {branch: "main", jsonFields: true});
+    assert.deepEqual(review.conflicts, []);
+    assert.equal(delta.from, review.ours);
+    assert.notEqual(delta.to, review.theirs);
+    assert.throws(() => {
+      assert(delta.from === review.ours && delta.to === review.theirs, "Heads changed. Repeat the review.");
+      db.merge("agent", {branch: "main", jsonFields: true, ifHead: review.ours, ifSource: review.theirs});
+    }, /Heads changed/);
+    assert.equal(db.status().commit, delta.from);
+  });
+
+  test(backend + " / exact bytes, multiline text, JSONL and command input", async t => {
+    const db = await fresh(t);
+    const text = "\ufeffHello, Мир\r\n🧬\0";
+    db.put("--file", text);
+    assert.equal(db.get("--file").text, text);
+    if (backend === "wasm") {
+      assert.throws(() => db.execute(["put", "--file", "--file", "/memory.bdb"]), error("ERR_INVALID_ARG", 2));
+      assert.equal(db.get("--file").text, text);
+    }
+    const payload = Uint8Array.from({length: 192000}, (_, i) => (i * 3) & 255);
+    db.put("binary", payload);
+    assert.deepEqual(db.getRaw("binary"), payload);
+    assert.equal(db.get("binary").base64, Buffer.from(payload).toString("base64"));
+    db.put("empty", new Uint8Array());
+    assert.equal(db.getRaw("empty").length, 0);
+    const raw = '{"x":1.2300, "max":9223372036854775807}';
+    db.execute(["put", "doc", "--stdin"], raw);
+    assert.equal(decode(db.getRaw("doc")), raw);
+    assert.equal(db.json(["get", "doc"]).doc.x, 1.23);
+    assert.equal(db.rows(["scan"]).length, 4);
+    assert.deepEqual(db.rows(["scan", "--prefix", "nothing"]), []);
+    assert.throws(() => db.search([1]), error("ERR_MEMORY_DISABLED", 2));
+    assert.equal(db.verify().latest_rev, 4);
+  });
+
+  test(backend + " / distinguish literal file-like names from file input", async t => {
+    const db = await fresh(t);
+    db.branch("--file");
+    db.put("--file", "literal", {branch: "--file", ifHead: 0});
+    assert.equal(db.get("--file", {branch: "--file"}).text, "literal");
+    assert.throws(() => db.get("--file"), error("ERR_NOT_FOUND", 3));
+    if (backend === "wasm") {
+      for (const flags of [
+        ["--branch", "--file", "--file", "/memory.bdb"],
+        ["--file", "/memory.bdb", "--branch", "--file"]
+      ]) {
+        assert.throws(() => db.execute(["put", "--file", "--type", "bytes", ...flags]),
+          error("ERR_INVALID_ARG", 2));
+      }
+    }
+    assert.equal(db.verify().latest_rev, 1);
+  });
+
+  test(backend + " / atomic memory, negative cosine, branch-scoped graph and rollback", async t => {
+    const db = await fresh(t, true);
+    const input = [
+      {op: "put", id: "guide", doc: {title: "Guide"}},
+      {op: "vector", id: "guide", vector: [1, 0, 0]},
+      {op: "vector", id: "api", vector: [-1, 0, 0]},
+      {op: "edge", from: "guide", relation: "links", to: "api"}
+    ];
+    assert.equal(db.batchAtomic(input, {ifHead: 0}).length, 4);
+    assert.equal(db.verify().transactions, 1);
+    const base = db.snapshot("base");
+    db.branch("draft", {from: "main"});
+    assert.deepEqual(db.search("guide").hits.map(h => h.score), [1, -1]);
+    const v = db.putVector("api", Float32Array.of(0, 1, 0), {branch: "draft", ifHead: base.commit});
+    db.putEdge("guide", "links", "api", {label: "new"}, {branch: "draft", ifHead: v.commit});
+    assert.equal(db.edges("api", {branch: "draft", incoming: true, relation: "links"})[0].properties.label, "new");
+    assert.deepEqual(db.edges("guide", {snapshot: "base"})[0].properties, {});
+    assert.deepEqual(db.edges("api"), []);
+    const query = Uint8Array.of(0, 0, 0, 0, 0, 0, 128, 63, 0, 0, 0, 0);
+    assert.equal(db.search(query, {branch: "draft", limit: 1}).hits[0].id, "api");
+    assert.equal(db.search([0, 1, 0], {snapshot: "base", prefix: "api"}).hits[0].score, 0);
+    db.putVector("packed", query);
+    assert.equal(db.search("packed").hits[0].score, 1);
+    const before = db.status();
+    assert.throws(() => db.batchAtomic([
+      {op: "delete", id: "guide"}, {op: "vector", id: "invalid", vector: [0, 0]}
+    ]), e => error("ERR_INVALID_VECTOR", 2)(e) && e.details.line === 2);
+    assert.deepEqual(db.status(), before);
+    assert.equal(db.get("guide").doc.title, "Guide");
+    assert.ok(db.verify().ok);
+  });
+
+  test(backend + " / reject invalid options, types and ambiguous guards before writing", async t => {
+    const db = await fresh(t, true);
+    const before = db.status();
+    for (const fn of [
+      () => db.put("a", {value: NaN}),
+      () => db.put("a", {value: undefined}),
+      () => db.put("a", "\ud800"),
+      () => db.put("a", "x", {if_head: 1}),
+      () => db.put("a", {}, {ifHead: false}),
+      () => db.put("a", {}, {ifHead: Number.MAX_SAFE_INTEGER + 1}),
+      () => db.batchAtomic([]),
+      () => db.batchAtomic([{op: "put", id: "a", doc: {n: Infinity}}]),
+      () => db.branch("x", {from: "main", snapshot: "other"}),
+      () => db.merge("x", {ifHead: 0}),
+      () => db.merge("x", {ifSource: 0}),
+      () => db.previewMerge("x", {dryRun: false}),
+      () => db.get("a", {branch: "main", commit: 0}),
+      () => db.diff("--prefix", "main"),
+      () => db.execute(["--durability", "buffered", "anything"]),
+      () => db.execute(["get", "invalid\0key"]),
+      () => db.search([NaN]),
+      () => db.search([1], {limit: -2})
+    ]) assert.throws(fn, e => e instanceof TypeError || e instanceof RangeError);
+    assert.deepEqual(db.status(), before);
+  });
+}
+
+test("WASM volume, native file and reopened image interoperate without sharing mutable bytes", async t => {
+  const path = tempFile(t);
+  const volume = await createBloodDB(module);
+  const db = fromVolume(volume);
+  db.init({memory: true});
+  db.put("original", "in memory");
+  assert.equal(volume.json(["get", "original"]).text, "in memory");
+  const saved = db.image();
+  writeFileSync(path, saved);
+  saved.fill(0);
+  assert.ok(db.verify().ok);
+  const native = openCli(path);
+  native.put("new", {source: "cli"});
+  const copy = await openWasm({image: readFileSync(path)});
+  assert.equal(copy.get("new").doc.source, "cli");
+  assert.deepEqual(copy.verify(), native.verify());
+  assert.throws(() => db.get("new"), error("ERR_NOT_FOUND", 3));
+});
+
+test("CLI startup and output-limit failures surface without retries", t => {
+  const path = tempFile(t);
+  const missing = openCli(path, {binary: path + ".missing"});
+  assert.throws(() => missing.init(), error("ENOENT", null));
+  const db = openCli(path);
+  db.init();
+  const tiny = openCli(path, {maxBuffer: 1});
+  assert.throws(() => tiny.put("once", "written"), {code: "ENOBUFS"});
+  assert.equal(db.history("once").length, 1);
+});

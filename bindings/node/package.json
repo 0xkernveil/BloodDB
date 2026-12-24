@@ -1,0 +1,16 @@
+{
+  "name": "@blooddb/node",
+  "version": "0.5.0-dev",
+  "private": true,
+  "description": "Checkout-local ESM client for the BloodDB CLI and WASM volume",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "exports": {
+    ".": {
+      "types": "./blooddb.d.ts",
+      "import": "./blooddb.mjs"
+    }
+  },
+  "types": "./blooddb.d.ts"
+}

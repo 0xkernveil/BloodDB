@@ -14,6 +14,7 @@ try {
   page.setDefaultTimeout(5000);
   await page.goto(pathToFileURL(resolve("build/playground.html")).href);
   await page.waitForFunction(() => document.getElementById("state").innerText !== "Starting…");
+  await page.click("#workbench-tab");
   const content = async s => (await page.locator(s).innerText()).trim();
   assert.equal(await content("#state"), "In memory", error.join(","));
   assert.equal(await content("#key"), "task/42");

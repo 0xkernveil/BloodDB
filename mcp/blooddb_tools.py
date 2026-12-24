@@ -1,0 +1,249 @@
+"""MCP tool definitions and their closed mapping to BloodDB commands."""
+import base64
+import binascii
+import json
+import re
+
+
+class NegativeZero(int):
+    """Keep JSON -0 distinct from 0, including in integer arguments."""
+
+
+class NumberToken:
+    """A validated fraction or exponent supplied only by the JSON decoder."""
+
+    __slots__ = ("token",)
+
+    def __init__(self, token):
+        self.token = token
+
+
+_json = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def encode(value):
+    # The standard encoder would round decimals. Only decoder tokens bypass
+    # its scalar escaping, including on the way back in structuredContent.
+    if isinstance(value, NumberToken):
+        return value.token
+    if isinstance(value, NegativeZero):
+        return "-0"
+    if isinstance(value, dict):
+        return "{" + ",".join(_json.encode(k) + ":" + encode(v) for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(map(encode, value)) + "]"
+    return _json.encode(value)
+
+
+def obj(properties, *required):
+    return {"type": "object", "properties": properties, "required": list(required),
+            "additionalProperties": False}
+
+
+STRING = {"type": "string"}
+BOOL = {"type": "boolean"}
+DOC = {"type": "object"}
+ID = {"type": "string", "minLength": 1, "maxLength": 256, "pattern": r"^[^\u0000\r\n]+$"}
+NAME = {**ID, "maxLength": 96, "pattern": r"^[^\u0000\r\n:]+$"}
+HEAD = {"type": "integer", "minimum": 0, "maximum": 2**53 - 1}
+REV = {**HEAD, "minimum": 1}
+VECTOR = {"type": "array", "items": {"type": "number"}, "minItems": 1, "maxItems": 16384}
+VIEW = {"branch": NAME, "snapshot": NAME, "commit": HEAD}
+WRITE = {"branch": NAME, "if_head": HEAD}
+VALUE = {"doc": DOC, "text": STRING, "base64": {"type": "string", "contentEncoding": "base64"}}
+EDGE = {"from": ID, "relation": ID, "to": ID}
+ENDPOINT = {**ID, "description": "Branch, branch:NAME, snapshot:NAME, commit:N or @ (active)."}
+PREFIX = {**STRING, "maxLength": 256, "pattern": r"^[^\u0000\r\n]*$"}
+
+
+def edit(op, fields, *required):
+    return obj({"op": {"type": "string", "const": op}, **fields}, "op", *required)
+
+
+EDITS = {
+    "put": edit("put", {"id": ID, **VALUE}, "id"),
+    "delete": edit("delete", {"id": ID}, "id"),
+    "restore": edit("restore", {"id": ID, "rev": REV}, "id", "rev"),
+    "vector": edit("vector", {"id": ID, "vector": VECTOR}, "id", "vector"),
+    "unvector": edit("unvector", {"id": ID}, "id"),
+    "edge": edit("edge", {**EDGE, "doc": DOC}, *EDGE),
+    "unedge": edit("unedge", EDGE, *EDGE),
+}
+BATCH = {"type": "array", "items": {"oneOf": list(EDITS.values())},
+         "minItems": 1, "maxItems": 1024}
+
+
+def catalog(pinned):
+    tools = {}
+    db = {**STRING, "minLength": 1, "description": (
+        "Optional name of the pinned .bdb file." if pinned else
+        "A .bdb filename in the configured directory. No subdirectories.")}
+
+    def add(name, description, fields, *required, read=False):
+        name = "blooddb_" + name
+        schema = obj({"db": db, **fields}, *required)
+        if not pinned:
+            schema["required"].append("db")
+        tools[name] = {"name": name, "description": description, "inputSchema": schema,
+                       "annotations": {"readOnlyHint": read, "openWorldHint": False,
+                                       "destructiveHint": not read}}
+
+    add("init", "Create a new format 2 file. Set memory for vectors and edges.", {"memory": BOOL})
+    add("status", "Read the active branch, commit and revision counters.", {}, read=True)
+    add("snapshot_create", "Pin the active branch's current view.", {"name": NAME}, "name")
+    add("branch_create", "Fork the active view, a snapshot or another branch (from).",
+        {"name": NAME, "snapshot": NAME, "from": NAME}, "name")
+    add("branch_list", "List branch heads and the active branch.", {}, read=True)
+    add("branch_delete", "Drop an inactive branch name. Its old commits remain.", {"name": NAME}, "name")
+    add("put", "Append one value. Supply exactly one of doc, text or base64.",
+        {"id": ID, **VALUE, **WRITE}, "id")
+    add("get", "Read a key, optionally at rev. Select at most one branch, snapshot or commit.",
+        {"id": ID, "rev": REV, **VIEW}, "id", read=True)
+    add("history", "List a key's first-parent revisions, oldest first, in one view.",
+        {"id": ID, **VIEW}, "id", read=True)
+    add("delete", "Append a tombstone. History remains.", {"id": ID, **WRITE}, "id")
+    add("batch_atomic", "Publish all edits or none. Each put needs exactly one of doc, text, base64.",
+        {"edits": BATCH, **WRITE}, "edits")
+    add("diff", "Compare two views. From defaults to the active branch. Values are opt-in.",
+        {"from": ENDPOINT, "to": ENDPOINT, "prefix": PREFIX, "values": BOOL}, "to", read=True)
+    add("merge", "Preview with dry_run=true. To apply, pass preview.ours as if_head and "
+        "preview.theirs as if_source. json_fields combines independent top-level changes.",
+        {"source": NAME, "dry_run": BOOL, "json_fields": BOOL, "if_source": HEAD, **WRITE}, "source")
+    add("restore", "Append the value visible at rev on the destination branch.",
+        {"id": ID, "rev": REV, **WRITE}, "id", "rev")
+    add("vector_put", "Store a nonzero f32 embedding in a memory-enabled database.",
+        {"id": ID, "vector": VECTOR, **WRITE}, "id", "vector")
+    add("vector_search", "Exact cosine search by coordinates or stored vector ID in one view.",
+        {"query": {"oneOf": [ID, VECTOR]}, "limit": {**REV, "maximum": 1024},
+         "prefix": PREFIX, **VIEW}, "query", read=True)
+    add("edge_put", "Create or replace a directed edge with optional JSON properties.",
+        {**EDGE, "doc": DOC, **WRITE}, *EDGE)
+    add("edge_list", "List outgoing or incoming links for an ID in one view.",
+        {"id": ID, "incoming": BOOL, "relation": ID, **VIEW}, "id", read=True)
+    add("verify", "Replay and verify the file without modifying it.", {}, read=True)
+    return tools
+
+
+class InvalidInput(ValueError):
+    pass
+
+
+def validate(value, schema, at="arguments"):
+    """Check the small JSON Schema subset used by the catalog, including nested edits."""
+    if "oneOf" in schema:
+        choices = schema["oneOf"]
+        if choices[0]["type"] == "object":
+            op = value.get("op") if isinstance(value, dict) else None
+            if not isinstance(op, str) or op not in EDITS:
+                raise InvalidInput(f"{at}: expected an edit with a supported op")
+            return validate(value, EDITS[op], at)
+        # Vector search by stored ID or coordinates.
+        return validate(value, choices[0] if isinstance(value, str) else choices[1], at)
+
+    kind = schema["type"]
+    types = {"object": (dict,), "array": (list,), "number": (int, NegativeZero, NumberToken),
+             "integer": (int, NegativeZero), "string": (str,), "boolean": (bool,)}
+    if type(value) not in types[kind]:
+        raise InvalidInput(f"{at}: expected {kind}")
+    if kind == "object" and "properties" in schema:
+        properties = schema["properties"]
+        if "base64" in properties and len(value.keys() & VALUE.keys()) != 1:
+            raise InvalidInput(f"{at}: choose exactly one of doc, text or base64")
+        for field in schema["required"]:
+            if field not in value:
+                raise InvalidInput(f"{at}: missing {field}")
+        for field, part in value.items():
+            if field not in properties:
+                raise InvalidInput(f"{at}: unexpected property {field[:64]!r}")
+            validate(part, properties[field], f"{at}.{field}")
+    elif kind == "array":
+        if not schema["minItems"] <= len(value) <= schema["maxItems"]:
+            raise InvalidInput(f"{at}: expected {schema['minItems']} to {schema['maxItems']} items")
+        for index, part in enumerate(value):
+            validate(part, schema["items"], f"{at}[{index}]")
+    elif kind == "string":
+        if (len(value) < schema.get("minLength", 0) or len(value) > schema.get("maxLength", len(value))
+                or ("pattern" in schema and not re.fullmatch(schema["pattern"], value))):
+            raise InvalidInput(f"{at}: invalid string or length")
+        if schema.get("contentEncoding") == "base64":
+            try:
+                base64.b64decode(value, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise InvalidInput(f"{at}: invalid base64") from exc
+    elif kind == "integer" and not schema["minimum"] <= value <= schema["maximum"]:
+        raise InvalidInput(f"{at}: integer out of range")
+
+
+def command(name, args):
+    """Return one argv (without DB), stdin and an optional JSONL result key."""
+    op = name.removeprefix("blooddb_")
+    data = b""
+    rows = None
+    if len(args.keys() & VIEW.keys()) > 1:
+        raise InvalidInput("Choose one of branch, snapshot or commit")
+    if op == "branch_create" and "from" in args and "snapshot" in args:
+        raise InvalidInput("Choose from or snapshot")
+    if op in ("status", "verify", "init"):
+        argv = [op]
+    elif op in ("get", "delete", "restore", "history"):
+        argv = [op, args["id"]]
+    elif op == "put":
+        field = next(key for key in VALUE if key in args)
+        kind = {"doc": "json", "text": "text", "base64": "bytes"}[field]
+        if field == "base64":
+            data = base64.b64decode(args[field], validate=True)
+        else:
+            data = (encode(args[field]) if field == "doc" else args[field]).encode()
+        argv = ["put", args["id"], "--type", kind, "--stdin"]
+    elif op == "snapshot_create":
+        argv = ["snapshot", "create", args["name"]]
+    elif op == "branch_create":
+        argv = ["branch", "create", args["name"]]
+        if "from" in args:
+            argv += ["--from", args["from"]]
+    elif op == "branch_list":
+        argv = ["branch", "list"]
+    elif op == "branch_delete":
+        argv = ["branch", "drop", args["name"]]
+    elif op == "batch_atomic":
+        argv, rows = ["batch", "--atomic"], "rows"
+        data = "\n".join(map(encode, args["edits"])).encode()
+    elif op == "diff":
+        argv = ["diff", args.get("from", "@"), args["to"]]
+        if any(s.startswith("--") for s in argv[1:]):
+            raise InvalidInput("Use branch:NAME for a branch starting with --")
+    elif op == "merge":
+        if not args.get("dry_run") and not {"if_head", "if_source"} <= args.keys():
+            raise InvalidInput("Preview with dry_run=true, then supply if_head and if_source")
+        argv = ["merge", args["source"]]
+    elif op == "vector_put":
+        argv = ["vector", "put", args["id"], "--stdin"]
+        data = encode(args["vector"]).encode()
+    elif op == "vector_search":
+        query = args["query"]
+        argv = ["vector", "search"]
+        if isinstance(query, str):
+            argv += ["--id", query]
+        else:
+            argv += ["--stdin"]
+            data = encode(query).encode()
+    elif op == "edge_put":
+        argv = ["edge", "add", args["from"], args["relation"], args["to"]]
+        if "doc" in args:
+            props = encode(args["doc"])
+            if len(props.encode()) > 65536:
+                raise InvalidInput("For edge properties over 64 KiB use batch_atomic")
+            argv.append(props)
+    elif op == "edge_list":
+        argv, rows = ["edge", "list", args["id"]], "edges"
+        if "relation" in args:
+            argv += ["--relation", args["relation"]]
+    else:
+        raise InvalidInput("Unsupported operation")
+    for key in ("rev", "branch", "snapshot", "commit", "if_head", "if_source", "prefix", "limit"):
+        if key in args:
+            argv += ["--" + key.replace("_", "-"), str(args[key])]
+    for key in ("memory", "dry_run", "json_fields", "values", "incoming"):
+        if args.get(key):
+            argv.append("--" + key.replace("_", "-"))
+    return argv, data, rows

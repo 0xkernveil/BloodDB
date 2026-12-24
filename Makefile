@@ -1,6 +1,7 @@
 BLOOD ?= $(if $(wildcard build/toolchain/bin/blood),$(CURDIR)/build/toolchain/bin/blood,blood)
 PYTHON ?= python3
 NODE ?= node
+TSC ?= tsc
 export PATH := $(CURDIR)/build/toolchain/bin:$(PATH)
 .PHONY: build bootstrap check test demo probes benchmark sanitize
 
@@ -56,7 +57,7 @@ sanitize:
 	sh scripts/build-native.sh "$(BLOOD)" blooddb-ubsan --ubsan
 	BLOODDB_BIN=build/blooddb-ubsan $(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 
-.PHONY: bindings wasm test-bindings test-wasm test-playground test-all
+.PHONY: bindings wasm test-bindings test-wasm test-playground test-node test-node-types test-mcp test-all
 
 bindings:
 	sh scripts/build-bindings.sh "$(BLOOD)" native
@@ -70,10 +71,22 @@ test-bindings: build bindings
 
 test-wasm: build wasm
 	$(NODE) --no-warnings tests/wasm.mjs
+	$(NODE) --no-warnings --test tests/playground_guides.test.mjs
 
 # Optional browser QA. See docs/embedding.md for the pinned Playwright setup.
 test-playground: test-wasm
 	$(NODE) --no-warnings tests/playground.mjs
 
-test-all: test test-bindings test-wasm
+test-node: build wasm
+	$(NODE) --no-warnings --test tests/node_sdk.test.mjs
+
+test-node-types:
+	$(TSC) --noEmit --strict --module NodeNext --moduleResolution NodeNext --target ES2022 --lib ES2022 tests/node_sdk.types.mts
+
+test-mcp: build bindings
+	$(PYTHON) -m unittest tests/test_mcp.py
+
+# Build the native library before Python discovery so the MCP ABI tests run
+# even on a checkout without previous build products.
+test-all: test-bindings test test-wasm test-node
 	$(PYTHON) tests/indexed_history.py

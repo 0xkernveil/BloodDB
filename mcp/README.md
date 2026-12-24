@@ -1,0 +1,114 @@
+# BloodDB for MCP clients
+
+Give a local agent a versioned database. It can fork an experiment, inspect the changes and apply a reviewed merge without running arbitrary shell commands. The client starts a Python 3.9+ process over stdio. No pip packages, sockets, API keys or background service are needed.
+
+## Build and smoke-test
+
+From a trusted BloodDB checkout on macOS arm64 with the Xcode Command Line Tools installed, run the following. For Linux builds check the [platform matrix](../docs/platforms.md) first.
+
+```sh
+make bootstrap
+make build bindings
+python3 -m unittest tests/test_mcp.py
+mkdir -p "$PWD/build/agent-data"
+python3 mcp/blooddb_mcp.py --db "$PWD/build/agent-data/demo.bdb" <<'JSONL'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+JSONL
+```
+
+The smoke test lists tools without creating a database. The default backend loads the [Python C ABI](../bindings/python/blooddb.py). If it cannot load the library, it selects this checkout's `build/blooddb` **before** any operation. `make build` alone is enough for CLI mode. Use `--backend native` to require the library or `--backend cli` to force the executable. Only the server operator can override `--library` or `--cli`. Rebuild both after changing engine versions.
+
+## Client configuration
+
+Replace `/absolute/BloodDB` with the checkout path and `/absolute/data` with an **existing private directory**. Merge the entry into existing settings. Start with a disposable file and review the client's tool permissions. The examples use one pinned file. The [verification record](../docs/release-notes-v0.5.0-draft.md) covers these commands and the official TypeScript MCP clients. Testing inside the four agent applications is still pending.
+
+### OpenCode · `opencode.json`
+
+Use a [local MCP server](https://opencode.ai/docs/mcp-servers/) in the project configuration.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "blooddb": {
+      "type": "local",
+      "command": ["python3", "/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bdb"],
+      "enabled": true
+    }
+  }
+}
+```
+
+### Claude Code · `.mcp.json`
+
+Place this in the [project root](https://code.claude.com/docs/en/mcp) and approve the local server in Claude Code.
+
+```json
+{
+  "mcpServers": {
+    "blooddb": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bdb"]
+    }
+  }
+}
+```
+
+### Codex · `~/.codex/config.toml`
+
+Add this [stdio command and argument list](https://developers.openai.com/codex/config-reference/).
+
+```toml
+[mcp_servers.blooddb]
+command = "python3"
+args = ["/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bdb"]
+```
+
+### Cursor · `.cursor/mcp.json`
+
+Use a project-level [MCP configuration](https://cursor.com/docs/context/mcp).
+
+```json
+{
+  "mcpServers": {
+    "blooddb": {
+      "command": "python3",
+      "args": ["/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bdb"]
+    }
+  }
+}
+```
+
+## First agent task
+
+> On a fresh disposable database, initialize memory, put a task with status "open" and owner "Sam", and snapshot it as "base". Fork "agent-1" from "base". Change the owner on "agent-1" only. Show me a diff against main and preview a JSON field merge. Stop for review. If I approve, apply using both reviewed heads, then verify. If I reject, drop only "agent-1".
+
+All names below have the `blooddb_` prefix. The default view is the file's active branch. Use explicit destinations when other clients can change the active branch.
+
+| Tool | Arguments and result |
+| --- | --- |
+| `init` / `status` / `verify` | Create a fresh file with optional `memory: true`, inspect its counters, or replay the file. Initialization refuses an existing file. |
+| `snapshot_create` | `name` pins the active view. |
+| `branch_create` / `branch_list` / `branch_delete` | Fork `name` from the active view, `from` branch or `snapshot`. List heads. Drop an inactive branch by `name`. |
+| `put` / `get` / `delete` | `id` and, for put, exactly one of `doc` (object), `text`, `base64`. Get accepts optional `rev`. Delete appends a tombstone. |
+| `history` / `restore` | List `id` revisions. Restore a live value by `id` and positive `rev` as a new revision. |
+| `batch_atomic` | `edits` is an array of 1–1,024 [batch objects](../docs/memory.md) with op `put`, `delete`, `restore`, `vector`, `unvector`, `edge` or `unedge`. Returns `rows`. |
+| `diff` | `to`, optional `from`, `prefix` and `values`. Endpoints accept a branch, `snapshot:NAME`, `commit:N` or `@`. |
+| `merge` | `source`, optional target `branch`, `dry_run` and `json_fields`. Applying requires both `if_head` and `if_source`. |
+| `vector_put` / `vector_search` | `id` and `vector` for put. Search with `query` (stored ID or numeric array), optional `limit` and `prefix`. Supply your own embeddings. |
+| `edge_put` / `edge_list` | `from`, `relation`, `to`, optional `doc`. List by `id`, optional `incoming` and `relation`. Returns `edges`. |
+
+For get, history, vector search and edge list choose at most one of `branch`, `snapshot` or `commit`. Value edits, restore, atomic batches, merge and memory edits accept `branch` and `if_head` (a commit, including zero). Names and IDs must also fit the engine's UTF-8 byte limits.
+
+Preview with `{"source":"agent-1","branch":"main","dry_run":true,"json_fields":true}`. Review both heads and all changes. For example, **only if** the preview returned `ours=5` and `theirs=4`, apply with `{"source":"agent-1","branch":"main","json_fields":true,"if_head":5,"if_source":4}`. A stale guard fails with `ERR_HEAD_CHANGED`. Reread the diff and preview before deciding again. Field merges combine independent **top-level** edits. Review the [branch rules](../docs/branches.md) before merging data from another agent.
+
+## Scope and limits
+
+- `--db /private/agent.bdb` pins one file. A per-call `db` may only repeat its basename. For multiple files, use `--root /private` instead and pass `"db":"agent.bdb"` on each call. Without either flag the directory is the launch working directory. Only visible regular `.bdb` filenames without directory components, leading dashes, symlinks or hard links are accepted. Use a directory trusted against concurrent link or path replacement. Branches provide no authorization boundary.
+- Files and history are plaintext. Anyone with tool access can read and modify the allowed databases. Returned data can enter model context or client logs. Treat it as untrusted content, keep secrets out, back up separately and require approval for mutations. The CLI fallback uses private temporary output files and passes edge properties via argv. Prefer an atomic batch for large edge properties.
+- [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) uses one UTF-8 JSON-RPC object per line, without Content-Length headers. The server supports [per-request metadata and discovery](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) for 2026-07-28 and the `initialize` handshake for 2025-11-25, 2025-06-18 and 2024-11-05. A request for 2025-03-26 negotiates 2025-11-25 instead. The [March revision](https://modelcontextprotocol.io/specification/2025-03-26/basic#batching) requires JSON-RPC batches, which [June removed](https://modelcontextprotocol.io/specification/2025-06-18/changelog). Request arrays are rejected without executing any calls. Use `blooddb_batch_atomic` for several edits in one transaction. Close stdin to exit. Calls are serialized. A running native operation cannot be interrupted by a notification.
+- Results contain JSON text and, where supported, `structuredContent`. Invalid arguments and database failures return `isError: true` with `error.code`. Protocol errors use JSON-RPC errors. Requests allow 4 MiB per line, engine output 2 MiB before packaging and 100 tool calls per second. Native capture may use more memory before that check. CLI timeout is 60 seconds. Use smaller views or the CLI for bulk workloads. The server preserves JSON number spellings on the wire. Clients may round numbers. Tokens over 128 characters, non-finite numbers and nonzero values that round to binary64 zero fail with `-32700` before dispatch. The engine checks document integers against signed 64-bit limits.
+- **Never automatically retry a write** after a timeout, lost response, backend fault or `ERR_RESPONSE_TOO_LARGE`. A commit may already exist. Check status, branch heads and the affected keys first.
