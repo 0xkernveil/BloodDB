@@ -1,6 +1,6 @@
 # BloodDB queries
 
-## v0.5.0 on format 2
+## v0.5.1 on format 2
 
 - `get DB ID` resolves the current key through a bounded overlay and the primary tree. `--rev N` and `history DB ID` additionally follow decreasing offsets in the selected history.
 - `scan DB [--prefix X] [--keys]` descends to the matching key range and merges pending heads. Deleted values are omitted. `--keys` returns ID, revision and type. Row data is still read and checked. Prefixes and sort order use UTF-8 bytes with no case folding or Unicode normalization.

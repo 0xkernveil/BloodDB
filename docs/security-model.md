@@ -1,6 +1,6 @@
 # BloodDB Security Model & Verifiable Safety Boundaries
 
-## Agent and SDK access in v0.5.0
+## Agent and SDK access in v0.5.1
 
 - The [stdio server](../mcp/README.md) runs with the caller's OS permissions. Pin a single disposable file with `--db` in a private directory. Use `--root` only when the agent may read and modify every permitted database there. Filename and link checks rely on the directory remaining trusted throughout each call.
 - Tool calls can return data to the host application, logs or a remote model. Treat returned text as data. Require approval for writes, review both branch heads and keep independent backups. Anyone allowed to invoke these tools can request mutations. A branch or a merge guard does not identify a user.

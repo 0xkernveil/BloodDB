@@ -1,5 +1,15 @@
 # BloodDB verification record
 
+## v0.5.1 experimental · 2026-12-24
+
+Local checks used macOS 26.6.2 arm64, Blood `0.0.19 (#54f5e63e, store vintage #c0ae8ad1)`, Python 3.14.5 and Node 22.22.3. The CLI reported `blooddb 0.5.1-experimental`.
+
+- `make test-all` passed with zero lint findings, 22 native tests, 99 Python tests, three 1,000-step differential runs (13, 42, 129), static and shared C clients, ctypes, WASM interchange, six playground guide tests, 14 Node tests and indexed history through 25,583 revisions.
+- [Simulated faults](../src/recovery_tests.blood) covered corrupt tails, a lost intermediate slot, a buffered root beyond EOF and path replacement or disappearance before locking. [CLI tests](../tests/test_v2.py) compared recovered bytes, backups and unchanged inputs. These tests do not establish physical power-loss safety.
+- Separate MCP (21 tests), Node SDK (14 tests) and strict TypeScript 6.0.3 checks passed. `make wasm` regenerated identical 1,175,072-byte HTML files. No browser was started.
+- `make sanitize` passed all 99 Python tests with each diagnostic CLI (ASan and UBSan). The native library was built separately. Blood 0.0.19 limits UBSan instrumentation to C and Objective-C sources.
+- Linux package selection and environment exports were checked with simulated package availability. Hosted [Linux builds](platforms.md) for this patch are pending.
+
 ## v0.5.0 experimental · 2026-12-24
 
 ### Integrated release on macOS arm64

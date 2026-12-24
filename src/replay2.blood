@@ -72,17 +72,38 @@ priv struct Replay {
     repairs: u64 = 0
     page_count: u64 = 0
     rows: u64 = 0
+    dropped_gen: u64 = 0
+}
+
+/// Validate the entire candidate before publishing anything to the destination.
+priv fn replay_candidate(src: std.os.Fd, target: std.os.Fd, limit: u64, mut db: Database,
+    mut bytes: std.bytes.Bytes) -> (Tx, Publication) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if !read_tx(src, db.slot.end, limit, mut bytes)? { fail err("ERR_CORRUPT") }
+    let tx = replay_tx(target, mut db, bytes)?
+    let pubn = prepare(target, db, tx)?
+    if pubn.slot.end > limit || !bytes.view_range(0, pubn.header.len()).eq(pubn.header) ||
+        !same_at(src, pubn.slot.end - FOOT, pubn.footer)? { fail err("ERR_CORRUPT") }
+    (move tx, move pubn)
 }
 
 /// Normal verification compares every derived byte against a deterministic
 /// rebuild. Repair writes to a new file, so even a broken page can be rebuilt
 /// without trusting it as an input to subsequent transactions.
 priv fn replay_file(src: std.os.Fd, target: std.os.Fd, size: u64, seed: std.crypto.SipKey,
-    recover: bool, rebuild: bool, archive: std.os.Fd, save: bool) -> Replay needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    recover: bool, rebuild: bool, archive: std.os.Fd, save: bool, fallback: bool = false) -> Replay needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if size < START { fail err("ERR_CORRUPT") }
     let initial = std.bytes.Bytes.new()
     exact(src, 0, START, mut initial)?
-    let chosen = choose_slot(initial, !recover)?
+    let newest = choose_slot(initial, if recover { .Recover } else { .Verify })?
+    let chosen = newest
+    if fallback {
+        let side = 1 - newest.gen % 2
+        let pos = (1 + side) * PAGE
+        let .Some(old) = parse_slot(initial.view_range(pos, pos + 64), newest.file_tag, side)
+            else { fail err("ERR_CORRUPT") }
+        if old.gen >= newest.gen { fail err("ERR_CORRUPT") }
+        chosen = old
+    }
     if chosen.end > size { fail err("ERR_CORRUPT") }
     if !recover && chosen.end != size { fail err("ERR_TORN_TAIL") }
     let floor = std.bytes.load_u64_le(initial, 33)
@@ -95,22 +116,20 @@ priv fn replay_file(src: std.os.Fd, target: std.os.Fd, size: u64, seed: std.cryp
     let report = Replay { slot: db.slot, older: db.slot }
     let bytes = std.bytes.Bytes.new()
     let out_at = FILE_HEADER + 8
-    while db.slot.end < size {
-        let tail = db.slot.end >= chosen.end
-        if tail && (!recover || db.slot.end > chosen.end) { fail err("ERR_CORRUPT") }
-        if !read_tx(src, db.slot.end, size, mut bytes)? {
-            if tail { break }
-            fail err("ERR_CORRUPT")
+    // Never re-adopt bytes from a discarded generation during fallback.
+    if fallback { report.dropped_gen = newest.gen }
+    let limit = if fallback { chosen.end } else { size }
+    while db.slot.end < limit {
+        let tail = db.slot.end == chosen.end
+        let bound = if tail { limit } else { chosen.end }
+        let (tx, pubn) = replay_candidate(src, target, bound, mut db, mut bytes) catch {
+            Error { code, .. } => {
+                let e = disk_error(code)
+                if recover && tail && e.code == "ERR_CORRUPT" { break }
+                fail e
+            }
+            _ => ?
         }
-        let tx = replay_tx(target, mut db, bytes) catch { Error { code, .. } => fail disk_error(code), _ => ? }
-        let pubn = prepare(target, db, tx) catch { Error { code, .. } => fail disk_error(code), _ => ? }
-        if pubn.slot.end > size {
-            if tail { break }
-            fail err("ERR_CORRUPT")
-        }
-        if (!tail && pubn.slot.end > chosen.end) ||
-            !bytes.view_range(0, pubn.header.len()).eq(pubn.header) ||
-            !same_at(src, pubn.slot.end - FOOT, pubn.footer)? { fail err("ERR_CORRUPT") }
         if !same_at(src, pubn.state.limit, pubn.pages)? {
             if !rebuild { fail err("ERR_CORRUPT") }
             report.repairs += 1
@@ -125,6 +144,8 @@ priv fn replay_file(src: std.os.Fd, target: std.os.Fd, size: u64, seed: std.cryp
             fail err("ERR_CORRUPT")
         }
         report.slot = db.slot
+        // At most one sealed transaction can be awaiting publication.
+        if tail { break }
     }
     if db.slot.end < chosen.end || db.current.latest < floor { fail err("ERR_CORRUPT") }
     for s in [report.older, report.slot] {

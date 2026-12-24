@@ -22,7 +22,7 @@ from blooddb import BloodDBError, Database, ResponseTooLarge  # noqa: E402
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2024-11-05")
 NS = "io.modelcontextprotocol/"
-INFO = {"name": "blooddb", "version": "0.5.0"}
+INFO = {"name": "blooddb", "version": "0.5.1"}
 CAPABILITIES = {"tools": {}}
 CACHE = {"cacheScope": "private", "ttlMs": 0}
 MAX_FRAME = 4 * 1024 * 1024

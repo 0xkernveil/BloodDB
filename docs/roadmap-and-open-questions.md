@@ -1,6 +1,6 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.5.0 experimental** · 2026-12-24 · Tested on macOS arm64 and Linux x86-64 ([PR #1 scope](validation.md)). Linux arm64 [native CI](platforms.md) is pending.
+**v0.5.1 experimental** · 2026-12-24 · Tested on [macOS arm64](validation.md). Hosted [Linux x86-64 and arm64 checks](platforms.md) for this patch are pending.
 
 ---
 
@@ -35,6 +35,10 @@
 ### G4: Public experimental release published on GitHub
 
 [BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The original public release was tested on macOS arm64.
+
+### v0.5.1 · Recovery and Linux WASM builds
+
+[Recovery](durability.md) handles corrupt unpublished tails and gaps between root generations. Rollback to an older root requires an explicit option. Commands check file identity after locking. Linux WASM builds require Clang and LLD 19+.
 
 ### v0.5.0 · Agent tools and Linux support
 

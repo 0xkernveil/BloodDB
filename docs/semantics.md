@@ -1,6 +1,6 @@
 # BloodDB Normative Semantics Specification
 
-## v0.5.0 command contract
+## v0.5.1 command contract
 
 The native CLI accepts `blooddb [--durability durable|buffered] COMMAND DB ...`. The [command list](../src/main.blood) is available through `--help`. New files use [format 2](format-v2.md) unless `init DB --format v0` is requested. Legacy JSON IDs, object validation and numeric limits below apply to both formats. These additions govern format 2.
 
@@ -11,6 +11,10 @@ The native CLI accepts `blooddb [--durability durable|buffered] COMMAND DB ...`.
 - `--rev N` requires a positive revision no later than the file's global high-water mark. It acts as a ceiling within the selected history. A revision on a sibling branch never exposes that branch's rows. `--commit 0` selects the empty view. A single commit may contain multiple revisions. A metadata operation may consume a generation without consuming a revision.
 - Read a view with one of `--snapshot NAME`, `--branch NAME` or `--commit N`. `use DB NAME` changes shared selection. Prefer `--branch NAME` for independent clients. [Branches and merge](branches.md) defines view selection, diff endpoints, guarded writes, ambiguity handling and retention.
 - `status DB` distinguishes `latest_rev` (file-wide) from `head_rev` and `commit` (active view). The same response includes the required feature mask, retention floor, overlay, memory and scalar index state.
+
+### Recovery
+
+`recover DB --output NEW_DB [--fallback-slot]` writes a separate file. Only explicit `--fallback-slot` authorizes rollback to an older valid root after corruption. When used, rollback reports `fallback_slot: true`, `dropped_gen` and `recovered_gen`. See [durability and recovery](durability.md) for the risks of buffered writes and the limits of repair.
 
 ### Streams and queries
 

@@ -57,11 +57,21 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-18 llvm-18 lld-18
-          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
-          echo "LLVM_PREFIX=/usr/lib/llvm-18" >> "$GITHUB_ENV"
-          echo "BLOOD_WASM_LD=/usr/lib/llvm-18/bin/wasm-ld" >> "$GITHUB_ENV"
-          echo "CC=clang-18" >> "$GITHUB_ENV"
+          # Blood 0.0.19 emits getelementptr nuw in its WASM IR.
+          ver=20
+          for pkg in clang llvm lld; do
+            if ! apt-cache show --no-all-versions "$pkg-20" >/dev/null 2>&1; then
+              ver=19
+              break
+            fi
+          done
+          sudo apt-get install -y --no-install-recommends "clang-$ver" "llvm-$ver" "lld-$ver"
+          prefix="/usr/lib/llvm-$ver"
+          test -x "$prefix/bin/wasm-ld"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+          echo "LLVM_PREFIX=$prefix" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=$prefix/bin/wasm-ld" >> "$GITHUB_ENV"
+          echo "CC=clang-$ver" >> "$GITHUB_ENV"
       - name: Install verified Blood 0.0.19
         run: make bootstrap
       - name: Test engine, bindings, MCP, SDK and playground

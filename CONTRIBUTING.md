@@ -1,10 +1,10 @@
 # Contributing to BloodDB
 
-BloodDB v0.5.0 is experimental and [MIT licensed](LICENSE). Use synthetic data in issues, tests and benchmarks. Follow the [security policy](SECURITY.md) for suspected vulnerabilities.
+BloodDB v0.5.1 is experimental and [MIT licensed](LICENSE). Use synthetic data in issues, tests and benchmarks. Follow the [security policy](SECURITY.md) for suspected vulnerabilities.
 
 ## Build and test
 
-Tested hosts include macOS arm64 and Linux x86-64 (PR #1). See [platform prerequisites](docs/platforms.md) for the native and WASM toolchains and the Linux arm64 CI target. From the repository root, review [the bootstrap script](scripts/bootstrap.sh), then run
+Tested hosts include macOS arm64 and Linux x86-64 (PR #1). Linux native CLI builds require Clang 16+. Linux WASM builds require Clang and LLD 19+. See [platform prerequisites](docs/platforms.md) for the native and WASM toolchains and the Linux arm64 CI target. From the repository root, review [the bootstrap script](scripts/bootstrap.sh), then run
 
 ```sh
 make bootstrap

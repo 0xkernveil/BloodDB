@@ -219,6 +219,102 @@ class FormatTests(StoreCase):
             self.raw("recover", "--output", dest)
             self.assertEqual(dest.read_bytes(), after)
 
+    def assert_rebuilds(self, damaged, expected):
+        self.db.write_bytes(damaged)
+        dst = self.dir / "recovered"
+        self.raw("recover", "--output", dst)
+        self.assertEqual(self.db.read_bytes(), damaged)
+        self.assertEqual(dst.read_bytes(), expected)
+        self.call("verify", dst)
+        dst.unlink()
+        self.assertTrue(self.result("repair")["changed"])
+        self.assertEqual(self.db.read_bytes(), expected)
+        self.raw("verify")
+        backup = self.db.with_suffix(".bdb.bak")
+        self.assertEqual(backup.read_bytes(), damaged)
+        backup.unlink()
+
+    def assert_closed(self, damaged):
+        self.db.write_bytes(damaged)
+        dst = self.dir / "rejected"
+        self.fail_with("ERR_CORRUPT", "recover", "--output", dst, rc=4)
+        self.fail_with("ERR_CORRUPT", "repair", rc=4)
+        self.assertEqual(self.db.read_bytes(), damaged)
+        self.assertFalse(dst.exists())
+        self.assertFalse(self.db.with_suffix(".bdb.bak").exists())
+        self.assertFalse(list(self.dir.glob("*.tmp")))
+
+    def test_unpublished_corruption_stops_at_last_seal(self):
+        self.raw("put", "one", "{}")
+        old = self.db.read_bytes()
+        for n in (63, 64, 129):
+            for fill in (b"\0", b"X"):
+                with self.subTest(n=n, fill=fill):
+                    damaged = old + fill * n
+                    self.db.write_bytes(damaged)
+                    self.fail_with("ERR_TORN_TAIL", "get", "one", rc=4)
+                    self.assert_rebuilds(damaged, old)
+        self.raw("put", "two", "{}")
+        new = self.db.read_bytes()
+        tail = new[len(old):]
+        for pos in (0, 64, len(tail) - 1):
+            broken = tail[:pos] + bytes([tail[pos] ^ 1]) + tail[pos + 1:]
+            self.assert_rebuilds(old + broken, old)
+            self.assert_closed(new[:len(old)] + broken + bytes(64))
+        self.assert_rebuilds(old + tail + bytes(64), new)
+
+    def test_dropped_second_sync_slot_after_retry(self):
+        for key in ("one", "two"):
+            self.raw("put", key, "{}")
+        old = self.db.read_bytes()
+        for key in ("three", "four"):
+            self.raw("put", key, "{}")
+        new = self.db.read_bytes()
+        # Generation 3 was visible to the retry but lost on power failure.
+        cut = new[:2 * PAGE] + old[2 * PAGE:START] + new[START:]
+        self.db.write_bytes(cut)
+        error = self.fail_with("ERR_CORRUPT", "get", "four", rc=4)
+        self.assertIn("recover", error["hint"])
+        self.fail_with("ERR_CORRUPT", "verify", rc=4)
+        self.assert_rebuilds(cut, new)
+        self.assertEqual(self.result("verify")["transactions"], 4)
+
+    def test_buffered_root_before_data_requires_explicit_fallback(self):
+        for key in ("one", "two"):
+            self.raw("put", key, "{}")
+        old = self.db.read_bytes()
+        self.call("--durability", "buffered", "put", self.db, "three", "{}")
+        new = self.db.read_bytes()
+        dst = self.dir / "salvaged"
+        ok = self.result("recover", "--output", dst, "--fallback-slot")
+        self.assertFalse(ok.get("fallback_slot", False))
+        self.assertEqual(dst.read_bytes(), new)
+        dst.unlink()
+        # A checksummed root with a wrong seal tag must not re-adopt the
+        # otherwise intact third transaction when replaying the older root.
+        pos = PAGE * 2
+        slot = bytearray(new[pos:pos + 60])
+        slot[24] ^= 1
+        wrong_tag = new[:pos] + sealed(slot) + new[pos + 64:]
+        for cut in (new[:12288] + old[12288:], wrong_tag, new[:-1] + bytes([new[-1] ^ 1])):
+            self.assert_closed(cut)
+            self.fail_with("ERR_INVALID_ARG", "repair", "--fallback-slot")
+            report = self.result("recover", "--fallback-slot", "--output", dst)
+            self.assertIs(report["fallback_slot"], True)
+            self.assertEqual(report["dropped_gen"], 3)
+            self.assertEqual(report["recovered_rev"], 2)
+            self.assertEqual(self.db.read_bytes(), cut)
+            self.assertEqual(dst.read_bytes(), old)
+            self.assertEqual(json.loads(self.call("verify", dst))["transactions"], 2)
+            for key in ("one", "two"):
+                self.assertEqual(self.call("get", dst, key, "--raw"), b"{}")
+            dst.unlink()
+        # A corrupt common prefix or a missing older slot cannot be salvaged.
+        for pos in (START, PAGE):
+            self.db.write_bytes(cut[:pos] + b"!" + cut[pos + 1:])
+            self.fail_with("ERR_CORRUPT", "recover", "--output", dst, "--fallback-slot", rc=4)
+            self.assertFalse(dst.exists())
+
     def test_kill_between_import_groups(self):
         self.raw("put", "base", "{}")
         source = self.dir / "bulk"

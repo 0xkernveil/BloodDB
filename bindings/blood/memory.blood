@@ -59,7 +59,8 @@ priv layer BrowserMemFs: std.sys.Fs needs { Browser } {
     fn close(move fd: std.os.Fd) { let _ = std.os.into_raw(move fd) }
     fn size(_fd: std.os.Fd) -> u64 { Browser.size().to_u64() }
     fn stat_fd(_fd: std.os.Fd) -> std.sys.Stat {
-        std.sys.Stat { kind: .File, len: Browser.size().to_u64(), modified: std.time.Timestamp { ns: 0 }, inode: 1 }
+        // A single anonymous volume has no host pathname identity.
+        std.sys.Stat { kind: .File, len: Browser.size().to_u64(), modified: std.time.Timestamp { ns: 0 }, inode: 0 }
     }
     fn read_at(_fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes)
         -> u64 fails { std.sys.IoError } {
