@@ -16,9 +16,9 @@ def smoke(path):
     assert json.loads(db.get("k")) == {"x": "雪"}
     db.result("snapshot", "create", "base")
     db.result("branch", "create", "test")
-    db.put("k", "новый\nтекст", "--branch", "test")
+    db.put("k", "new\ntext 🌍", "--branch", "test")
     db.result("merge", "test")
-    assert db.get("k").decode() == "новый\nтекст"
+    assert db.get("k").decode() == "new\ntext 🌍"
     assert json.loads(db.get("k", "--snapshot", "base")) == {"x": "雪"}
     raw = bytes(range(256)) * 1024
     db.put("bin", raw)

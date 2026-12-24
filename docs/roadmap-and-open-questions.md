@@ -1,6 +1,6 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.6.0-dev experimental** · 2026-12-24 · Tested on [macOS arm64](validation.md). Hosted [Linux x86-64 and arm64 checks](platforms.md) for this patch are pending.
+**v0.6.0 experimental** · 2026-12-24 · Tested on [macOS arm64](validation.md). Hosted [Linux x86-64 and arm64 checks](platforms.md) for this patch are pending.
 
 ---
 
@@ -36,9 +36,9 @@
 
 [BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The original public release was tested on macOS arm64.
 
-### v0.6.0-dev · Local search
+### v0.6.0 · Local search
 
-[BM25 and hybrid RRF](query-engine.md#text-and-hybrid-search) scan the selected format 2 view. Blood 0.0.22 also exposes the link count used to reject writes through hard-linked files. This draft has no persistent text index.
+[BM25 and hybrid RRF](query-engine.md#text-and-hybrid-search) scan the selected format 2 view. Blood 0.0.22 also exposes the link count used to require exactly one link for writes to existing files. Search has no persistent text index.
 
 ### v0.5.1 · Recovery and Linux WASM builds
 

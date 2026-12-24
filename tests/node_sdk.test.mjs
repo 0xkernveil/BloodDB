@@ -100,7 +100,7 @@ for (const backend of ["cli", "wasm"]) {
 
   test(backend + " / exact bytes, multiline text, JSONL and command input", async t => {
     const db = await fresh(t);
-    const text = "\ufeffHello, Мир\r\n🧬\0";
+    const text = "\ufeffHello, World\r\n🧬\0";
     db.put("--file", text);
     assert.equal(db.get("--file").text, text);
     if (backend === "wasm") {

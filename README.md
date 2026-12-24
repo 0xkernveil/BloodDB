@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1d34?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-v0.6.0--dev%20experimental-18181b?style=flat-square" alt="v0.6.0-dev experimental" />
+  <img src="https://img.shields.io/badge/version-v0.6.0%20experimental-18181b?style=flat-square" alt="v0.6.0 experimental" />
   <img src="https://img.shields.io/badge/written%20in-Blood%200.0.22-dc1d34?style=flat-square" alt="Written in Blood 0.0.22" />
   <img src="https://img.shields.io/badge/runtime-CLI%20%7C%20C%20%7C%20Python%20%7C%20WASM%20%7C%20Node%20%7C%20MCP-18181b?style=flat-square" alt="CLI C Python WASM Node MCP" />
 </p>
@@ -22,7 +22,7 @@ Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1
 > [!NOTE]
 > **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.22`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Tested on Apple Silicon (macOS arm64 / APFS).
 
-## Try BloodDB v0.6.0-dev
+## Try BloodDB v0.6.0
 
 - **Run the [offline playground](docs/embedding.md#offline-playground).** After bootstrap, run `make wasm` and open `site/index.html`. Discard a rogue agent's changes, restore a past revision or compare vector search across branches. Each demo uses the real Blood engine and disposable data.
 - **[Connect an agent over MCP](mcp/README.md).** Copy the local stdio configuration for OpenCode, Claude Code, Codex or Cursor. Start with one private database and ask your agent to preview a merge.
@@ -195,8 +195,8 @@ JSONL
 
 We publish limits upfront so you never hit surprises:
 
-- **File links:** Opening an existing file for mutation fails with `ERR_IO` if the locked descriptor reports multiple hard links. Keep the directory trusted against concurrent link changes.
-- **Platforms:** Blood `0.0.22` is pre-alpha. The full v0.6.0-dev suite ran on macOS arm64. The [platform matrix](docs/platforms.md) covers earlier Linux tests. Hosted v0.6.0-dev checks on Linux x86-64 and arm64 are pending. Windows is unverified.
+- **File links:** Opening an existing file for mutation fails with `ERR_IO` if the locked descriptor reports zero or multiple hard links. Keep the directory trusted against concurrent link changes.
+- **Platforms:** Blood `0.0.22` is pre-alpha. The full v0.6.0 suite ran on macOS arm64. The [platform matrix](docs/platforms.md) covers earlier Linux tests. Hosted v0.6.0 checks on Linux x86-64 and arm64 are pending. Windows is unverified.
 - **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.

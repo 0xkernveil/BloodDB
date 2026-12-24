@@ -1,6 +1,6 @@
 # BloodDB product specification
 
-**v0.6.0-dev experimental** · 2026-12-24 · Tested on [macOS arm64](validation.md). Hosted [Linux x86-64 and arm64 checks](platforms.md) for this patch are pending.
+**v0.6.0 experimental** · 2026-12-24 · Tested on [macOS arm64](validation.md). Hosted [Linux x86-64 and arm64 checks](platforms.md) for this patch are pending.
 
 BloodDB helps an application review and undo changes to local data. A developer can keep a known-good snapshot, let a script or agent edit a branch, inspect the difference and accept selected changes. The same operations work for JSON documents, prompt text, binary values, embeddings and directed links. All history lives in a single database file.
 

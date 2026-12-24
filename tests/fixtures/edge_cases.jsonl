@@ -1,4 +1,4 @@
-{"id":"unicode-🔥-ключ","text":"Привет, мир! 日本語 🚀","empty_obj":{},"empty_arr":[]}
+{"id":"unicode-🔥-key","text":"Hello, world! 🚀","empty_obj":{},"empty_arr":[]}
 {"id":"numbers-edge","zero":0,"neg":-9223372036854775808,"pos":9223372036854775807,"flt":3.141592653589793,"sci":1e-10}
 {"id":"escaped-chars","quote":"\"hello\"","slash":"a\\b/c","ctrl":"line1\nline2\tindented"}
 {"id":"  spaced-id  ","note":"leading and trailing spaces in ID are preserved"}

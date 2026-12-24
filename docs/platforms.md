@@ -2,11 +2,11 @@
 
 The [Blood 0.0.22 release](https://github.com/anomalyco/blood/releases/tag/v0.0.22) includes the three Unix compiler archives supported by bootstrap. A compiler download, a successful link and a passing native test suite are separate checks.
 
-| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/0d07ddcf89721ce27cff19f8a346029fc0f28937/README.md#get-started) | BloodDB v0.6.0-dev evidence |
+| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/0d07ddcf89721ce27cff19f8a346029fc0f28937/README.md#get-started) | BloodDB v0.6.0 evidence |
 | --- | --- | --- |
 | macOS arm64 | macOS 15+ and Xcode Command Line Tools | Local bootstrap and full tests on macOS 26.6.2 arm64, APFS |
 | Linux x86_64 | glibc 2.27+, Clang 16+, Haswell or Zen or newer | Archive verified. [Earlier native PR #1 suite](validation.md) on Arch / Omarchy, btrfs. Full integration CI pending |
-| Linux aarch64 | glibc 2.27+, Clang 16+, Graviton2 or Raspberry Pi 5 or newer | Archive verified. Earlier ELF cross-link evidence below. Full v0.6.0-dev CI pending |
+| Linux aarch64 | glibc 2.27+, Clang 16+, Graviton2 or Raspberry Pi 5 or newer | Archive verified. Earlier ELF cross-link evidence below. Full v0.6.0 CI pending |
 
 Use a trusted checkout on a local filesystem. Install Make, curl, tar, gzip, SHA-256 tools and Python 3 (3.13 in CI). On Linux, native CLI builds require Clang 16+. WASM builds require Clang and LLD 19+ with `wasm-ld`. Clang 18 cannot parse the `getelementptr nuw` instruction emitted by Blood 0.0.19. Use Node 22 for the JS tests.
 

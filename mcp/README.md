@@ -98,7 +98,7 @@ All names below have the `blooddb_` prefix. The default view is the file's activ
 | `batch_atomic` | `edits` is an array of 1–1,024 [batch objects](../docs/memory.md) with op `put`, `delete`, `restore`, `vector`, `unvector`, `edge` or `unedge`. Returns `rows`. |
 | `diff` | `to`, optional `from`, `prefix` and `values`. Endpoints accept a branch, `snapshot:NAME`, `commit:N` or `@`. |
 | `merge` | `source`, optional target `branch`, `dry_run` and `json_fields`. Applying requires both `if_head` and `if_source`. |
-| `search` | Read-only BM25 over JSON strings and text. Required `text`, optional `vector` for hybrid RRF, `prefix`, `limit` and one of `at`, `branch`, `snapshot`, `commit`. |
+| `search` | Read-only BM25 over JSON strings and text. Required `text` without NUL, optional `vector` for hybrid RRF, `prefix`, `limit` and one of `at`, `branch`, `snapshot`, `commit`. |
 | `vector_put` / `vector_search` | `id` and `vector` for put. Search with `query` (stored ID or numeric array), optional `limit` and `prefix`. Supply your own embeddings. |
 | `edge_put` / `edge_list` | `from`, `relation`, `to`, optional `doc`. List by `id`, optional `incoming` and `relation`. Returns `edges`. |
 

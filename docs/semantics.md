@@ -1,6 +1,6 @@
 # BloodDB Normative Semantics Specification
 
-## v0.6.0-dev command contract
+## v0.6.0 command contract
 
 The native CLI accepts `blooddb [--durability durable|buffered] COMMAND DB ...`. The [command list](../src/main.blood) is available through `--help`. New files use [format 2](format-v2.md) unless `init DB --format v0` is requested. Legacy JSON IDs, object validation and numeric limits below apply to both formats. These additions govern format 2.
 

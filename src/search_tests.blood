@@ -2,15 +2,51 @@ namespace blooddb
 
 test "query tokens fold ASCII, deduplicate terms and preserve identifiers" {
     let t = Terms { index: std.SecureMap.with_key(test_seed()), counts: [] }
-    tokenize(mut t, "ERR_CORRUPT err_corrupt CVE-2026-1234 Пример", true)?
+    tokenize(mut t, "ERR_CORRUPT err_corrupt CVE-2026-1234 Example🌍", true)?
     assert t.counts.len() == 5
     t.length = 0
-    tokenize(mut t, "err_corrupt ERR_CORRUPT! Пример err corrupt", false)?
+    tokenize(mut t, "err_corrupt ERR_CORRUPT! Example🌍 err corrupt", false)?
     assert t.length == 5 && t.counts[0] == 2 && t.counts[4] == 1
 }
 
 test "BM25 length normalization and reciprocal rank missing side" {
     assert bm25(3, 1, 1, 2, 2.0) > bm25(3, 1, 1, 4, 2.0)
     assert bm25(3, 1, 1, 2, 2.0) > bm25(3, 2, 1, 2, 2.0)
-    assert reciprocal(0) == 0.0 && reciprocal(1) == 1.0 / 61.0
+    let single = Candidate { id: "a", vector_rank: 1 }
+    let dual = Candidate { id: "z", text_rank: 62, vector_rank: 62 }
+    assert output_score(single, true) == 1.0 / 61.0
+    assert compare_rrf(single, dual) == .Less
+    assert compare_rrf(dual, single) == .Greater
+}
+
+test "exact RRF tie at the limit of 19 favors ID a over z" {
+    let hits: Vec<Candidate> = []
+    let v: u64 = 0
+    for i in 1u64..40 {
+        let id = if i == 6 { "z" } else if i == 12 { "a" } else { "doc$i" }
+        if i != 6 && i != 12 {
+            v += 1
+            if v == 28 { v += 1 }
+        }
+        let rank: u64 = if i == 6 { 39 } else if i == 12 { 28 } else { v }
+        hits.push(Candidate { id, text: (40 - i).to_f64(), vector: (40 - rank).to_f64(), has_vector: true })
+    }
+    rank_candidates(mut hits, true)
+    // 1/72 + 1/88 == 1/66 + 1/99 == 5/198. Only a fits in the first 19.
+    assert hits[18].id == "a" && hits[18].text_rank == 12 && hits[18].vector_rank == 28
+    assert hits[19].id == "z" && hits[19].text_rank == 6 && hits[19].vector_rank == 39
+}
+
+test "RRF cross products preserve carries and distinguish adjacent large ranks" {
+    let m = std.u64.MAX
+    let (hi, mid, lo) = cross_product(m, Rrf { numerator: 1, a: m, b: m })
+    assert hi == m - 2 && mid == 2 && lo == m
+    // The high partial product ends in MAX, so the middle addition carries.
+    let half = 1u64 << 32
+    let (top, middle, bottom) = cross_product(m, Rrf { numerator: 1, a: half + 1, b: half + 1 })
+    assert top == 1 && middle == 2 * half - 1 && bottom == m - 2 * half
+    let rank: u64 = 1u64 << 56
+    let first = Candidate { id: "z", text_rank: rank, vector_rank: rank }
+    let second = Candidate { id: "a", text_rank: rank + 1, vector_rank: rank }
+    assert compare_rrf(first, second) == .Less
 }

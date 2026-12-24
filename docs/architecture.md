@@ -1,4 +1,4 @@
-# BloodDB v0.6.0-dev architecture
+# BloodDB v0.6.0 architecture
 
 [Path C](decisions/ADR-006-embedded-versioned-evolution-path-c.md) separates the history of values from indexes that can be rebuilt. A file contains its own roots, named references, history and data. A verified logical archive can recreate a format 2 file including its page layout. See the [source map](../src/README.md) and [wire format](format-v2.md).
 

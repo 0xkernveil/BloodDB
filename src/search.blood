@@ -59,7 +59,6 @@ priv struct Candidate {
     has_vector: bool = false
     text_rank: u64 = 0
     vector_rank: u64 = 0
-    score: f64 = 0.0
 }
 
 priv fn bm25(n: u64, df: u64, count: u64, length: u64, average: f64) -> f64 {
@@ -116,7 +115,7 @@ priv fn lexical(fd: std.os.Fd, db: Database, target: u64, prefix: str, query: st
         parts.sort()
         let score: f64 = 0.0
         for part in parts { score += part }
-        hits.push(Candidate { id: doc.id.clone(), text: score, score })
+        hits.push(Candidate { id: doc.id.clone(), text: score })
     }
     hits
 }
@@ -150,8 +149,44 @@ priv fn compare_score(x: f64, y: f64, a: str, b: str) -> Ordering {
     if x > y { .Less } else if x < y { .Greater } else { std.bytes.cmp(a, b) }
 }
 
-priv fn reciprocal(rank: u64) -> f64 {
-    if rank == 0 { 0.0 } else { 1.0 / (60.0 + rank.to_f64()) }
+// Keep the denominator factored. Ranks index a resident Vec<Candidate>,
+// so even twice (len + 60) fits in u64 on both 32- and 64-bit targets.
+@derive(Copy)
+priv struct Rrf { numerator: u64, a: u64, b: u64 }
+
+priv fn rrf(text: u64, vector: u64) -> Rrf {
+    if text == 0 || vector == 0 { return Rrf { numerator: 1, a: 60 + text + vector, b: 1 } }
+    let a = 60 + text
+    let b = 60 + vector
+    Rrf { numerator: a + b, a, b }
+}
+
+// A cross product of three u64 factors fits in three words. Propagate
+// the carry from the middle word before comparing most significant first.
+priv fn cross_product(n: u64, d: Rrf) -> (u64, u64, u64) {
+    let den = d.a.mul_wide(d.b)
+    let low = den.lo.mul_wide(n)
+    let high = den.hi.mul_wide(n)
+    let mid = low.hi.wrapping_add(high.lo)
+    let carry: u64 = if mid < low.hi { 1 } else { 0 }
+    (high.hi + carry, mid, low.lo)
+}
+
+priv fn compare_rrf(x: Candidate, y: Candidate) -> Ordering {
+    let left = rrf(x.text_rank, x.vector_rank)
+    let right = rrf(y.text_rank, y.vector_rank)
+    let (xh, xm, xl) = cross_product(left.numerator, right)
+    let (yh, ym, yl) = cross_product(right.numerator, left)
+    if xh != yh { return if xh > yh { .Less } else { .Greater } }
+    if xm != ym { return if xm > ym { .Less } else { .Greater } }
+    if xl != yl { return if xl > yl { .Less } else { .Greater } }
+    std.bytes.cmp(x.id, y.id)
+}
+
+priv fn output_score(h: Candidate, hybrid: bool) -> f64 {
+    if !hybrid { return h.text }
+    let r = rrf(h.text_rank, h.vector_rank)
+    r.numerator.to_f64() / (r.a.to_f64() * r.b.to_f64())
 }
 
 priv fn rank_candidates(mut hits: Vec<Candidate>, hybrid: bool) {
@@ -166,9 +201,8 @@ priv fn rank_candidates(mut hits: Vec<Candidate>, hybrid: bool) {
     })
     for i in 0..hits.len() {
         if hits[i].has_vector { hits[i].vector_rank = i + 1 }
-        hits[i].score = reciprocal(hits[i].text_rank) + reciprocal(hits[i].vector_rank)
     }
-    hits.sort_by(|x: Candidate, y: Candidate| -> Ordering { compare_score(x.score, y.score, x.id, y.id) })
+    hits.sort_by(|x: Candidate, y: Candidate| -> Ordering { compare_rrf(x, y) })
 }
 
 priv fn rank_fields(name: str, rank: u64, score: f64) -> str {
@@ -225,7 +259,7 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str])
         if j != 0 { result.push(",") }
         let t = rank_fields("text", h.text_rank, h.text)
         let v = rank_fields("vector", h.vector_rank, h.vector)
-        result.push("{\"id\":${std.json.encode(h.id)},\"score\":${h.score},$t,$v}")
+        result.push("{\"id\":${std.json.encode(h.id)},\"score\":${output_score(h, vector.is_some())},$t,$v}")
     }
     result.push("]}")
     out(result)?

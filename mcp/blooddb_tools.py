@@ -114,7 +114,8 @@ def catalog(pinned):
     add("vector_put", "Store a nonzero f32 embedding in a memory-enabled database.",
         {"id": ID, "vector": VECTOR, **WRITE}, "id", "vector")
     add("search", "BM25 over text and JSON strings, optionally fused with exact cosine via RRF.",
-        {"text": {**STRING, "minLength": 1, "maxLength": 16384}, "vector": VECTOR,
+        {"text": {**STRING, "minLength": 1, "maxLength": 16384, "pattern": r"^[^\u0000]+$"},
+         "vector": VECTOR,
          "limit": {**REV, "maximum": 1024}, "prefix": PREFIX, "at": REV, **VIEW}, "text", read=True)
     add("vector_search", "Exact cosine search by coordinates or stored vector ID in one view.",
         {"query": {"oneOf": [ID, VECTOR]}, "limit": {**REV, "maximum": 1024},

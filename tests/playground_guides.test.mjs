@@ -14,6 +14,7 @@ const engine = await WebAssembly.compile(bytes);
 
 test("offline and Pages artifacts contain the same local code, CSS and WASM", () => {
   assert.ok(html === readFileSync("build/playground.html", "utf8"));
+  assert.ok(html === readFileSync("docs/playground/index.html", "utf8"));
   assert.ok(bytes.equals(readFileSync("build/blooddb.wasm")));
   assert.ok(html.includes("connect-src 'none'"));
   assert.ok(!/<(?:script|link|img)[^>]+(?:src|href)=/i.test(html));

@@ -146,3 +146,24 @@ test "recovery rejects contradictory root slot end offsets" {
         expect_command_error(["repair", "/db"], "ERR_CORRUPT")?
     }
 }
+
+priv layer UnknownLinks: std.sys.Fs needs { std.sys.Fs } {
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        let s = std.sys.Fs.stat_fd(fd)?
+        std.sys.Stat { kind: s.kind, len: s.len, modified: s.modified, inode: 0, nlink: 0 }
+    }
+    ..
+}
+
+test "unknown link count without file identity blocks writes and repair" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed } {
+        command(["init", "/db"], true)?
+        let before = std.sys.Fs.read("/db")?
+        provide { UnknownLinks } {
+            command(["verify", "/db"], true)?
+            expect_command_error(["put", "/db", "lost", "{}"], "ERR_IO")?
+            expect_command_error(["repair", "/db"], "ERR_IO")?
+        }
+        assert std.sys.Fs.read("/db")? == before
+    }
+}

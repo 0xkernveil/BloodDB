@@ -32,7 +32,7 @@ def page():
 
 if __name__ == "__main__":
     data = page()
-    for path in (BUILD / "playground.html", ROOT / "site/index.html"):
-        path.parent.mkdir(exist_ok=True)
+    for path in (BUILD / "playground.html", ROOT / "site/index.html", ROOT / "docs/playground/index.html"):
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         print(f"Wrote {path.relative_to(ROOT)} ({len(data):,} bytes)")

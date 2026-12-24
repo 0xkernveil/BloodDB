@@ -59,7 +59,7 @@ The [Blood memory layer](../bindings/blood/memory.blood) addresses one in-memory
 
 ## Offline playground
 
-Run `make wasm`, then open `build/playground.html` or `site/index.html` directly in a modern browser. Both files include the same engine, CSS, JavaScript and synthetic data. No local server is needed. The [Pages workflow](../.github/workflows/pages.yml) publishes only the generated page after its tests pass.
+Run `make wasm`, then open `build/playground.html`, `docs/playground/index.html` or `site/index.html` directly in a modern browser. All three files include the same engine, CSS, JavaScript and synthetic data. No local server is needed. The [Pages workflow](../.github/workflows/pages.yml) publishes only the generated page after its tests pass.
 
 Each demo starts in its own WASM volume. Switch between light and dark modes, inspect the commands, or copy a demo into the editor after confirming replacement of its current contents.
 

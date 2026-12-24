@@ -1,14 +1,16 @@
 # BloodDB verification record
 
-## v0.6.0-dev · 2026-12-24
+## v0.6.0 · 2026-12-24
 
-Local integration on macOS 26.6.2 arm64 used Blood `0.0.22 (#609f4152, store vintage #97d9c993)`, Python 3.14.5 and Node 22.22.3. A clean bootstrap with an empty download cache passed. See [platforms](platforms.md) for all three archive checks.
+Local integration on macOS 26.6.2 arm64 used Blood `0.0.22 (#609f4152, store vintage #97d9c993)`, Python 3.14.5 and Node 22.22.3. An earlier run on the same toolchain passed a clean bootstrap with an empty download cache. See [platforms](platforms.md) for all three archive checks.
 
-- `make test-all` passed 25 native Blood tests, 109 Python tests, three 1,000-step differential runs (13, 42, 129), static and shared C clients, ctypes, WASM interchange, six playground guide tests, 16 Node SDK tests and indexed history through 25,583 revisions. Lint reported zero findings.
-- [Search tests](../tests/test_search.py) compare BM25, cosine and RRF against a Python reference on synthetic inputs. They cover prefixes, diverged branches, snapshots, revision ceilings within a batch, mixed dimensions, missing channels, query permutations, ties and compaction. An additional local check compared 500 randomized queries with the independent reference (seed 599, 121 synthetic IDs). Hard-linked write attempts failed before the file changed. Separate MCP (23 tests, included in Python discovery), Node (16 tests) and strict TypeScript 6.0.3 checks passed.
-- A CLI built from `df9cc4b` with its pinned Blood 0.0.19 created a format 2 memory database with JSON, a vector, snapshot and branch. Hybrid search on the snapshot left the file byte-identical. After v0.6.0-dev edited the branch, v0.5.1 read that edit and both versions verified the file at revision 3.
-- `make sanitize` passed 109 tests against each diagnostic CLI (ASan and UBSan). The native library and WASM were built separately. This does not establish full instrumentation coverage.
-- WASM checks ran in Node. Both generated HTML files matched byte-for-byte (1,261,102 bytes). Browser UI and Linux execution were outside this local run.
+- `make test-all` passed 28 native Blood tests, 112 Python tests, three 1,000-step differential runs (13, 42, 129), static and shared C clients, ctypes, WASM interchange, six playground guide tests, 16 Node SDK tests and indexed history through 25,583 revisions. Lint reported zero findings.
+- [Search tests](../tests/test_search.py) compare BM25, cosine and RRF against a Python reference on synthetic inputs. They cover prefixes, diverged branches, snapshots, revision ceilings within a batch, mixed dimensions, missing channels, query permutations, ties and compaction. An additional local check compared 500 randomized queries with the independent reference (seed 599, 121 synthetic IDs). The Python oracle orders RRF sums with `Fraction`. For the tie at 5/198, native Blood, CLI, Python ABI and WASM all placed `a` at rank 19 ahead of `z` at rank 20.
+- [Simulated zero links without file identity](../src/recovery_tests.blood) and real hard links both blocked writes and repair with `ERR_IO`. The source bytes stayed unchanged. Compaction from a hard-linked source produced a verified new file.
+- All 25 MCP tests passed, including rejection of embedded NUL in search text on both CLI and native backends. Python discovery includes the nine search tests and 25 MCP tests. Strict TypeScript 6.0.3 checks passed.
+- In an earlier compatibility check, a CLI built from `df9cc4b` with its pinned Blood 0.0.19 created a format 2 memory database with JSON, a vector, snapshot and branch. Hybrid search on the snapshot left the file byte-identical. After a development build of v0.6.0 edited the branch, v0.5.1 read that edit and both versions verified the file at revision 3.
+- `make sanitize` passed 112 tests against each diagnostic CLI (ASan and UBSan). All 28 native Blood tests also passed separately under each sanitizer. The native library and WASM were built separately. This does not establish full instrumentation coverage.
+- WASM checks ran in Node. The offline, documentation and Pages HTML files matched byte-for-byte (1,263,682 bytes each). Browser UI and Linux execution were outside this local run.
 
 ## v0.5.1 experimental · 2026-12-24
 

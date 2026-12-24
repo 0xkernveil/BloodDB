@@ -27,7 +27,7 @@ priv fn replace_after_backup(src: std.os.Fd, size: u64, tmp: str, fd: std.os.Fd,
     let copy = empty_index(seed, true)
     copy.end = size
     recover_to(src, backup, copy)?
-    let .Some(a) = std.sys.Fs.stat_fd(src)?.file_id() else { fail err("ERR_IO") }
+    let .Some(a) = writable_metadata(src)?.file_id() else { fail err("ERR_IO") }
     let .Some(b) = std.sys.Fs.stat(path)?.file_id() else { fail err("ERR_IO") }
     if a != b || std.sys.Fs.size(src)? != size { fail err("ERR_IO") }
     std.sys.Fs.rename(tmp, path)?
@@ -84,6 +84,7 @@ priv fn repair_legacy(src: std.os.Fd, size: u64, path: str, backup: str, idx: In
     let fd = std.sys.Fs.open(tmp, .ReadWriteNoFollow)?
     defer std.sys.Fs.close(move fd)?
     let n = lock_file(fd, true)?
+    let _ = writable_metadata(fd)?
     let _ = scan(fd, n, idx.seed, OpenOptions { durable: true })?
     replace_after_backup(src, size, tmp, fd, path, backup, idx.seed)?
     owned = false

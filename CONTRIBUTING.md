@@ -1,6 +1,6 @@
 # Contributing to BloodDB
 
-BloodDB v0.6.0-dev is experimental and [MIT licensed](LICENSE). Use synthetic data in issues, tests and benchmarks. Follow the [security policy](SECURITY.md) for suspected vulnerabilities.
+BloodDB v0.6.0 is experimental and [MIT licensed](LICENSE). Use synthetic data in issues, tests and benchmarks. Follow the [security policy](SECURITY.md) for suspected vulnerabilities.
 
 ## Build and test
 

@@ -167,10 +167,10 @@ class NativeTests(unittest.TestCase):
             self.call("put", self.db, key, "{}", error="ERR_INVALID_ID", rc=2)
         for rev in ["-1", "3.14", "+1", "0", "18446744073709551616", ""]:
             self.call("get", self.db, "x", "--rev", rev, error="ERR_INVALID_ARG", rc=2)
-        self.call("put", self.db, "я"*129, "{}", error="ERR_LIMIT_EXCEEDED", rc=2)
+        self.call("put", self.db, "ø"*129, "{}", error="ERR_LIMIT_EXCEEDED", rc=2)
         self.assertEqual(self.db.read_bytes(), old)
-        self.call("put", self.db, "я"*128, "{}")
-        self.call("get", self.db, "я"*128, "--rev", "18446744073709551615", error="ERR_REV_OUT_OF_RANGE", rc=3)
+        self.call("put", self.db, "ø"*128, "{}")
+        self.call("get", self.db, "ø"*128, "--rev", "18446744073709551615", error="ERR_REV_OUT_OF_RANGE", rc=3)
 
     def test_max_doc_and_cross_window(self):
         payload = b'{"a":"' + b"a"*(LIMIT-8) + b'"}'
@@ -205,12 +205,12 @@ class NativeTests(unittest.TestCase):
 
     def test_utf8_identity_order_and_local_paths(self):
         # The filesystem may normalize filenames. IDs inside the log are byte-exact.
-        directory = self.dir / "тест с пробелом"
+        directory = self.dir / "test with spaces 🌍"
         directory.mkdir()
-        db = directory / "журнал.bdb"
+        db = directory / "log🔥.bdb"
         self.call("init", db)
-        keys = ["я", "é", "e\u0301", "a", " A ", "🚀", "ё", "Z", "таб\t"]
-        ops = [dict(op="put", id=k, doc={"ключ": k}) for k in keys]
+        keys = ["ø", "é", "e\u0301", "a", " A ", "🚀", "ü", "Z", "tab\t"]
+        ops = [dict(op="put", id=k, doc={"key": k}) for k in keys]
         ops.append(dict(op="delete", id="a"))
         stream = "".join(json.dumps(x, ensure_ascii=False)+"\n" for x in ops).encode()
         out = self.call("--durability", "buffered", "batch", db, data=stream)
@@ -218,7 +218,7 @@ class NativeTests(unittest.TestCase):
         live = list(map(json.loads, self.call("export", db, "--format", "jsonl").splitlines()))
         expected = sorted((k for k in keys if k != "a"), key=lambda k: k.encode("utf-8"))
         self.assertEqual([r["id"] for r in live], expected)
-        self.assertEqual([r["doc"]["ключ"] for r in live], expected)
+        self.assertEqual([r["doc"]["key"] for r in live], expected)
         all_rows = self.call("export", db, "--format", "jsonl", "--all-revisions")
         self.assertEqual([json.loads(r)["id"] for r in all_rows.splitlines()], keys + ["a"])
 

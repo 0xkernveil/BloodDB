@@ -1,5 +1,6 @@
 """Independent BM25 and RRF oracle, with native and embedded parity checks."""
 from collections import Counter
+from fractions import Fraction
 import json
 import math
 import os
@@ -46,10 +47,13 @@ def reference(docs, vectors, text, query=None, prefix=""):
     tr, vr = ranks(bm), ranks(cos)
     hits = []
     for key in bm.keys() | cos.keys():
-        score = sum(1 / (60 + r[key]) for r in (tr, vr) if key in r) if query else bm[key]
+        score = sum(Fraction(1, 60 + r[key]) for r in (tr, vr) if key in r) if query else bm[key]
         hits.append(dict(id=key, score=score, text_score=bm.get(key), vector_score=cos.get(key),
                          text_rank=tr.get(key), vector_rank=vr.get(key)))
-    return sorted(hits, key=lambda h: (-h['score'], h['id']))
+    hits.sort(key=lambda h: (-h['score'], h['id']))
+    for hit in hits:
+        hit["score"] = float(hit["score"])
+    return hits
 
 
 class Search(StoreCase):
@@ -103,10 +107,10 @@ class Search(StoreCase):
 
 
 class Hybrid(StoreCase):
-    text = "ERR_CORRUPT cve-2026-1234 Пример err_corrupt"
+    text = "ERR_CORRUPT cve-2026-1234 Example🌍 err_corrupt"
     vector = [1, 0, 0, 0]
-    docs = {"p/z": "err_corrupt", "p/a": "ERR_CORRUPT", "p/b": {"ignored": ["CVE-2026-1234", {"x": "Пример"}]},
-            "p/c": "one two three", "p/d": {}, "other": "Пример Пример"}
+    docs = {"p/z": "err_corrupt", "p/a": "ERR_CORRUPT", "p/b": {"ignored": ["CVE-2026-1234", {"x": "Example🌍"}]},
+            "p/c": "one two three", "p/d": {}, "other": "Example🌍 Example🌍"}
     vectors = {"p/a": [-1, 0, 0, 0], "p/b": [3, 4, 0, 0], "p/c": [1, 0, 0, 0],
                "p/z": [1], "p/only": [0, 1, 0, 0], "other": [1, 0, 0, 0]}
 
@@ -132,6 +136,38 @@ class Hybrid(StoreCase):
                     self.assertAlmostEqual(actual[key], value, places=14)
                 else:
                     self.assertEqual(actual[key], value)
+
+    def test_exact_rrf_cutoff(self):
+        self.db = self.dir / "cutoff.bdb"
+        self.call("init", self.db, "--memory")
+        keys = [f"doc{i}" for i in range(1, 40)]
+        keys[5], keys[11] = "z", "a"
+        docs = {key: "word " * (39 - i) for i, key in enumerate(keys)}
+        order = [key for key in keys if key not in ("a", "z")]
+        order.insert(27, "a")
+        order.append("z")
+        vectors = {key: [1, i] for i, key in enumerate(order, 1)}
+        self.atomic(*(dict(op="put", id=k, text=v) for k, v in docs.items()),
+                    *(dict(op="vector", id=k, vector=v) for k, v in vectors.items()))
+        expected = reference(docs, vectors, "word", [1, 0])
+        self.assertEqual([(h["id"], h["text_rank"], h["vector_rank"], h["score"])
+                          for h in expected[18:20]],
+                         [("a", 12, 28, float(Fraction(5, 198))), ("z", 6, 39, float(Fraction(5, 198)))])
+        for limit in (19, 20):
+            hits = self.result("search", "--text", "word", "--vector", "[1,0]", "--limit", str(limit))["hits"]
+            self.compare(hits, expected[:limit])
+        if (ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/libblooddb.so")).exists():
+            from bindings.python.blooddb import Database
+            self.compare(Database(self.db).search(text="word", vector=[1, 0], limit=19)["hits"], expected[:19])
+        if shutil.which("node") and (ROOT / "build/blooddb.wasm").exists():
+            script = """
+            import {readFileSync} from "node:fs";
+            import {openWasm} from "./bindings/node/blooddb.mjs";
+            const db = await openWasm({image: readFileSync(process.argv[1])});
+            console.log(JSON.stringify(db.search({text: "word", vector: [1, 0]}, {limit: 19}).hits));
+            """
+            raw = subprocess.check_output(["node", "--input-type=module", "-e", script, self.db], cwd=ROOT)
+            self.compare(json.loads(raw), expected[:19])
 
     def test_rank_all_before_limit_and_filter_before_statistics(self):
         before = self.db.read_bytes()

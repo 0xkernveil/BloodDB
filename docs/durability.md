@@ -1,6 +1,6 @@
 # BloodDB durability and recovery
 
-## v0.5.1 on native format 2
+## v0.6.0 on native format 2
 
 A commit is a sealed group of edits. `batch --atomic` and a merge publish at most one group. Ordinary `batch` acknowledges each successful edit independently. Import can commit multiple groups. Metadata uses the same slot publication sequence. The write lock covers the complete operation.
 
@@ -30,7 +30,7 @@ Darwin Stable may fall back to `fsync` as described below. Simulation and SIGKIL
 
 ## Historical format 1 policy and original fault matrix
 
-The sections below describe the v0.1 log. F13 is covered on format 2 above. The v0.5.1 CLI also supports backed-up repair of a recognized format 1 torn suffix.
+The sections below describe the v0.1 log. F13 is covered on format 2 above. The v0.6.0 CLI also supports backed-up repair of a recognized format 1 torn suffix.
 
 **v0.1 experimental** · macOS arm64 · Blood 0.0.19
 

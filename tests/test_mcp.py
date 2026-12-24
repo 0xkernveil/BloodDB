@@ -357,6 +357,15 @@ class Workflows(StdioCase):
             self.assertEqual(self.call("get", id="doc", branch="main")["doc"], {"name": "first"})
         self.assertTrue(self.call("verify")["ok"])
 
+    def test_search_rejects_nul_before_dispatch(self):
+        error = self.call("search", text="a\x00b", error="ERR_INVALID_ARG")
+        self.assertEqual(error, {"code": "ERR_INVALID_ARG",
+                                 "message": "arguments.text: invalid string or length"})
+        # Text values travel on stdin and may still contain NUL.
+        self.call("put", id="x", text="a\x00b")
+        self.assertEqual(self.call("get", id="x")["text"], "a\x00b")
+        self.assertEqual(self.call("search", text="a\nb")["hits"][0]["id"], "x")
+
     def test_search_bm25_and_rrf(self):
         import math
         self.call("put", id="p/a", text="err_corrupt")
@@ -370,18 +379,18 @@ class Workflows(StdioCase):
             self.assertEqual([x["id"] for x in hits], ["p/a", "p/b"])
             self.assertAlmostEqual(hits[0]["text_score"], math.log(4/3))
             self.assertEqual(hits[0]["vector_score"], 0)
-            self.assertEqual(hits[0]["score"], 1/61 + 1/62)
+            self.assertEqual(hits[0]["score"], (61 + 62) / (61 * 62))
             self.assertIsNone(hits[1]["text_rank"])
 
     def test_atomic_memory_and_error_rollback(self):
         edge = {"from": "a", "relation": "links", "to": "b"}
-        edits = [{"op": "put", "id": "a", "text": "📎\nПример"},
+        edits = [{"op": "put", "id": "a", "text": "📎\nExample🌍"},
                  {"op": "vector", "id": "a", "vector": [1, 0]},
                  {"op": "edge", **edge, "doc": {"weight": 4}},
                  {"op": "put", "id": "b", "base64": "AP8="}]
         self.assertEqual(len(self.call("batch_atomic", edits=edits, if_head=0)["rows"]), 4)
         self.assertEqual(self.call("verify")["transactions"], 1)
-        self.assertEqual(self.call("get", id="a")["text"], "📎\nПример")
+        self.assertEqual(self.call("get", id="a")["text"], "📎\nExample🌍")
         self.assertEqual(self.call("get", id="b")["base64"], "AP8=")
         self.call("snapshot_create", name="base")
         self.call("branch_create", name="memory")

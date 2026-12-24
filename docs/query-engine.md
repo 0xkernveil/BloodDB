@@ -1,6 +1,6 @@
 # BloodDB queries
 
-## v0.6.0-dev on format 2
+## v0.6.0 on format 2
 
 - `get DB ID` resolves the current key through a bounded overlay and the primary tree. `--rev N` and `history DB ID` additionally follow decreasing offsets in the selected history.
 - `scan DB [--prefix X] [--keys]` descends to the matching key range and merges pending heads. Deleted values are omitted. `--keys` returns ID, revision and type. Row data is still read and checked. Prefixes and sort order use UTF-8 bytes with no case folding or Unicode normalization.
@@ -21,7 +21,7 @@ Select at most one of `--branch B`, `--snapshot S`, `--commit N` or `--at R`. Th
 2. Keep runs of ASCII letters, digits, underscore and non-ASCII UTF-8 bytes. Fold ASCII A–Z only. There is no Unicode normalization, language segmentation or stemming. `ERR_CORRUPT` stays one token and `CVE-2026-1234` yields `cve`, `2026`, `1234`. A query must have 1–256 distinct tokens. Multiple terms match as OR. Repetitions in the query count once.
 3. For each matching term, compute `ln(1 + (N - df + 0.5)/(df + 0.5)) × tf × 2.2 / (tf + 1.2 × (0.25 + 0.75 × dl/avgdl))`. Here N counts documents, df counts documents containing that term, tf counts its occurrences in this document, dl counts all its tokens and avgdl is the corpus mean. BM25 uses k1 = 1.2 and b = 0.75. Sum contributions in ascending order to keep permutations of the query equivalent.
 4. With `--vector`, require memory and rank all live embeddings of matching dimension by [exact SIMD cosine](memory.md), including negative scores. Supply a JSON array, or use `--vector --stdin` for JSON or `--vector --f32le` for packed bytes. Fuse the union of both rankings by logical ID. Each present, one-based rank contributes `1/(60 + rank)`. Vectors are independent records, so a deleted document can still have a vector hit.
-5. Sort descending by score, breaking every tie by ascending UTF-8 ID. Apply `--limit` last (1–1,024, default 10). Each entry in `hits` contains `id`, `score` (BM25 alone or fused RRF), `text_score`, `vector_score`, `text_rank` and `vector_rank`. A missing channel has null score and rank.
+5. Sort descending by score, breaking every tie by ascending UTF-8 ID. Compare RRF sums as exact fractions, including single-channel hits. For example, ranks (12, 28) and (6, 39) both yield 5/198, so the smaller ID wins even at the cutoff. Only the returned RRF score uses floating point. Apply `--limit` last (1–1,024, default 10). Each entry in `hits` contains `id`, `score` (BM25 alone or fused RRF), `text_score`, `vector_score`, `text_rank` and `vector_rank`. A missing channel has null score and rank.
 
 [Search](../src/search.blood) scans matching rows on demand, retaining key offsets, matching term counts and candidate ranks in memory. A small limit bounds output only. No tokenizer data, new required features or indexes are written. Use the existing vector-only command when a bounded top-K heap is preferable.
 
