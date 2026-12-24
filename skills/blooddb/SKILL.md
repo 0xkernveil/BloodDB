@@ -7,7 +7,7 @@ description: Use BloodDB (.bdb) through its CLI or embedded Python client for lo
 
 Use one local file for related state that needs history. Give parallel agents separate writable branches and serialize file access. Branches isolate edits within the database. They provide no access control and cannot undo changes to external files or services.
 
-**v0.4.1 experimental** · Tested on macOS arm64 with pre-alpha Blood 0.0.19. In a checkout, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
+**v0.4.1 experimental** · Tested on macOS arm64 and Linux x86-64 with pre-alpha Blood 0.0.19. In a checkout, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
 
 ## Before touching data
 

@@ -20,7 +20,7 @@
 Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1 GiB database, fork an isolated **writable branch** for an AI agent, inspect a field-level **diff**, run a guarded **3-way merge**, and query **exact SIMD vector embeddings and knowledge-graph edges** across any branch or point in history — all inside one `.bdb` file with zero servers, zero daemons, and zero hidden engines.
 
 > [!NOTE]
-> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.19`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Tested on Apple Silicon (macOS arm64 / APFS).
+> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.19`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Tested on Apple Silicon (macOS arm64 / APFS) and Linux x86-64.
 
 ---
 
@@ -60,7 +60,7 @@ Every number below is measured on an Apple M4 (16 GiB RAM, macOS arm64, APFS) wi
 | **Snapshot on 1 GiB DB** | **4.5 KiB** overhead | O(1) reference pin — zero row copies |
 | **Versioned history stream** *(100k edits)* | **248k rows/s** *(v0.1 append)* / **0.88 s** *(v0.4.1 durable 10k-row batches)* | Beats Python SQLite JSONB (`1.17 s` buffered) & matches C SQLite (`0.43 s`) with built-in full history |
 | **Compaction** *(100k single-row commits)* | **192 MiB → 89 MiB** *(full history)* / **18 MiB** *(`--keep-last 10000`)* | Rebuilds packed 4 KiB CoW pages cleanly in `1.3–2.1 s` |
-| **External runtime dependencies** | **0** *(only `libSystem`)* | Single native binary — no JVM, Node, .NET, Python, or daemon |
+| **External runtime dependencies** | **0** *(`libSystem` on macOS, `libc` on Linux)* | Single native binary — no JVM, Node, .NET, Python, or daemon |
 
 ---
 
@@ -96,7 +96,7 @@ ln -s "$(pwd)/skills/blooddb" ~/.agents/skills/blooddb
 
 ## Quick Start
 
-Requires macOS arm64 (Apple Silicon) with Xcode Command Line Tools and Python 3.
+Requires macOS arm64 (Apple Silicon) with Xcode Command Line Tools and Python 3, or Linux x86-64 with Python 3, make, curl, clang 16+ and glibc 2.27+. WASM also needs lld (`wasm-ld`) and Node. `LLVM_PREFIX` defaults to `/opt/homebrew/opt/llvm@22` on macOS and `/usr` elsewhere; `BLOOD_WASM_LD` overrides `wasm-ld`, otherwise it is found on `PATH`.
 
 ```sh
 git clone https://github.com/0xkernveil/BloodDB.git
@@ -162,8 +162,8 @@ JSONL
 
 | Target | Build Command | Output |
 | :--- | :--- | :--- |
-| **Native CLI** | `make build` | Standalone `./build/blooddb` linked only to `libSystem` |
-| **C & Python** | `make bindings` | C header, `libblooddb.a` / `.dylib`, zero-subprocess [Python client](bindings/python/blooddb.py) |
+| **Native CLI** | `make build` | Standalone `./build/blooddb` linked only to `libSystem` on macOS, only to `libc` on Linux |
+| **C & Python** | `make bindings` | `build/blooddb.h`, `libblooddb.a` / `.dylib` (macOS) / `.so` (Linux), zero-subprocess [Python client](bindings/python/blooddb.py) |
 | **Browser / Node WASM** | `make wasm` | `build/blooddb.wasm` + self-contained offline `build/playground.html` |
 
 ---
@@ -172,7 +172,7 @@ JSONL
 
 We publish limits upfront so you never hit surprises:
 
-- **Pre-alpha compiler:** Built on Blood `0.0.19`. Tested on macOS arm64 (APFS); Linux/Windows builds are not yet verified.
+- **Pre-alpha compiler:** Built on Blood `0.0.19`. Tested on macOS arm64 (APFS) and Linux x86-64; Linux arm64 and Windows builds are not yet verified.
 - **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.

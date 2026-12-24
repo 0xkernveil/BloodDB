@@ -1,4 +1,4 @@
-# Embedding BloodDB on macOS and the web
+# Embedding BloodDB on macOS, Linux and the web
 
 Both targets are built by [the binding script](../scripts/build-bindings.sh) from the same Blood storage and command sources as the native executable. They call the engine in-process. Each operation opens and closes one database, so batch small operations together. These interfaces are experimental.
 
@@ -9,7 +9,7 @@ make test-bindings
 cc -std=c11 -Ibuild tests/embedded.c build/libblooddb.a -o build/client
 ```
 
-`make bindings` produces `build/blooddb.h`, `build/libblooddb.a` and `build/libblooddb.dylib`. The [C example](../tests/embedded.c) shows thread registration, error checking, snapshots, merge and binary data. The test links it both ways and independently opens its outputs with the CLI.
+`make bindings` produces `build/blooddb.h`, `build/libblooddb.a` and a shared library: `build/libblooddb.dylib` on macOS and `build/libblooddb.so` on Linux. The [C example](../tests/embedded.c) shows thread registration, error checking, snapshots, merge and binary data. The test links it both ways and independently opens its outputs with the CLI.
 
 - Include the generated header. Register each calling thread with `blood_thread_enter()`, check the return value, and call `blood_thread_leave()` when done. After every call check `blood_last_trap_code()` before interpreting the result.
 - `blooddb_exec` takes UTF-8 bytes for a JSON array of command arguments such as `["get","example.bdb","a","--raw"]`, an input byte slice for stdin, a `uint32_t` buffered flag (0 for Stable, 1 for buffered), and a caller-owned output byte slice. Use valid, non-overlapping buffers as the header specifies. Lengths exclude terminators. Avoid untrusted arguments, which can select native filesystem paths.
@@ -37,7 +37,7 @@ PY
 
 ## WebAssembly
 
-`make wasm` uses Blood 0.0.19 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. Set `LLVM_PREFIX` and `BLOOD_WASM_LD` for other installations. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).
+`make wasm` uses Blood 0.0.19 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. On Linux, install clang 16+ and lld. `LLVM_PREFIX` defaults to `/opt/homebrew/opt/llvm@22` on macOS and `/usr` elsewhere. `BLOOD_WASM_LD` overrides wasm-ld; otherwise it is found on `PATH`. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).
 
 ```js
 import {readFile} from "node:fs/promises";
