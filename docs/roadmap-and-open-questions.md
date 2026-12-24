@@ -1,6 +1,6 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.4.1 experimental** · Public experimental release (macOS arm64, Linux x86-64) · 2026-12-23
+**v0.5.0 experimental** · 2026-12-24 · Tested on macOS arm64 and Linux x86-64 ([PR #1 scope](validation.md)). Linux arm64 [native CI](platforms.md) is pending.
 
 ---
 
@@ -34,7 +34,11 @@
 
 ### G4: Public experimental release published on GitHub
 
-[BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The tested hosts are macOS arm64 and Linux x86-64. Files are plaintext and writers share one exclusive lock.
+[BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The original public release was tested on macOS arm64.
+
+### v0.5.0 · Agent tools and Linux support
+
+The [MCP server](../mcp/README.md), [Node.js SDK](../bindings/node/README.md) and [offline playground](embedding.md#offline-playground) use the existing storage format. PR #1 added Linux x86-64 support. The [platform matrix](platforms.md) tracks native tests and compiler pins. Open checks include hosted CI, browser layouts and end-to-end sessions in the four documented agent applications.
 
 ---
 

@@ -1,6 +1,6 @@
 namespace blooddb
 
-priv const HELP: str = "BloodDB 0.4.1 experimental • local versioned storage
+priv const HELP: str = "BloodDB 0.5.0 experimental • local versioned storage
 Usage: blooddb [--durability durable|buffered] COMMAND DB [arguments]
 
   init [--format v2|v0] [--memory]
@@ -165,7 +165,7 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random }
         args.push(move text)
     }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { out(HELP)?; return }
-    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.4.1-experimental")?; return }
+    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.5.0-experimental")?; return }
     if args.len() >= 2 && args[0] == "--durability" {
         if args[1] != "durable" && args[1] != "buffered" { fail err("ERR_INVALID_ARG") }
         command(args.view_of()[2..args.len()], args[1] == "durable")?

@@ -1,10 +1,10 @@
 # Contributing to BloodDB
 
-BloodDB v0.4.1 is experimental and [MIT licensed](LICENSE). Use synthetic data in issues, tests and benchmarks. Follow the [security policy](SECURITY.md) for suspected vulnerabilities.
+BloodDB v0.5.0 is experimental and [MIT licensed](LICENSE). Use synthetic data in issues, tests and benchmarks. Follow the [security policy](SECURITY.md) for suspected vulnerabilities.
 
 ## Build and test
 
-The tested host is macOS arm64 with the Xcode Command Line Tools and Python 3. See [platform prerequisites](docs/platforms.md) for the Linux x86_64 and ARM64 test targets. From the repository root, review [the bootstrap script](scripts/bootstrap.sh), then run
+Tested hosts include macOS arm64 and Linux x86-64 (PR #1). See [platform prerequisites](docs/platforms.md) for the native and WASM toolchains and the Linux arm64 CI target. From the repository root, review [the bootstrap script](scripts/bootstrap.sh), then run
 
 ```sh
 make bootstrap
@@ -15,8 +15,8 @@ make test
 Bootstrap checks pinned SHA-256 digests and installs the pre-alpha Blood 0.0.19 compiler under `build/toolchain`. The test target runs check, lint, a native build, native tests, Python discovery and differential CLI checks.
 
 - Run `make test-all` for the above plus C and Python bindings, both MCP backends, WebAssembly, the Node SDK and indexed history. Use `make test-mcp`, `make test-wasm` or `make test-node` for individual targets. The [embedding guide](docs/embedding.md) covers Node 22, LLVM 22 and LLD 22. Browser testing via `make test-playground` is separate.
-- When changing the SDK declarations, run `tsc --strict --noEmit --module NodeNext --target ES2022 tests/node_sdk.types.mts` with TypeScript 5.9.3 or compatible.
-- Run `make sanitize` for the Python suite against ASan and UBSan builds. Set `LLVM_PREFIX` to your LLVM 22 installation for ASan if needed. Blood 0.0.19 limits UBSan coverage to C and Objective-C sources.
+- Run `make test-node-types` with TypeScript 6.0.3 to check the SDK declarations against ES2022 without DOM types.
+- Run `make sanitize` for the Python suite against ASan and UBSan builds. `LLVM_PREFIX` defaults to `/opt/homebrew/opt/llvm@22` on macOS and `/usr` elsewhere. Override it for other LLVM installations. Blood 0.0.19 limits UBSan coverage to C and Objective-C sources.
 - Report the exact host, toolchain, commands and any skipped or failing checks. See [recorded validation](docs/validation.md) for scope and limitations.
 
 ## Submit a focused change

@@ -1,8 +1,31 @@
 # BloodDB verification record
 
-For the v0.5 development branch, see the [draft checks](release-notes-v0.5.0-draft.md) and [platform matrix](platforms.md).
+## v0.5.0 experimental · 2026-12-24
 
-## Linux x86-64 · 2026-12-24
+### Integrated release on macOS arm64
+
+The integration run used synthetic data on macOS 26.6.2 arm64, APFS, with Blood `0.0.19 (#54f5e63e, store vintage #c0ae8ad1)`, Python 3.14.5 and Node 22.22.3. The CLI reported `blooddb 0.5.0-experimental`. See the [changelog](../CHANGELOG.md) for user-facing changes.
+
+| Check | Observed result |
+| --- | --- |
+| `make test-all` | Blood check passed with zero lint findings. All 17 native and 96 Python tests passed. Three differential runs of 1,000 operations each passed with seeds 13, 42 and 129. Indexed history reached 25,583 revisions and 5,935 live keys. |
+| Native bindings | C clients ran with static and shared libraries. Python ctypes passed with eight independent files and 20 rounds of eight competing writers. |
+| `python3 -m unittest tests/test_mcp.py` | 21 passed, including both backends, lossless numbers, stale heads, rollback, lost responses after commit and negotiation away from MCP 2025-03-26. |
+| `node --test tests/node_sdk.test.mjs` | 14 passed, including a source write between diff and preview on both CLI and WASM. |
+| `make test-node-types` | TypeScript 6.0.3 passed strict NodeNext checks using only the ES2022 library. |
+| WASM and playground | Native interchange, 500 lookups and six Node checks passed with the real WASM module and simulated controls. A separate `make wasm` regenerated identical `build/playground.html` and `site/index.html` files (1,168,404 bytes each). |
+
+### Earlier v0.5.0 development checks
+
+These checks predate the final merge. The counts describe the suites available at the time.
+
+- Bootstrap and the full suite passed from a clean Git archive. The initial run covered 90 Python tests including 15 MCP tests, 12 Node SDK tests and TypeScript 5.9.3. Both ASan and UBSan CLI builds passed those 90 Python tests. The native MCP library was built separately. Blood 0.0.19 limits UBSan instrumentation to C and Objective-C sources.
+- After review, all 21 MCP tests passed on Python 3.9.6 and 3.14.5. The [official TypeScript MCP clients](https://github.com/modelcontextprotocol/typescript-sdk) passed separate interoperability checks with `@modelcontextprotocol/sdk` 1.32.3 and `@modelcontextprotocol/client` 2.6.0 in default, automatic and pinned 2026-07-28 modes. Strict Ajv compiled all 19 input schemas. The four [documented launch commands](../mcp/README.md) completed a handshake and listed tools.
+- Both Linux compiler archives matched the published sums. CLI, shared and static libraries and C clients cross-linked for x86-64 and arm64 ELF. Both workflow files passed `actionlint` 1.7.12. See the [platform matrix](platforms.md).
+
+Hosted CI results for the integrated tree are pending. Browser checks of both themes and mobile layouts, tests inside OpenCode, Claude Code, Codex and Cursor, and Pages deployment remain open. The browser results below apply to earlier code. No physical power-loss test was performed.
+
+### Linux x86-64 · 2026-12-24
 
 [SemihMutlu07](https://github.com/SemihMutlu07) verified [PR #1](https://github.com/0xkernveil/BloodDB/pull/1) at `90af11b` on Arch / Omarchy Linux x86-64. These results cover the PR before the MCP, Node SDK and new playground changes.
 

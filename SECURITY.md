@@ -6,7 +6,7 @@ Include the affected version or commit, operating system, architecture, interfac
 
 ## What BloodDB protects
 
-BloodDB v0.4.1 is experimental. It checks input, record integrity and publication state. Report unexpected data loss, acceptance of invalid committed data, memory safety failures or unintended filesystem access.
+BloodDB v0.5.0 is experimental. It checks input, record integrity and publication state. Report unexpected data loss, acceptance of invalid committed data, memory safety failures or unintended filesystem access.
 
 - Local databases, saved browser images, vectors and backups contain **plaintext**. Keep them in trusted directories. Never store credentials. Deletion retains history.
 - Checksums detect accidental damage. They cannot authenticate a file. Only pass trusted paths and commands to native bindings.

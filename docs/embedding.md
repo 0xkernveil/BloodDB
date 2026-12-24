@@ -1,4 +1,4 @@
-# Embedding BloodDB
+# Embedding BloodDB on macOS, Linux and the web
 
 Both targets are built by [the binding script](../scripts/build-bindings.sh) from the same Blood storage and command sources as the native executable. They call the engine in-process. Each operation opens and closes one database, so batch small operations together. These interfaces are experimental.
 
@@ -80,7 +80,7 @@ make test-playground
 
 [The check](../tests/playground.mjs) exercises the real embedded module, navigation, editing, read-only snapshots, branches, history, diff, HTML escaping, reset, download, independent native verification and reopen. It fails on page errors, non-local requests or horizontal page overflow. It writes screenshots to `build/qa/view-{1536,1366,390}.png`.
 
-The following Chrome results apply only to the **v0.4.1 editor** tested on 2026-12-23. Browser acceptance of the v0.5 layout and guides remains pending.
+The following Chrome results apply only to the **v0.4.1 editor** tested on 2026-12-23. Browser acceptance of the v0.5.0 layout and guides remains pending.
 
 | Area | Observed result |
 | --- | --- |

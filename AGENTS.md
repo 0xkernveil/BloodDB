@@ -2,7 +2,7 @@
 
 ## Project Status & Role
 BloodDB is a local, versioned store for JSON, text and bytes implemented in **Blood** (`anomalyco/blood`).
-The [public v0.4.1 experimental release](https://github.com/0xkernveil/BloodDB) is available under the [MIT license](LICENSE). The tested hosts are macOS arm64 and Linux x86-64 with the pre-alpha Blood 0.0.19 compiler. Files are plaintext, writes use a single exclusive lock and physical power-loss durability is unverified. [Format 2](docs/format-v2.md) supports branches, snapshots, merge and optional versioned memory. Format 1 remains supported. Stage B is recorded in [the capability audit](research/blood-capabilities.md). Both G1 decisions were GO WITH LIMITATIONS on Blood 0.0.19. See the [roadmap](docs/roadmap-and-open-questions.md) for subsequent gates.
+**v0.5.0 experimental** is [MIT licensed](LICENSE) and uses pre-alpha Blood 0.0.19. Tested on macOS arm64 and Linux x86-64 (PR #1 scope). Check the [platform matrix](docs/platforms.md) for Linux arm64 pins and pending native results. Files are plaintext, writes use a single exclusive lock and physical power-loss durability is unverified. [Format 2](docs/format-v2.md) supports branches, snapshots, merge and optional versioned memory. Format 1 remains supported. Stage B is recorded in [the capability audit](research/blood-capabilities.md). Both G1 decisions were GO WITH LIMITATIONS on Blood 0.0.19. See the [roadmap](docs/roadmap-and-open-questions.md) for subsequent gates.
 
 ## Non-Negotiable Engineering Rules
 
@@ -25,7 +25,7 @@ The [public v0.4.1 experimental release](https://github.com/0xkernveil/BloodDB) 
    - `storage` layer: append-only file I/O, bounds checks, sync policy, torn-tail detection, and recovery.
    - `index` layer: persistent/derived index state, always rebuildable from a verified log.
    - `api` layer: document, branch, snapshot, merge, and memory semantics, independent of CLI formatting.
-   - `cli` / `adapters`: argv parsing, JSONL streaming import/export, C ABI / Python / WASM bridges, JSON stdout, structured stderr, stable exit codes.
+   - `cli` / `adapters`: argv parsing, JSONL streaming import/export, C ABI / Python / WASM bridges, MCP and Node.js clients, JSON stdout, structured stderr, stable exit codes.
 
 5. **Security & Supply Chain Hygiene**
    - Never run unverified binaries or pipe remote shell installers blindly without inspecting source, origin, and checksums.

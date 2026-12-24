@@ -1,6 +1,6 @@
 # BloodDB product specification
 
-**v0.4.1 experimental** · Public experimental release (macOS arm64, Linux x86-64) · 2026-12-23
+**v0.5.0 experimental** · 2026-12-24 · Tested on macOS arm64 and Linux x86-64 ([PR #1 scope](validation.md)). Linux arm64 [native CI](platforms.md) is pending.
 
 BloodDB helps an application review and undo changes to local data. A developer can keep a known-good snapshot, let a script or agent edit a branch, inspect the difference and accept selected changes. The same operations work for JSON documents, prompt text, binary values, embeddings and directed links. All history lives in a single database file.
 
@@ -13,7 +13,7 @@ BloodDB helps an application review and undo changes to local data. A developer 
 | Test or fixture author | Pin a baseline and compare alternate runs without copying every row | [Branches](branches.md) |
 | Embedded application author | Integrate the engine via a C header, Python library or JavaScript volume | [Embedding](embedding.md) |
 
-Use the CLI from any language that can run a process and consume JSONL. The native adapter exposes a C ABI on macOS and Linux and a Python wrapper. The JavaScript adapter executes WebAssembly with one volatile file. The storage and query implementation is Blood.
+Use the CLI from any language that can run a process and consume JSONL. The native adapter exposes a C ABI on macOS and Linux and a Python wrapper. The JavaScript adapter executes WebAssembly with one volatile file. The [Node.js SDK](../bindings/node/README.md) exposes both CLI and WASM clients. The [MCP server](../mcp/README.md) gives agents scoped access over stdio. Blood implements storage and queries.
 
 ## Current boundaries
 
