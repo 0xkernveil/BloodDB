@@ -1,6 +1,6 @@
 namespace blooddb
 
-priv const HELP: str = "BloodDB 0.5.0 experimental • local versioned storage
+priv const HELP: str = "BloodDB 0.5.1 experimental • local versioned storage
 Usage: blooddb [--durability durable|buffered] COMMAND DB [arguments]
 
   init [--format v2|v0] [--memory]
@@ -24,13 +24,15 @@ Usage: blooddb [--durability durable|buffered] COMMAND DB [arguments]
   edge list ID [--relation REL] [--incoming]
   index create --field FIELD | find --field FIELD --eq JSON_SCALAR
   verify | dump --output ARCHIVE | load ARCHIVE
-  recover --output NEW_DB | repair [--backup PATH]
+  recover --output NEW_DB [--fallback-slot] | repair [--backup PATH]
 
 Use init DB --memory for vectors and edges. --f32le reads binary stdin.
 Reads also accept --commit N. Write to a named branch with --branch NAME.
 Add --if-head N to require a specific commit before a write.
 All commands take DB immediately after the verb. Default durable uses Stable
-sync. Buffered skips sync. Back up important files separately."
+sync. A power cut after a --durability buffered write can make the entire
+file unreadable. Use a snapshot copy or a separate file for buffered work.
+recover --fallback-slot may discard published commits to salvage an older root."
 
 priv fn parse_rev(s: str) -> u64 fails { Error } {
     for i in 0..s.len() {
@@ -95,7 +97,11 @@ priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.
         load_file(db, a[2], std.crypto.SipKey.random()?, durable)?
         return
     }
-    if (op == "recover" || op == "dump") && (a.len != 4 || a[2] != "--output" || a[3].is_empty()) {
+    let fallback = op == "recover" && a.len == 5 && (a[2] == "--fallback-slot" || a[4] == "--fallback-slot")
+    let output_opt: u64 = if fallback && a[2] == "--fallback-slot" { 3 } else { 2 }
+    if (op == "recover" || op == "dump") &&
+        ((!fallback && a.len != 4) || a[output_opt] != "--output" || a[output_opt + 1].is_empty() ||
+         (op == "recover" && a[output_opt + 1] == "--fallback-slot")) {
         fail err("ERR_INVALID_ARG")
     }
     if op == "verify" && a.len != 2 { fail err("ERR_INVALID_ARG") }
@@ -113,6 +119,9 @@ priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.
     let fd = std.sys.Fs.open(db, if write { .ReadWriteNoFollow } else { .ReadNonBlockNoFollow })?
     defer std.sys.Fs.close(move fd)?
     let size = lock_file(fd, write)?
+    // Repair can replace the pathname after open and before the lock.
+    let held = std.sys.Fs.stat_fd(fd)?.file_id()
+    if held.is_some() && held != std.sys.Fs.stat(db)?.file_id() { fail err("ERR_IO") }
     if size < FILE_HEADER { fail err("ERR_CORRUPT") }
     let header = std.bytes.Bytes.new()
     exact(fd, 0, FILE_HEADER, mut header)?
@@ -121,8 +130,8 @@ priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.
     if std.bytes.load_u16_le(header, 8) == 2 {
         let _ = header_tag(header)?
         if op == "verify" { report_verify(fd, size, seed)?; return }
-        if op == "recover" { recover2(fd, size, seed, durable, a[3], "")?; return }
-        if op == "repair" { recover2(fd, size, seed, true, db, backup)?; return }
+        if op == "recover" { recover2(fd, size, seed, durable, a[output_opt + 1], "", fallback)?; return }
+        if op == "repair" { recover2(fd, size, seed, true, db, backup, false)?; return }
         let store = open2(fd, size, seed, durable, false)?
         if op == "compact" { compact_file(fd, store, a, std.sys.Random.bytes(16)?)?; return }
         execute2(fd, mut store, a)?
@@ -165,7 +174,7 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random }
         args.push(move text)
     }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { out(HELP)?; return }
-    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.5.0-experimental")?; return }
+    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.5.1-experimental")?; return }
     if args.len() >= 2 && args[0] == "--durability" {
         if args[1] != "durable" && args[1] != "buffered" { fail err("ERR_INVALID_ARG") }
         command(args.view_of()[2..args.len()], args[1] == "durable")?

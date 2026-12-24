@@ -45,7 +45,10 @@ priv fn initialize2(path: str, uuid: [u8], durable: bool, memory: bool) needs { 
     }
 }
 
-priv fn choose_slot(b: [u8], strict: bool) -> Slot fails { Error } {
+@derive(Copy)
+priv enum SlotMode { Open, Verify, Recover }
+
+priv fn choose_slot(b: [u8], mode: SlotMode) -> Slot fails { Error } {
     if b.len < START { fail err("ERR_CORRUPT") }
     let file_tag = header_tag(b)?
     let a = parse_slot(b[PAGE..PAGE + 64], file_tag, 0)
@@ -54,11 +57,15 @@ priv fn choose_slot(b: [u8], strict: bool) -> Slot fails { Error } {
         if c is .Some(y) {
             let recent = if x.gen > y.gen { x } else { y }
             let old = if x.gen > y.gen { y } else { x }
-            if recent.gen > 0 && (recent.gen - 1 != old.gen || old.end >= recent.end) { fail err("ERR_CORRUPT") }
+            // Only full recovery replay can validate the chain across a missing publication.
+            if mode is .Recover { return recent }
+            if recent.gen > 0 && (recent.gen - 1 != old.gen || old.end >= recent.end) {
+                fail Error { code: "ERR_CORRUPT", details: ",\"hint\":\"Use recover with a new output file\"" }
+            }
             return recent
         }
-        if !strict { return x }
-    } else if c is .Some(y) && !strict { return y }
+        if !(mode is .Verify) { return x }
+    } else if c is .Some(y) && !(mode is .Verify) { return y }
     fail err("ERR_CORRUPT")
 }
 
@@ -163,7 +170,7 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
     if size < START { fail err("ERR_CORRUPT") }
     let b = std.bytes.Bytes.new()
     exact(fd, 0, START, mut b)?
-    let slot = choose_slot(b, false)?
+    let slot = choose_slot(b, .Open)?
     if slot.end > size { fail err("ERR_CORRUPT") }
     if slot.end < size && !recovery { fail err("ERR_TORN_TAIL") }
     let db = empty_db(seed, durable, slot.file_tag)

@@ -34,7 +34,15 @@ priv fn replace_after_backup(src: std.os.Fd, size: u64, tmp: str, fd: std.os.Fd,
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent_of(path)))?
 }
 
-priv fn recover2(src: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, path: str, backup: str)
+priv fn rebuild_root(src: std.os.Fd, fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, fallback: bool)
+    -> (Replay, u64) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let r = replay_file(src, fd, size, seed, true, true, src, false, fallback)?
+    let db = open2(fd, r.slot.end, seed, false, false)?
+    (move r, db.current.latest)
+}
+
+priv fn recover2(src: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, path: str, backup: str,
+    allow_fallback: bool)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let repair = !backup.is_empty()
     let tmp = temporary(path)?
@@ -43,21 +51,27 @@ priv fn recover2(src: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bo
     errdefer { if owned { discard_temp(tmp) } }
     defer std.sys.Fs.close(move fd)?
     std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
-    let r = replay_file(src, fd, size, seed, true, true, src, false)?
-    let db = open2(fd, r.slot.end, seed, false, false)?
+    let (r, latest) = rebuild_root(src, fd, size, seed, false) catch {
+        Error { code, .. } if allow_fallback && !repair && code == "ERR_CORRUPT" => {
+            std.sys.Fs.truncate(fd, 0)?
+            rebuild_root(src, fd, size, seed, true)?
+        }
+        _ => ?
+    }
     let dropped = size - r.slot.end
     if repair {
         if dropped == 0 && r.repairs == 0 {
             std.sys.Fs.remove(tmp)?
             owned = false
-            out("{\"changed\":false,\"latest_rev\":${db.current.latest}}")?
+            out("{\"changed\":false,\"latest_rev\":$latest}")?
             return
         }
         replace_after_backup(src, size, tmp, fd, path, backup, seed)?
     } else { finish_new(fd, tmp, path, durable)? }
     owned = false
     let extra = if repair { ",\"changed\":true,\"backup\":${std.json.encode(backup)}" } else { "" }
-    out("{\"output\":${std.json.encode(path)},\"recovered_rev\":${db.current.latest},\"valid_bytes\":${r.slot.end},\"dropped_trailing_bytes\":$dropped,\"rebuilt_regions\":${r.repairs}$extra}")?
+    if r.dropped_gen != 0 { extra = ",\"fallback_slot\":true,\"dropped_gen\":${r.dropped_gen},\"recovered_gen\":${r.slot.gen}" }
+    out("{\"output\":${std.json.encode(path)},\"recovered_rev\":$latest,\"valid_bytes\":${r.slot.end},\"dropped_trailing_bytes\":$dropped,\"rebuilt_regions\":${r.repairs}$extra}")?
 }
 
 priv fn repair_legacy(src: std.os.Fd, size: u64, path: str, backup: str, idx: Index)

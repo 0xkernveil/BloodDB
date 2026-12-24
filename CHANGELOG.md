@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.1] - 2026-12-24
+
+### Fixed
+
+Thanks to @drj613 and the `crip` fault-injection tool for reporting and reproducing [#2](https://github.com/0xkernveil/BloodDB/issues/2), [#3](https://github.com/0xkernveil/BloodDB/issues/3), [#4](https://github.com/0xkernveil/BloodDB/issues/4) and [#5](https://github.com/0xkernveil/BloodDB/issues/5).
+
+- **#2** — Format 2 recovery and repair discard corrupt unpublished tails, including a full 64-byte header or longer. Damage to published records or seals still stops replay.
+- **#3** — Recovery and repair can reconstruct a missing root generation after a failed sync and retry. They verify the full chain through the newest valid slot.
+- **#4** — Help and documentation warn that a power cut after a buffered write can make the whole file unreadable. Explicit `recover --fallback-slot` can salvage an older verified root into a new file and reports the discarded generation. Default recovery and repair still reject a published end beyond EOF.
+- **#5** — Readers and writers check file identity after locking. If repair replaced the path during open, the command returns `ERR_IO` before reading or writing the obsolete file.
+- Linux CI selects Clang, LLVM and LLD 20 or 19 for WASM. Clang 18 rejects the `getelementptr nuw` emitted by Blood 0.0.19.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added

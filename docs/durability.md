@@ -1,6 +1,6 @@
 # BloodDB durability and recovery
 
-## v0.5.0 on native format 2
+## v0.5.1 on native format 2
 
 A commit is a sealed group of edits. `batch --atomic` and a merge publish at most one group. Ordinary `batch` acknowledges each successful edit independently. Import can commit multiple groups. Metadata uses the same slot publication sequence. The write lock covers the complete operation.
 
@@ -8,11 +8,17 @@ A commit is a sealed group of edits. `batch --atomic` and a merge publish at mos
 2. In default durable mode request `Fs.sync(fd, .Stable)`, then publish the new root in the alternate file slot. Request Stable again before reporting success. Buffered mode skips both syncs. A successful buffered acknowledgement can be lost on a crash.
 3. On an I/O failure the writer is unusable. A failed operation or a missing reply may still have reached disk. Reopen, inspect `status`, `log` and `history`, and use the recorded heads for guarded retries.
 
+**A power cut after a `--durability buffered` write can make the entire database unreadable, including earlier durable commits.** A new root can reach disk before the data it references. Use a separate file or a consistent snapshot copy for buffered work. A named snapshot inside the same file shares its failure risk.
+
 ### Inspection and recovery
 
-Ordinary open requires both valid slots and the exact published end. It checks the referenced paths and bounded overlay. Run `verify DB` for a full replay. For suspected damage, preserve the source and try `recover DB --output NEW_DB`. The [format contract](format-v2.md#verification-transfer-and-recovery) covers complete unpublished groups, torn tails, damaged derived pages and bad committed rows. An intact, fully sealed but unacknowledged group may be present after recovery. An incomplete unpublished group contributes no rows.
+Ordinary open checks the referenced paths and bounded overlay. It requires the exact published end. When both slots are valid, their generations must be consecutive after the first publication. A failed second sync followed by a successful retry can leave a gap after restart. Recovery and repair can reconstruct the slots if the full chain through the newest valid root verifies.
 
-`repair DB [--backup PATH]` reconstructs a temporary sibling. On a change it creates an exclusive, synchronized backup first (default `DB.bak`), rechecks the source identity and size, then renames and syncs the directory. This path forces durable publication. Repair affects that pathname only. Existing backups and outputs are never overwritten. The caller must coordinate with other users of that directory. A late I/O error can leave complete output or a backup. Inspect both before retrying.
+Run `verify DB` for a full replay. For suspected damage, preserve the source and try `recover DB --output NEW_DB`. As described in the [format contract](format-v2.md#verification-transfer-and-recovery), a fully sealed but unacknowledged group may survive recovery. Recovery discards incomplete or corrupt bytes beyond the published end. A damaged published record or seal, or a published end beyond EOF, stops default recovery and repair.
+
+If you accept losing published work, run `blooddb recover DB --output NEW_DB --fallback-slot` on a preserved format 2 file. It tries normal recovery first. On corruption it can retry through the older valid slot only. The older chain must verify. I/O errors and unsupported features stop recovery. A successful rollback reports `"fallback_slot":true`, `dropped_gen` (the newest discarded generation), `recovered_gen` and `recovered_rev`. A generation gap can cost several commits. Inspect `verify NEW_DB`, `log NEW_DB` and application data before using the result. The source stays untouched. In-place repair has no fallback option.
+
+`repair DB [--backup PATH]` reconstructs a temporary sibling. On a change it creates an exclusive, synchronized backup first (default `DB.bak`), rechecks the source identity and size, then renames and syncs the directory. This path forces durable publication. Readers and writers check pathname identity after locking when the filesystem provides file IDs. A replaced or missing path fails with `ERR_IO`. Repair affects that pathname only. Existing backups and outputs are never overwritten. The caller must coordinate with other users of that directory. A late I/O error can leave complete output or a backup. Inspect both before retrying.
 
 ### Fault evidence and limits
 
@@ -24,7 +30,7 @@ Darwin Stable may fall back to `fsync` as described below. Simulation and SIGKIL
 
 ## Historical format 1 policy and original fault matrix
 
-The sections below describe the v0.1 log. F13 is covered on format 2 above. The v0.5.0 CLI also supports backed-up repair of a recognized format 1 torn suffix.
+The sections below describe the v0.1 log. F13 is covered on format 2 above. The v0.5.1 CLI also supports backed-up repair of a recognized format 1 torn suffix.
 
 **v0.1 experimental** · macOS arm64 · Blood 0.0.19
 

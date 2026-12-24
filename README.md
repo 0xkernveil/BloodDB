@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1d34?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-v0.5.0%20experimental-18181b?style=flat-square" alt="v0.5.0 experimental" />
+  <img src="https://img.shields.io/badge/version-v0.5.1%20experimental-18181b?style=flat-square" alt="v0.5.1 experimental" />
   <img src="https://img.shields.io/badge/written%20in-Blood%200.0.19-dc1d34?style=flat-square" alt="Written in Blood 0.0.19" />
   <img src="https://img.shields.io/badge/runtime-CLI%20%7C%20C%20%7C%20Python%20%7C%20WASM%20%7C%20Node%20%7C%20MCP-18181b?style=flat-square" alt="CLI C Python WASM Node MCP" />
 </p>
@@ -22,7 +22,7 @@ Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1
 > [!NOTE]
 > **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.19`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Tested on Apple Silicon (macOS arm64 / APFS).
 
-## Try BloodDB v0.5.0
+## Try BloodDB v0.5.1
 
 - **Run the [offline playground](docs/embedding.md#offline-playground).** After bootstrap, run `make wasm` and open `site/index.html`. Discard a rogue agent's changes, restore a past revision or compare vector search across branches. Each demo uses the real Blood engine and disposable data.
 - **[Connect an agent over MCP](mcp/README.md).** Copy the local stdio configuration for OpenCode, Claude Code, Codex or Cursor. Start with one private database and ask your agent to preview a merge.
@@ -104,7 +104,7 @@ ln -s "$(pwd)/skills/blooddb" ~/.agents/skills/blooddb
 
 ## Quick Start
 
-Install Python 3, Make and curl. On macOS arm64, install the Xcode Command Line Tools. On Linux x86-64, use Clang 16+ and glibc 2.27+. For WASM, install a compatible Clang and `wasm-ld`. Use Node 22 for JavaScript tests. See [platform prerequisites](docs/platforms.md) for CPU requirements, LLVM paths and Linux arm64 setup.
+Install Python 3, Make and curl. On macOS arm64, install the Xcode Command Line Tools. Linux native CLI builds require Clang 16+ and glibc 2.27+. Linux WASM builds require Clang and LLD 19+ with `wasm-ld`. Use Node 22 for JavaScript tests. See [platform prerequisites](docs/platforms.md) for CPU requirements, LLVM paths and Linux arm64 setup.
 
 ```sh
 git clone https://github.com/0xkernveil/BloodDB.git
@@ -182,7 +182,7 @@ JSONL
 
 We publish limits upfront so you never hit surprises:
 
-- **Platforms:** Blood `0.0.19` is pre-alpha. The full v0.5.0 suite ran on macOS arm64. [Linux x86-64 testing](docs/validation.md) covered PR #1 before the new integrations. Linux arm64 has a pinned compiler, ELF cross-link checks and a CI job. Native arm64 Linux results are pending. Windows is unverified.
+- **Platforms:** Blood `0.0.19` is pre-alpha. The full v0.5.1 suite ran on macOS arm64. The [platform matrix](docs/platforms.md) covers earlier Linux tests. Hosted v0.5.1 checks on Linux x86-64 and arm64 are pending. Windows is unverified.
 - **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.

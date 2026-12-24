@@ -7,7 +7,7 @@ description: Use BloodDB (.bdb) through MCP tools, the CLI, Python or the Node.j
 
 Use one local file for related state that needs history. Give parallel agents separate writable branches and serialize file access. Branches isolate edits within the database. They provide no access control and cannot undo changes to external files or services.
 
-**v0.5.0 experimental** · Tested on macOS arm64 and Linux x86-64 (PR #1 scope) with pre-alpha Blood 0.0.19. See [platform evidence](../../docs/platforms.md) for Linux arm64 and CI coverage. For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
+**v0.5.1 experimental** · Tested on macOS arm64 with pre-alpha Blood 0.0.19. See [platform evidence](../../docs/platforms.md) for Linux x86-64 and arm64 CI coverage. For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
 
 ## Before touching data
 
@@ -127,7 +127,7 @@ Snapshots are read-only. Direct subsequent work to `--branch rollback`. Only use
 
 ## Command reference
 
-Prefix each command with `blooddb [--durability durable|buffered]`. Default durable uses Stable sync. Buffered skips sync. Brackets mean optional arguments, pipes denote alternatives. In the syntax below, expand these placeholders only where shown.
+Prefix each command with `blooddb [--durability durable|buffered]`. Default durable uses Stable sync. Buffered skips sync. A power cut can make the whole file unreadable. Use a separate copy for buffered work. Brackets mean optional arguments, pipes denote alternatives. In the syntax below, expand these placeholders only where shown.
 
 - `VIEW` = one of `--branch NAME`, `--snapshot NAME`, `--commit N`. Commit 0 is the empty view.
 - `WRITE` = `[--branch NAME] [--if-head N]`. The guard is checked once per invocation under lock.
@@ -226,13 +226,13 @@ compact DB --output NEW_DB [--keep-last N | --memory]
 dump DB --output ARCHIVE
 load NEW_DB ARCHIVE
 verify DB
-recover DB --output NEW_DB
+recover DB --output NEW_DB [--fallback-slot]
 repair DB [--backup PATH]
 ```
 
 - Use unused output paths. Compaction creates a new UUID and can reassign commit IDs. Re-read all guards. Use dump/load for lossless exact-ID transfer of format 2 or to migrate format 1 before enabling memory. Memory conversion rejects existing reserved keys even in deleted history.
 - Only request `--keep-last N` for intentional retention changes. Trimming keeps a global revision window plus anchors and fails with `ERR_PINNED` if other branches or snapshots remain. Never drop pins automatically. Check `retained_from`. Compaction leaves the source and backups intact and cannot securely erase data.
-- Normal reads check only accessed paths. Verify performs full replay. On damage, preserve the original, recover to a fresh file, then verify and inspect the result. Unpublished work may be absent. Use repair only with authorization for in-place replacement. A changed file gets an exclusive backup (default `DB.bak`).
+- Normal reads check only accessed paths. Verify performs full replay. On damage, preserve the original, recover to a fresh file, then verify and inspect the result. Unpublished work may be absent. Use format 2 `--fallback-slot` only with explicit authorization to discard published work. Report `dropped_gen` and `recovered_gen` if rollback occurred. Use repair only with authorization for in-place replacement. A changed file gets an exclusive backup (default `DB.bak`).
 
 **Exit codes** · 0 success, 1 I/O or internal failure, 2 invalid input or limits, 3 missing or pruned data or unavailable index, 4 corruption or unsupported format, 5 conflict, ambiguous base, stale head or pinned history. Read standalone JSON errors on stderr. Check stream completion even when stdout contains rows.
 

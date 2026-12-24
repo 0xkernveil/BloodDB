@@ -1,0 +1,127 @@
+namespace blooddb
+
+priv fn expect_command_error(args: [str], expected: str)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let rejected = try { command(args, true)?; false } catch {
+        Error { code, .. } => code == expected
+        _ => ?
+    }
+    assert rejected
+}
+
+priv fn check_reconstruction(original: Vec<u8>)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
+    let damaged = std.sys.Fs.read("/db")?
+    command(["recover", "/db", "--output", "/copy"], true)?
+    assert std.sys.Fs.read("/copy")? == original
+    assert std.sys.Fs.read("/db")? == damaged
+    // SimFs returns the same temp seed for every path.
+    std.sys.Fs.make_dir_all("/backup")?
+    command(["repair", "/db", "--backup", "/backup/db"], true)?
+    assert std.sys.Fs.read("/db")? == original
+    assert std.sys.Fs.read("/backup/db")? == damaged
+    command(["verify", "/db"], true)?
+}
+
+test "recovery drops unpublished garbage but rejects damaged published seals" {
+    for n in [63u64, 64u64, 129u64] {
+        for fill in [0u8, 88u8] {
+            provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed } {
+                command(["init", "/db"], true)?
+                command(["put", "/db", "one", "{}"], true)?
+                let good = std.sys.Fs.read("/db")?
+                let damaged = good.clone()
+                damaged.resize_u8(good.len() + n, fill)
+                std.sys.Fs.write("/db", damaged)?
+                expect_command_error(["get", "/db", "one"], "ERR_TORN_TAIL")?
+                check_reconstruction(good)?
+                damaged[good.len() - 1] ^= 1
+                std.sys.Fs.write("/db", damaged)?
+                expect_command_error(["recover", "/db", "--output", "/bad"], "ERR_CORRUPT")?
+                expect_command_error(["repair", "/db"], "ERR_CORRUPT")?
+            }
+        }
+    }
+}
+
+test "lost generation three after retry leaves valid roots four and one" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed } {
+        command(["init", "/db"], true)?
+        command(["put", "/db", "one", "{}"], true)?
+        command(["put", "/db", "two", "{}"], true)?
+        let old = std.sys.Fs.read("/db")?
+        command(["put", "/db", "three", "{}"], true)?
+        command(["put", "/db", "four", "{}"], true)?
+        let good = std.sys.Fs.read("/db")?
+        let cut = good.clone()
+        for i in 2 * PAGE..START { cut[i] = old[i] }
+        std.sys.Fs.write("/db", cut)?
+        expect_command_error(["get", "/db", "four"], "ERR_CORRUPT")?
+        check_reconstruction(good)?
+    }
+}
+
+test "buffered slot published before data needs explicit fallback to the older root" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed } {
+        command(["init", "/db"], true)?
+        command(["put", "/db", "one", "{}"], true)?
+        command(["put", "/db", "two", "{}"], true)?
+        let old = std.sys.Fs.read("/db")?
+        command(["put", "/db", "three", "{}"], false)?
+        let new = std.sys.Fs.read("/db")?
+        let cut = old.clone()
+        for i in 0..START { cut[i] = new[i] }
+        std.sys.Fs.write("/db", cut)?
+        expect_command_error(["recover", "/db", "--output", "/copy"], "ERR_CORRUPT")?
+        expect_command_error(["repair", "/db"], "ERR_CORRUPT")?
+        std.sys.Stdio.Capture.clear_stdout()
+        command(["recover", "/db", "--output", "/copy", "--fallback-slot"], true)?
+        let report = std.sys.Stdio.Capture.stdout_text()?
+        assert report.contains("\"fallback_slot\":true")
+        assert report.contains("\"dropped_gen\":3")
+        assert std.sys.Fs.read("/copy")? == old
+        assert std.sys.Fs.read("/db")? == cut
+    }
+}
+
+priv layer ReplaceBeforeLock(missing: bool): std.sys.Fs needs { std.sys.Fs } {
+    fn lock(fd: std.os.Fd, how: std.os.FlockMode) fails { std.sys.IoError } {
+        if missing { std.sys.Fs.rename("/db", "/moved")? }
+        else { std.sys.Fs.rename("/replacement", "/db")? }
+        std.sys.Fs.lock(fd, how)?
+    }
+    ..
+}
+
+test "repair rename between open and lock rejects stale readers and writers" {
+    for write in [false, true] {
+        provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed } {
+            command(["init", "/db"], true)?
+            command(["put", "/db", "one", "{}"], true)?
+            command(["init", "/replacement"], true)?
+            let replacement = std.sys.Fs.read("/replacement")?
+            std.sys.Stdio.Capture.clear_stdout()
+            provide { ReplaceBeforeLock(false) } {
+                if write { expect_command_error(["put", "/db", "lost", "{}"], "ERR_IO")? }
+                else { expect_command_error(["get", "/db", "one"], "ERR_IO")? }
+            }
+            assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+            assert std.sys.Fs.read("/db")? == replacement
+        }
+    }
+}
+
+test "missing path after lock propagates stat failure and releases the descriptor" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed } {
+        command(["init", "/db"], true)?
+        std.sys.Stdio.Capture.clear_stdout()
+        let failed = provide { ReplaceBeforeLock(true) } {
+            try { command(["put", "/db", "lost", "{}"], true)?; false }
+            catch { std.sys.IoError { kind: .NotFound, .. } => true, _ => ? }
+        }
+        assert failed
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert std.sys.Fs.stat("/moved")?.len == START
+        command(["put", "/moved", "retry", "{}"], true)?
+    }
+}
