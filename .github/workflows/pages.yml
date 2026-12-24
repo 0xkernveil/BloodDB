@@ -26,7 +26,7 @@ concurrency:
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,9 +39,24 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+      - name: Install Clang, LLVM and LLD
+        run: |
+          sudo apt-get update
+          ver=""
+          for candidate in 20 19; do
+            if apt-cache show --no-all-versions "clang-$candidate" "llvm-$candidate" "lld-$candidate" >/dev/null 2>&1; then
+              ver="$candidate"
+              break
+            fi
+          done
+          test -n "$ver" || { echo "No supported LLVM 19+ toolchain package available" >&2; exit 1; }
+          sudo apt-get install -y --no-install-recommends "clang-$ver" "llvm-$ver" "lld-$ver"
+          echo "/usr/lib/llvm-$ver/bin" >> "$GITHUB_PATH"
+          echo "LLVM_PREFIX=/usr/lib/llvm-$ver" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=/usr/lib/llvm-$ver/bin/wasm-ld" >> "$GITHUB_ENV"
+          echo "CC=clang-$ver" >> "$GITHUB_ENV"
       - name: Build and verify the self-contained page
         run: |
-          brew install llvm@22 lld@22
           make bootstrap
           make test-wasm
           cmp build/playground.html site/index.html
