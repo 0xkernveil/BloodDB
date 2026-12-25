@@ -32,21 +32,29 @@ The dry run reports a conflict on `config`. The field merge combines independent
 
 ## Reading keys across branches
 
-`get-many` opens one format 2 file, pins all selected heads under one shared read lock and reuses the page and record windows. It leaves the active branch unchanged.
+`get-many` opens one format 2 file, pins all selected heads under one shared read lock and reuses the page and record windows. It leaves the active branch unchanged. Try it on a fresh file.
 
 ```sh
-blooddb get-many example.bdb --branches main,release-a --keys meta,item/alpha
-blooddb get-many example.bdb --branches-prefix run- --keys meta --limit 20
+b=./build/blooddb
+db=points.bdb
+"$b" init "$db"
+"$b" put "$db" meta '{"n":1.2300}'
+"$b" branch "$db" create release-a
+"$b" delete "$db" meta --branch release-a
+"$b" get-many "$db" --branches main,release-a --keys meta
 ```
 
-Choose exactly one selector. `--branches` preserves list order and checks every name before output, including names beyond the limit. An unknown or dropped branch returns `ERR_NOT_FOUND` (exit 3). `--branches-prefix` selects live branches in ascending UTF-8 byte order. An empty prefix selects all branches. No matches means success with empty output. Snapshots are excluded.
-
-Each branch produces one NDJSON row per requested key, in key order. For example, a value can be live on one branch and deleted on another.
+The last command emits one NDJSON row per branch and key. The value is still live on `main`.
 
 ```jsonl
 {"branch":"main","commit":1,"key":"meta","found":true,"rev":1,"kind":"json","doc":{"n":1.2300}}
 {"branch":"release-a","commit":3,"key":"meta","found":false}
 ```
+
+For several keys on every matching branch, use `"$b" get-many "$db" --branches-prefix release- --keys meta,item/alpha --limit 20`. Each branch returns keys in request order. Choose exactly one selector.
+
+- `--branches` preserves list order and checks every name before output, including names beyond the limit. An unknown or dropped branch returns `ERR_NOT_FOUND` (exit 3).
+- `--branches-prefix` selects live branches in ascending UTF-8 byte order. An empty prefix selects all branches. No matches means success with empty output. Snapshots are excluded.
 
 The head's `commit` can differ from the value's `rev`. A hit carries `kind` and the same value field as `get` (`json` → `doc`, `text` → `text`, `bytes` → `base64`). JSON tokens and number spellings are preserved. As in `export`, literal CR and LF in JSON whitespace become spaces to keep one physical line per row. Missing keys and tombstones have only `branch`, `commit`, `key` and `found: false`.
 
