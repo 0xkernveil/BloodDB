@@ -6,6 +6,7 @@ Usage: blooddb [--durability durable|buffered] COMMAND DB [arguments]
   init [--format v2|v0] [--memory]
   put ID (VALUE | --stdin | --file PATH) [--type json|text|bytes]
   get ID [--rev N] [--raw] [--snapshot NAME | --branch NAME]
+  get-many (--branches NAME[,NAME...] | --branches-prefix PREFIX) --keys KEY[,KEY...] [--limit N]
   delete ID | history ID | restore ID --rev N
   import JSONL --id-field FIELD
   export --format jsonl [--all-revisions] [--prefix KEY]
@@ -139,6 +140,7 @@ priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.
         execute2(fd, mut store, a)?
         return
     }
+    check_file(header)?
     if op != "verify" && op != "repair" { check_args(a)? }
     let idx = scan(fd, size, seed, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
     if op == "verify" {

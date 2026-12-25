@@ -81,19 +81,24 @@ priv fn row_json(mut b: std.bytes.Bytes, w: Window, row: Row, include_id: bool,
     if operation {
         b.push_str(if row.h.deleted { ",\"op\":\"delete\"" } else { ",\"op\":\"put\"" })
     }
+    if row.h.kind == 3 || row.h.kind == 4 { b.push_str(",\"type\":\"${kind_name(row.h.kind)}\"") }
+    value_json(mut b, w, row, single_line)?
+    b.push_byte('}')
+}
+
+priv fn value_json(mut b: std.bytes.Bytes, w: Window, row: Row, single_line: bool) fails { Error } {
     let raw = payload(w, row)
     if row.h.kind == 3 {
-        b.push_str(",\"type\":\"text\",\"text\":")
+        b.push_str(",\"text\":")
         b.push_str(std.json.encode(checked_utf8(raw)?))
     } else if row.h.kind == 4 {
-        b.push_str(",\"type\":\"bytes\",\"base64\":\"")
+        b.push_str(",\"base64\":\"")
         b.push_str(std.enc.base64_str(raw, .Standard))
         b.push_byte('"')
     } else {
         b.push_str(",\"doc\":")
         emit_doc(mut b, raw, single_line)
     }
-    b.push_byte('}')
 }
 
 pub fn show_one(fd: std.os.Fd, idx: Index, id: str, rev: Option<u64>, single_line: bool)

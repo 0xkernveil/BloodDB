@@ -26,12 +26,15 @@ demo: build
 	./examples/demo_walkthrough.sh
 	$(PYTHON) examples/agent_memory.py
 
-.PHONY: demo-memory benchmark-memory benchmark-history
+.PHONY: demo-memory benchmark-memory benchmark-history benchmark-get-many
 demo-memory: build
 	$(PYTHON) examples/agent_memory.py
 
 benchmark-history: build
 	$(PYTHON) benchmarks/run_history.py --compiler "$(BLOOD)"
+
+benchmark-get-many: build
+	$(PYTHON) benchmarks/run_get_many.py --compiler "$(BLOOD)"
 
 benchmark-memory: build
 	$(PYTHON) benchmarks/run_memory.py --compiler "$(BLOOD)"

@@ -86,6 +86,35 @@ class Database:
         except ResponseTooLarge as exc:
             return self.execute("get", key, "--raw", *options, capacity=exc.size)
 
+    def get_many(self, keys, *, branches=None, branches_prefix=None, limit=None, capacity=65536):
+        """Read ordered keys at multiple branch heads in one call, without retries."""
+        def listed(items, width):
+            if not isinstance(items, (list, tuple)) or not 1 <= len(items) <= 256:
+                raise ValueError("Expected a list or tuple of 1 to 256 strings")
+            for item in items:
+                if (not isinstance(item, str) or not item or "," in item
+                        or len(item.encode()) > width):
+                    raise ValueError(f"Expected a nonempty string without commas up to {width} bytes")
+            return ",".join(items)
+
+        if (branches is None) == (branches_prefix is None):
+            raise ValueError("Choose exactly one of branches and branches_prefix")
+        if branches is not None:
+            args = ["--branches", listed(branches, 96)]
+        else:
+            if not isinstance(branches_prefix, str):
+                raise TypeError("Expected a string prefix")
+            if len(branches_prefix.encode()) > 96:
+                raise ValueError("Expected a prefix of at most 96 bytes")
+            args = ["--branches-prefix", branches_prefix]
+        args.extend(["--keys", listed(keys, 256)])
+        if limit is not None:
+            if type(limit) is not int:
+                raise TypeError("Expected an integer limit")
+            args.extend(["--limit", limit])
+        raw = self.execute("get-many", *args, capacity=capacity)
+        return [json.loads(row) for row in raw.splitlines()]
+
     def batch(self, edits, *options, capacity=65536):
         """Publish all edits atomically. Do not retry on ResponseTooLarge."""
         rows = (json.dumps(e, allow_nan=False, ensure_ascii=False) for e in edits)

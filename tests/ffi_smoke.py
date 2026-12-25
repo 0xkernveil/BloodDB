@@ -17,12 +17,44 @@ def smoke(path):
     db.result("snapshot", "create", "base")
     db.result("branch", "create", "test")
     db.put("k", "new\ntext 🌍", "--branch", "test")
+    assert db.get_many(["k", "absent"], branches=("test", "main"), limit=3) == [
+        dict(branch="test", commit=4, key="k", found=True, rev=2, kind="text", text="new\ntext 🌍"),
+        dict(branch="test", commit=4, key="absent", found=False),
+        dict(branch="main", commit=1, key="k", found=True, rev=1, kind="json", doc={"x": "雪"}),
+    ]
+    assert db.get_many(["k"], branches_prefix="none") == []
+    assert db.get_many(["k"], branches_prefix="te")[0]["text"] == "new\ntext 🌍"
+    for args in ({"branches": ["main\0other"]}, {"branches_prefix": "m\0"},
+                 {"branches": ["main"], "keys": ["k\0"]}):
+        try:
+            db.get_many(**{"keys": ["k"], **args})
+        except BloodDBError as exc:
+            assert (exc.status, exc.code) == (2, "ERR_INVALID_ARG")
+        else:
+            raise AssertionError("NUL reached an argument")
+    for args in ({}, {"branches": ["test"], "branches_prefix": ""},
+                 {"branches": ["main,test"]}, {"branches": "main"},
+                 {"branches": ["main"], "keys": ["k,other"]}, {"branches": ["main"], "limit": True}):
+        try:
+            db.get_many(**{"keys": ["k"], **args})
+        except (ValueError, TypeError):
+            pass
+        else:
+            raise AssertionError("invalid get_many arguments")
     db.result("merge", "test")
     assert db.get("k").decode() == "new\ntext 🌍"
     assert json.loads(db.get("k", "--snapshot", "base")) == {"x": "雪"}
     raw = bytes(range(256)) * 1024
     db.put("bin", raw)
     assert db.get("bin") == raw
+    try:
+        db.get_many(["bin"], branches=["main"])
+    except ResponseTooLarge as exc:
+        assert exc.status == 0 and exc.size > len(raw)
+        row, = db.get_many(["bin"], branches=["main"], capacity=exc.size)
+        assert row["kind"] == "bytes" and row["found"]
+    else:
+        raise AssertionError("expected a single call with bounded capacity")
     for _ in range(10):
         try:
             db.get("absent")

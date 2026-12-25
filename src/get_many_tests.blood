@@ -1,0 +1,57 @@
+namespace blooddb
+
+// Count opens, locks and full page reads only. The fixture has one catalog
+// leaf and one primary leaf shared by all three names.
+priv layer PointReadFs: std.sys.Fs needs { std.sys.Fs, Cut } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        assert Cut.count() == 0 && how is .ReadNonBlockNoFollow
+        Cut.step()?
+        std.sys.Fs.open(path, how)?
+    }
+    fn lock(fd: std.os.Fd, how: std.os.FlockMode) fails { std.sys.IoError } {
+        assert Cut.count() == 1 && how is .SharedNonBlocking
+        Cut.step()?
+        std.sys.Fs.lock(fd, how)?
+    }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        assert Cut.count() >= 2
+        if len == PAGE { Cut.step()? }
+        std.sys.Fs.read_at(fd, at, len, mut into)?
+    }
+    ..
+}
+
+test "get-many opens and locks once and reuses catalog and primary pages" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed, Counting } {
+        command(["init", "/db"], true)?
+        command(["put", "/db", "meta", "{\"n\":1.2300}"], true)?
+        command(["index", "/db", "create", "--field", "n"], true)?
+        command(["branch", "/db", "create", "release-a"], true)?
+        command(["branch", "/db", "create", "release-b"], true)?
+        for flag in ["--branches", "--branches-prefix"] {
+            let arg = if flag == "--branches" { "main,release-a,release-b" } else { "" }
+            Cut.reset(0)
+            std.sys.Stdio.Capture.clear_stdout()
+            provide { PointReadFs } {
+                command(["get-many", "/db", flag.clone(), arg, "--keys", "meta,missing"], true)?
+            }
+            assert Cut.count() == 4
+            let rows = std.sys.Stdio.Capture.stdout_text()?
+            assert rows.contains("\"kind\":\"json\",\"doc\":{\"n\":1.2300}")
+            assert rows.contains("\"branch\":\"release-b\",\"commit\":2,\"key\":\"missing\",\"found\":false")
+        }
+    }
+}
+
+test "get-many validates the full selection before emitting rows" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed } {
+        command(["init", "/db"], true)?
+        std.sys.Stdio.Capture.clear_stdout()
+        expect_command_error(["get-many", "/db", "--branches", "main,other", "--keys", "x", "--limit", "1"],
+            "ERR_NOT_FOUND")?
+        expect_command_error(["get-many", "/db", "--branches", "a\x00b", "--keys", "x"], "ERR_INVALID_ARG")?
+        expect_command_error(["get-many", "/db", "--branches-prefix", "a\x00", "--keys", "x"], "ERR_INVALID_ARG")?
+        expect_command_error(["get-many", "/db", "--branches-prefix", "none", "--keys", "x,\x00"], "ERR_INVALID_ID")?
+        assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
+    }
+}

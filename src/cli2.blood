@@ -3,14 +3,8 @@ namespace blooddb
 priv fn show_refs(fd: std.os.Fd, db: Database, snapshots: bool)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let starts = if snapshots { "s/" } else { "b/" }
-    let stored = tree_scan(fd, db.current.refs, db.slot.end, starts)?
-    let rows = if snapshots { move stored } else {
-        let active: std.SecureMap<str, Link> = std.SecureMap.with_key(db.seed)
-        active.insert("b/${db.current.active}", ref_value(active_point(db)))
-        if !db.alternate.is_empty() { active.insert(db.alternate.clone(), last_point(db)) }
-        let current = sorted_delta(active, "")
-        overlay(stored, current)
-    }
+    let rows = if snapshots { tree_scan(fd, db.current.refs, db.slot.end, starts)? }
+        else { branch_refs(fd, db, "", std.u64.MAX)? }
     let label = if snapshots { "snapshots" } else { "branches" }
     let output = "{\"$label\":["
     for i in 0..rows.len() {
@@ -115,6 +109,7 @@ priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str])
 priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     match a[0] {
+        "get-many" => get_many_command(fd, mut db, a)?
         "search" => search_command(fd, mut db, a)?
         "vector" | "edge" => memory_command(fd, mut db, a)?
         "merge" => merge_command(fd, mut db, a)?

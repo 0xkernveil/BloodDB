@@ -14,7 +14,7 @@ CLI = Path(os.environ.get("BLOODDB_BIN", ROOT / "build/blooddb")).resolve()
 LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/libblooddb.so")
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
-TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get history "
+TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get get_many history "
          "delete batch_atomic diff merge restore vector_put vector_search search edge_put edge_list verify")
 
 
@@ -97,6 +97,36 @@ class StdioCase(unittest.TestCase):
 
 @unittest.skipUnless(CLI.is_file(), "make build first")
 class Protocol(StdioCase):
+    def test_get_many_read_only_schema_and_rejection_before_dispatch(self):
+        self.start("--root", self.root)
+        tools = self.rpc("tools/list")["tools"]
+        tool, = [item for item in tools if item["name"] == "blooddb_get_many"]
+        self.assertEqual(tool["annotations"], dict(readOnlyHint=True, openWorldHint=False, destructiveHint=False))
+        schema = tool["inputSchema"]
+        self.assertEqual(set(schema["required"]), {"keys", "db"})
+        self.assertEqual([s["required"] for s in schema["oneOf"]], [["branches"], ["branches_prefix"]])
+        for choice in schema["oneOf"]:
+            self.assertIn(choice["required"][0], choice["properties"])
+        for field in ("keys", "branches"):
+            self.assertTrue(schema["properties"][field]["uniqueItems"])
+            self.assertEqual(schema["properties"][field]["maxItems"], 256)
+        valid = dict(branches=["main"], keys=["meta"])
+        self.call("get_many", error="ERR_INVALID_ARG", **valid)
+        cases = [{}, {"keys": ["meta"]}, {"branches": ["main"]}, {**valid, "branches_prefix": ""},
+                 {**valid, "snapshot": "base"}, {**valid, "branch": "main"}, {**valid, "path": "a.bdb"}]
+        for field in ("keys", "branches"):
+            for bad in (None, "main", [], [False], [{}], [""], ["a,b"], ["a", "a"], ["a\0b"],
+                        ["a\r"], ["a\n"], ["é" * 129], [str(i) for i in range(257)]):
+                cases.append({**valid, field: bad})
+        cases += [{**valid, "branches": [s]} for s in ("a:b", "é" * 49)]
+        cases += [dict(keys=["meta"], branches_prefix=s) for s in ("a:b", "a\0", "\n", "é" * 49, 1, None)]
+        cases += [{**valid, "limit": n} for n in (False, 1.5, 0, -1, 65537, "1")]
+        # A dispatched command would return ERR_IO because the database does not exist.
+        for args in cases:
+            with self.subTest(args=args):
+                self.call("get_many", error="ERR_INVALID_ARG", db=self.db.name, **args)
+        self.assertFalse(self.db.exists())
+
     def test_modern_per_request_version_and_discovery(self):
         self.start("--db", self.db, initialize=False)
         self.rpc("tools/list", error=-32600)
@@ -300,6 +330,31 @@ class Workflows(StdioCase):
         result = self.rpc("tools/call", {"name": "blooddb_get", "arguments": {"id": "a"}})
         self.assertIn(numbers.decode(), result["content"][0]["text"])
         self.assertEqual(result["structuredContent"]["doc"]["n"], json.loads(numbers))
+        result = self.rpc("tools/call", {"name": "blooddb_get_many",
+                                         "arguments": {"keys": ["a"], "branches": ["main"]}})
+        self.assertIn(numbers.decode(), result["content"][0]["text"])
+        self.assertEqual(result["structuredContent"]["rows"][0]["doc"]["n"], json.loads(numbers))
+
+    def test_get_many_reads_and_limits_across_live_branches(self):
+        self.call("put", id="meta", text="first\nline")
+        self.call("branch_create", name="run-b")
+        self.call("branch_create", name="run-a")
+        self.call("batch_atomic", branch="run-b", edits=[
+            {"op": "delete", "id": "meta"}, {"op": "put", "id": "item/alpha", "base64": "AP8="}])
+        before = self.db.read_bytes()
+        keys = ["meta", "item/alpha"]
+        rows = self.call("get_many", keys=keys, branches=["run-b", "run-a"])["rows"]
+        self.assertEqual(rows, [
+            dict(branch="run-b", commit=4, key="meta", found=False),
+            dict(branch="run-b", commit=4, key="item/alpha", found=True, rev=3, kind="bytes", base64="AP8="),
+            dict(branch="run-a", commit=1, key="meta", found=True, rev=1, kind="text", text="first\nline"),
+            dict(branch="run-a", commit=1, key="item/alpha", found=False),
+        ])
+        self.assertEqual(self.call("get_many", keys=keys, branches_prefix="run-", limit=3),
+                         {"rows": rows[2:] + rows[:1]})
+        self.assertEqual(self.call("get_many", keys=keys, branches_prefix="none"), {"rows": []})
+        self.call("get_many", keys=keys, branches=["main", "unknown"], limit=1, error="ERR_NOT_FOUND")
+        self.assertEqual(self.db.read_bytes(), before)
 
     def test_branch_review_guarded_merge_and_rollback(self):
         first = {"state": "open", "owner": "Jo"}
@@ -413,6 +468,8 @@ class Workflows(StdioCase):
     def test_oversized_response_and_no_retry(self):
         self.call("put", id="large", text="x" * (2 * 1024**2))
         err = self.call("get", id="large", error="ERR_RESPONSE_TOO_LARGE")
+        self.assertEqual(err["status"], 0)
+        err = self.call("get_many", keys=["large"], branches_prefix="", error="ERR_RESPONSE_TOO_LARGE")
         self.assertEqual(err["status"], 0)
         self.assertEqual(self.call("verify")["latest_rev"], 1)
         self.call("put", id="--file", text="--stdin")

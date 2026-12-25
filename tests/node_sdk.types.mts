@@ -12,6 +12,25 @@ function exercise(db: Database) {
   const result: Row = db.get("guide", {branch: "agent"});
   if (result.type === "bytes") result.base64.toLowerCase();
   if (result.type === "text") result.text.toLowerCase();
+  for (const row of db.getMany(["guide", "meta"], {branches: ["main", "release-a"] as const})) {
+    row.commit.toFixed();
+    if (row.found) {
+      row.rev.toFixed();
+      if (row.kind === "text") row.text.toLowerCase();
+      if (row.kind === "json") Object.keys(row.doc);
+      if (row.kind === "bytes") row.base64.toLowerCase();
+    } else {
+      // @ts-expect-error A miss has no revision or payload.
+      row.rev.toFixed();
+    }
+  }
+  db.getMany(["meta"], {branchesPrefix: "run-", limit: 3});
+  // @ts-expect-error A branch selector is required.
+  db.getMany(["meta"], {limit: 1});
+  // @ts-expect-error The branch selectors are mutually exclusive.
+  db.getMany(["meta"], {branches: ["main"], branchesPrefix: "m"});
+  // @ts-expect-error A list of keys is required.
+  db.getMany("meta", {branches: ["main"]});
   db.search({text: "first", vector: [1, 0]}, {at: 1}).hits[0].text_score?.toFixed();
   // @ts-expect-error Revision and snapshot are exclusive.
   db.search({text: "first"}, {at: 1, snapshot: "before"});

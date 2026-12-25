@@ -34,6 +34,16 @@ int main(void) {
     const uint8_t data[] = {0, 0xff, 0, 1, 0x80};
     run("[\"put\",\"ffi.bdb\",\"task\",\"--type\",\"bytes\",\"--stdin\",\"--branch\",\"work\"]",
         data, sizeof data, 0);
+    expect("[\"get-many\",\"ffi.bdb\",\"--branches\",\"main,work\",\"--keys\",\"task,absent\"]",
+           0, "\"kind\":\"json\",\"doc\":{\"n\":1.2300}");
+    assert(strstr((const char *)output, "\"kind\":\"bytes\",\"base64\":\"AP8AAYA=\""));
+    assert(strstr((const char *)output, "\"key\":\"absent\",\"found\":false}"));
+    expect("[\"get-many\",\"ffi.bdb\",\"--branches-prefix\",\"wor\",\"--keys\",\"task\"]",
+           0, "\"branch\":\"work\",\"commit\":4");
+    expect("[\"get-many\",\"ffi.bdb\",\"--branches\",\"unknown\",\"--keys\",\"task\"]",
+           3, "ERR_NOT_FOUND");
+    expect("[\"get-many\",\"ffi.bdb\",\"--branches\",\"main\",\"--keys\",\"a\\u0000b\"]",
+           2, "ERR_INVALID_ARG");
     expect("[\"merge\",\"ffi.bdb\",\"work\"]", 0, "\"changes\":1");
     uint32_t n = run("[\"get\",\"ffi.bdb\",\"task\",\"--raw\"]", NULL, 0, 0);
     assert(n == sizeof data && memcmp(data, output, n) == 0);

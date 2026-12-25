@@ -18,6 +18,7 @@ The native CLI accepts `blooddb [--durability durable|buffered] COMMAND DB ...`.
 
 ### Streams and queries
 
+- [`get-many DB (--branches NAMES | --branches-prefix PREFIX) --keys KEYS [--limit N]`](branches.md#reading-keys-across-branches) emits one NDJSON row per branch and key under one shared lock. Missing keys and tombstones yield `found: false`. An unknown explicit branch fails the command.
 - `search DB --text QUERY [--vector ARRAY] [--prefix KEY] [--limit N]` uses [BM25 and optional hybrid ranking](query-engine.md#text-and-hybrid-search). Choose one read view or a positive `--at` revision on the active branch.
 
 - `batch DB` accepts the operations in the legacy examples below, plus typed puts. Use exactly one of `doc`, `text` and `base64`. Blank lines are ignored. Nonfatal validation and lookup errors are replies in the stream. Each successful mutation is independent. A framing, storage or integrity failure may end the session.

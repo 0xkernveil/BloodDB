@@ -1,5 +1,13 @@
 # BloodDB Benchmark Methodology
 
+## Multi-branch CLI reads
+
+On macOS arm64, run `make benchmark-get-many` with Python assertions enabled. The [driver](../benchmarks/run_get_many.py) builds fresh format 2 fixtures with 1, 10 and 100 sibling branches. Seed 42 shuffles creation order. Each branch has a distinct JSON value for `meta`. Setup uses default durable writes and verification outside the timer.
+
+Compare a sequential loop of `get --branch` processes, one `get-many --branches` process and one `get-many --branches-prefix` process on each unchanged file. Timings cover process launch through exit and output capture. Run each mode once to warm up, then rotate the order over 33 measured rounds without evicting caches. No writers run during measurement. With concurrent writers, separate calls could observe different sets of heads.
+
+After each timing, check every row and a normalized SHA-256 against the generated answers. For single reads, supply the branch and its independently checked head from the fixture. The driver writes `build/get-many-measurements.json` with the commit, toolchain, host, file sizes, all samples, median, nearest-rank p95 and p99, and a separate peak RSS sample (largest child for the loop). The comparison includes CLI startup overhead.
+
 ## v0.4.1 on Apple Silicon
 
 Use the [current measurement report](../benchmarks/results/v041.md) for v0.4.1. The original Stage A and v0.1 reports below are historical. Run these commands on a quiet Mac, with several GiB free and the pinned tools. Each command builds the CLI first and writes new results under `build/`.

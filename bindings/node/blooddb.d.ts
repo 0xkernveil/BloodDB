@@ -9,6 +9,14 @@ export type View =
   | { snapshot: string; branch?: never; commit?: never }
   | { commit: number; branch?: never; snapshot?: never };
 export type Read = View & { rev?: number };
+export type GetManyOptions = { limit?: number } & (
+  | { branches: readonly string[]; branchesPrefix?: never }
+  | { branchesPrefix: string; branches?: never });
+export type GetManyRow = { branch: string; commit: number; key: string } & (
+  | { found: false }
+  | { found: true; rev: number; kind: "json"; doc: JsonObject }
+  | { found: true; rev: number; kind: "text"; text: string }
+  | { found: true; rev: number; kind: "bytes"; base64: string });
 export interface Write { branch?: string; ifHead?: number }
 export interface PreviewOptions { branch?: string; jsonFields?: boolean; base?: number }
 export interface MergeOptions extends PreviewOptions { ifHead: number; ifSource: number }
@@ -129,6 +137,7 @@ export interface Database {
   dropBranch(name: string): RefResult;
   put(id: string, value: Value, options?: Write): WriteResult;
   get(id: string, options?: Read): Row;
+  getMany(keys: readonly string[], options: GetManyOptions): GetManyRow[];
   getRaw(id: string, options?: Read): Uint8Array;
   history(id: string, options?: View): Revision[];
   delete(id: string, options?: Write): WriteResult;

@@ -231,7 +231,7 @@ async function run(e) {
   const args = parseCommand(el("query").value.trim());
   const op = args[0];
   const readMemory = op === "search" || op === "vector" && ["get", "search"].includes(args[1]) || op === "edge" && args[1] === "list";
-  const readonly = ["get", "status", "history", "scan", "export", "log", "find", "diff", "verify"].includes(op)
+  const readonly = ["get", "get-many", "status", "history", "scan", "export", "log", "find", "diff", "verify"].includes(op)
     || (["snapshot", "branch"].includes(op) && args[1] === "list") || readMemory
     || op === "merge" && args[2] === "--dry-run";
   if (snapshot && !readonly) throw new Error("Return to the branch before editing");

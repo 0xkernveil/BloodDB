@@ -142,6 +142,8 @@ db=notes.bdb
 "$b" verify "$db"
 ```
 
+To [read the same keys across branches](docs/branches.md#reading-keys-across-branches) in one call, use `blooddb get-many notes.bdb --branches main,agent-1 --keys task,meta`. Each row includes the branch head and whether the key was found.
+
 ### Search a version of your data
 
 ```sh

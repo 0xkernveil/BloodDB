@@ -116,7 +116,8 @@ priv fn entry_at(b: [u8], i: u64) -> Entry fails { Error } {
     Entry { key, link: get_link(b, slot(b, i)) }
 }
 
-priv fn scan_pages(fd: std.os.Fd, node: Link, upper: u64, level: u64, prefix: str, mut result: Vec<Entry>)
+priv fn scan_pages(fd: std.os.Fd, node: Link, upper: u64, level: u64, prefix: str,
+    max: u64, mut result: Vec<Entry>)
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if node.at == 0 { return }
     let w = window()
@@ -126,10 +127,11 @@ priv fn scan_pages(fd: std.os.Fd, node: Link, upper: u64, level: u64, prefix: st
         let matches = std.bytes.starts_with(page_key(b, i), prefix)
         if b[12] == 0 {
             if !matches { break }
+            if result.len() >= max { fail err("ERR_LIMIT_EXCEEDED") }
             result.push(entry_at(b, i)?)
         } else {
             // The first separator after the prefix can still cover matching keys.
-            scan_pages(fd, get_link(b, slot(b, i)), node.at, b[12].to_u64() - 1, prefix, mut result)?
+            scan_pages(fd, get_link(b, slot(b, i)), node.at, b[12].to_u64() - 1, prefix, max, mut result)?
             if !matches { break }
         }
     }
@@ -138,7 +140,7 @@ priv fn scan_pages(fd: std.os.Fd, node: Link, upper: u64, level: u64, prefix: st
 priv fn tree_scan(fd: std.os.Fd, root: Link, upper: u64, prefix: str) -> Vec<Entry>
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let result: Vec<Entry> = []
-    scan_pages(fd, root, upper, MAX_DEPTH, prefix, mut result)?
+    scan_pages(fd, root, upper, MAX_DEPTH, prefix, std.u64.MAX, mut result)?
     result
 }
 

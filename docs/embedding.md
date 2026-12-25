@@ -29,13 +29,21 @@ with TemporaryDirectory() as folder:
     db.result("init")
     db.put("task", {"status": "open"})
     db.result("snapshot", "create", "base")
+    db.result("branch", "create", "release-a")
     db.put("task", b"\x00\xff")
     print(db.get("task", "--snapshot", "base"))
     assert db.get("task") == b"\x00\xff"
+    rows = db.get_many(["task"], branches=["main", "release-a"])
+    assert [row["kind"] for row in rows] == ["bytes", "json"]
+    assert db.get_many(["task"], branches_prefix="release-", limit=10) == rows[1:]
 PY
 ```
 
 `Database.execute` accepts raw stdin via `data=` and returns bytes. `result` decodes one JSON result. Set `capacity=` for larger responses. `put` maps a Python dict, string and bytes to JSON, text and bytes respectively. `get` returns exact payload bytes and can retry a large read. A concurrent writer may advance an unpinned view between calls. Branch and snapshot options are passed through to the engine.
+
+For [multi-branch reads](branches.md#reading-keys-across-branches), pass `["get-many","tasks.bdb","--branches","main,release-a","--keys","task"]` to `blooddb_exec`. Its output is NDJSON. Python returns a list of decoded rows from one call.
+
+Check `row["found"]` before reading `rev`, `kind` or the value. Supply enough `capacity` up front (default 65,536 bytes). `get_many` raises `ResponseTooLarge` without retrying, so a call always observes one set of heads. Use `db.execute("get-many", "--branches", "main", "--keys", "meta")` for the original NDJSON number spellings.
 
 ## WebAssembly
 
