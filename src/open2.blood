@@ -230,6 +230,22 @@ priv fn is_scoped_name(key: str) -> bool {
     valid_name(std.text.strip_prefix(key, "b/") ?? "")
 }
 
+/// The catalog may omit the active branch and lag the last scoped edit.
+/// Apply the same prefix to both implicit heads before merging in byte order.
+priv fn branch_refs(fd: std.os.Fd, db: Database, prefix: str, max: u64) -> Vec<Entry>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let starts = "b/$prefix"
+    let stored: Vec<Entry> = []
+    scan_pages(fd, db.current.refs, db.slot.end, MAX_DEPTH, starts, max, mut stored)?
+    let active: std.SecureMap<str, Link> = std.SecureMap.with_key(db.seed)
+    active.insert("b/${db.current.active}", ref_value(active_point(db)))
+    if !db.alternate.is_empty() { active.insert(db.alternate.clone(), last_point(db)) }
+    let current = sorted_delta(active, starts)
+    let rows = overlay(stored, current)
+    if rows.len() > max { fail err("ERR_LIMIT_EXCEEDED") }
+    rows
+}
+
 priv fn select_branch(fd: std.os.Fd, mut db: Database, source: str)
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if source == db.selected { return }
@@ -243,9 +259,14 @@ priv fn select_branch(fd: std.os.Fd, mut db: Database, source: str)
 
 priv fn lookup_ref(fd: std.os.Fd, db: Database, key: str) -> Link
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let w = window()
+    lookup_ref_cached(fd, db, key, mut w)?
+}
+
+priv fn lookup_ref_cached(fd: std.os.Fd, db: Database, key: str, mut w: Window) -> Link
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if key == "b/${db.current.active}" { return active_point(db) }
     if !db.alternate.is_empty() && key == db.alternate { return last_point(db) }
-    let w = window()
     let ref = tree_get(fd, db.current.refs, db.slot.end, key, mut w)?
     if ref.at == 0 { fail err("ERR_NOT_FOUND") }
     if ref.at == 1 { return Link {} }

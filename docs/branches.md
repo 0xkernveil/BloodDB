@@ -30,6 +30,30 @@ The dry run reports a conflict on `config`. The field merge combines independent
 - `put`, `delete`, `restore`, `batch`, `import` and `merge` accept `--branch NAME` and `--if-head N`. The latter checks the selected destination after the file lock is acquired. A stale head returns `ERR_HEAD_CHANGED` with the actual commit and exit 5. The check is per invocation. Use `batch --atomic` for all-or-nothing publication. Lock contention still returns immediately.
 - Revisions count value edits and tombstones across the file. A transaction can contain several revisions. Commits identify published views within one database. Metadata consumes generations, so commit numbers can have gaps. `get DB ID --rev R` follows the selected first-parent history up to R. It cannot cross into a sibling. A merge copies accepted values into fresh revisions on the target and links both parents. `history DB ID` shows the key's first-parent chain.
 
+## Reading keys across branches
+
+`get-many` opens one format 2 file, pins all selected heads under one shared read lock and reuses the page and record windows. It leaves the active branch unchanged.
+
+```sh
+blooddb get-many example.bdb --branches main,release-a --keys meta,item/alpha
+blooddb get-many example.bdb --branches-prefix run- --keys meta --limit 20
+```
+
+Choose exactly one selector. `--branches` preserves list order and checks every name before output, including names beyond the limit. An unknown or dropped branch returns `ERR_NOT_FOUND` (exit 3). `--branches-prefix` selects live branches in ascending UTF-8 byte order. An empty prefix selects all branches. No matches means success with empty output. Snapshots are excluded.
+
+Each branch produces one NDJSON row per requested key, in key order. For example, a value can be live on one branch and deleted on another.
+
+```jsonl
+{"branch":"main","commit":1,"key":"meta","found":true,"rev":1,"kind":"json","doc":{"n":1.2300}}
+{"branch":"release-a","commit":3,"key":"meta","found":false}
+```
+
+The head's `commit` can differ from the value's `rev`. A hit carries `kind` and the same value field as `get` (`json` → `doc`, `text` → `text`, `bytes` → `base64`). JSON tokens and number spellings are preserved. As in `export`, literal CR and LF in JSON whitespace become spaces to keep one physical line per row. Missing keys and tombstones have only `branch`, `commit`, `key` and `found: false`.
+
+- Request 1–256 distinct keys and up to 256 branches. Commas separate list items, with no escaping or trimming. Use `get` for an individual name or key containing a comma. Empty items, duplicates and repeated options are invalid. Keys are limited to 256 UTF-8 bytes, names and prefixes to 96. All exclude NUL, CR and LF. Names and prefixes also exclude `:`.
+- `--limit N` takes 1–65,536 and caps total rows, including misses. It can stop within a branch. By default all pairs are returned. The branch and key bounds still apply with a small limit.
+- Encoded output is capped at 64 MiB. An oversized selection or stream fails with `ERR_LIMIT_EXCEEDED`. As with other streams, check the exit code before using any rows. A late error can follow partial output. Format 1 returns `ERR_INVALID_ARG` (exit 2).
+
 ## Comparing and merging
 
 `diff DB [FROM] TO [--values] [--prefix KEY]` compares visible values. It accepts a branch name, `branch:NAME`, `snapshot:NAME`, `commit:N` and `@` for the active view (the default FROM). Missing and deleted keys compare equal. Both the type and the exact payload bytes must match. Values are omitted by default. Candidate keys come from the divergent first-parent paths.

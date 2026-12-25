@@ -1,0 +1,95 @@
+namespace blooddb
+
+priv const MAX_MANY_ITEMS: u64 = 256
+priv const MAX_MANY_ROWS: u64 = MAX_MANY_ITEMS * MAX_MANY_ITEMS
+priv const MAX_MANY_BYTES: u64 = 67108864
+
+priv fn many_list(raw: str, names: bool, seed: std.crypto.SipKey) -> Vec<str> fails { Error } {
+    let width = if names { MAX_NAME } else { MAX_ID }
+    if raw.len() >= (width + 1) * MAX_MANY_ITEMS { fail err("ERR_LIMIT_EXCEEDED") }
+    if raw.is_empty() { fail err("ERR_INVALID_ARG") }
+    let items = std.text.split(raw, ",")
+    if items.len() > MAX_MANY_ITEMS { fail err("ERR_LIMIT_EXCEEDED") }
+    let seen: std.SecureMap<str, bool> = std.SecureMap.with_key(seed)
+    for item in items {
+        if item.is_empty() || seen.get_cloned_str(item).is_some() { fail err("ERR_INVALID_ARG") }
+        if names {
+            if !valid_name(item) { fail err("ERR_INVALID_ARG") }
+        } else { check_id(item)? }
+        seen.insert(item.clone(), true)
+    }
+    items
+}
+
+/// Resolve every name, including those past the output limit, before writing
+/// any rows. Only the links need pinning while the shared file lock is held.
+priv fn many_heads(fd: std.os.Fd, db: Database, names: [str], prefix: Option<str>) -> Vec<Entry>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if prefix is .Some(starts) { return branch_refs(fd, db, starts, MAX_MANY_ITEMS)? }
+    if names.len == 0 { fail err("ERR_INVALID_ARG") }
+    let refs = window()
+    let heads: Vec<Entry> = []
+    for name in names {
+        let key = "b/$name"
+        let point = lookup_ref_cached(fd, db, key, mut refs)?
+        heads.push(Entry { key, link: ref_value(point) })
+    }
+    heads
+}
+
+priv fn get_many_command(fd: std.os.Fd, mut db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let names: Vec<str> = []
+    let keys: Vec<str> = []
+    let prefix: Option<str> = .None
+    let limit: Option<u64> = .None
+    let i: u64 = 2
+    while i < a.len {
+        if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
+        let arg = a[i + 1]
+        match a[i] {
+            "--branches" if names.is_empty() && prefix.is_none() => names = many_list(arg, true, db.seed)?
+            "--branches-prefix" if names.is_empty() && prefix.is_none() => {
+                if !arg.is_empty() && !valid_name(arg) { fail err("ERR_INVALID_ARG") }
+                prefix = .Some(arg.clone())
+            }
+            "--keys" if keys.is_empty() => keys = many_list(arg, false, db.seed)?
+            "--limit" if limit.is_none() => limit = .Some(parse_rev(arg)?)
+            _ => fail err("ERR_INVALID_ARG")
+        }
+        i += 2
+    }
+    if keys.is_empty() { fail err("ERR_INVALID_ARG") }
+    let remaining = limit ?? MAX_MANY_ROWS
+    if remaining > MAX_MANY_ROWS { fail err("ERR_LIMIT_EXCEEDED") }
+    let heads = many_heads(fd, db, names, prefix)?
+    let cache = window()
+    let w = window()
+    let b = std.bytes.Bytes.new()
+    let bytes: u64 = 0
+    for head in heads {
+        if remaining == 0 { break }
+        let name = std.text.strip_prefix(head.key, "b/") ?? ""
+        if !valid_name(name) { fail err("ERR_CORRUPT") }
+        let point = if head.link.at == 1 { Link {} } else { head.link }
+        if !same_link(db.view.point, point) { db.view = load_view(fd, point, db.slot.end, db.seed)? }
+        let start = "{\"branch\":${std.json.encode(name)},\"commit\":${db.view.state.gen},\"key\":"
+        for key in keys {
+            if remaining == 0 { break }
+            let cell = read_cell(fd, db.view, key, mut cache, mut w)?
+            let before = b.len()
+            b.push_str(start)
+            b.push_str(std.json.encode(key))
+            if cell.row is .Some(row) {
+                b.push_str(",\"found\":true,\"rev\":${row.h.rev},\"kind\":\"${kind_name(row.h.kind)}\"")
+                value_json(mut b, w, row, true)?
+            } else { b.push_str(",\"found\":false") }
+            b.push_str("}\n")
+            bytes += b.len() - before
+            if bytes > MAX_MANY_BYTES { fail err("ERR_LIMIT_EXCEEDED") }
+            flush_chunk(mut b)?
+            remaining -= 1
+        }
+    }
+    if !b.is_empty() { std.sys.Stdio.write_out(b)? }
+}
