@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added [`get-many`](docs/branches.md#reading-keys-across-branches) for point reads across branch heads in one format 2 command. The CLI, C ABI, Python, Node/TypeScript, WASM and read-only MCP tool share the same engine. The file format is unchanged.
+
 ## [0.6.0] - 2026-12-24
 
 - Added deterministic [BM25 and hybrid search](docs/query-engine.md#text-and-hybrid-search) to the CLI, C ABI, Python, Node/TypeScript, WASM and MCP. Hybrid search compares exact RRF fractions before breaking ties by ID. MCP rejects NUL in search text before dispatch. Format 2 is unchanged.

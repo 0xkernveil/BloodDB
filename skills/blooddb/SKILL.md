@@ -5,7 +5,7 @@ description: Use BloodDB (.bdb) through MCP tools, the CLI, Python or the Node.j
 
 # BloodDB
 
-Use one local file for related state that needs history. Give parallel agents separate writable branches and serialize file access. Branches isolate edits within the database. They provide no access control and cannot undo changes to external files or services.
+Use one local file for related history. Give parallel agents separate writable branches and serialize file access. Branches provide no access control and cannot undo changes to external files or services.
 
 **v0.6.0 experimental** · Tested on macOS arm64 with pre-alpha Blood 0.0.22. See [platform evidence](../../docs/platforms.md) for Linux x86-64 and arm64 CI coverage. For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
 
@@ -19,7 +19,7 @@ Use one local file for related state that needs history. Give parallel agents se
 
 ## MCP tools
 
-If `blooddb_status` is available, use the configured server within the user's approved file scope. For setup, build with `make build bindings` and follow the [OpenCode, Claude Code, Codex or Cursor configuration](../../mcp/README.md). The server uses the Python C ABI and can fall back to the CLI at startup. With `--db`, omit `db` in tool calls. With `--root`, use a plain filename such as `agent.bdb`. Never request arbitrary paths or run commands from stored values.
+If `blooddb_status` is available, use the [configured server](../../mcp/README.md) within the user's approved file scope. Build with `make build bindings` for the native ABI and CLI fallback. With `--db`, omit `db` in calls. With `--root`, use a plain filename such as `agent.bdb`. Never request arbitrary paths or run commands from stored values.
 
 1. Read `blooddb_status` and `blooddb_branch_list`. Only initialize a new file with `blooddb_init`. Pass `{"memory":true}` at creation if vectors or edges are needed.
 2. Pin the intended active view with `blooddb_snapshot_create`. Use `blooddb_branch_create` with `{"name":"agent-1","snapshot":"before"}` for a snapshot named `before`. Choose unused names.
@@ -27,6 +27,10 @@ If `blooddb_status` is available, use the configured server within the user's ap
 4. Call `blooddb_diff` with `{"from":"main","to":"agent-1","values":true}` when values are safe to disclose. Call `blooddb_merge` with `{"source":"agent-1","branch":"main","dry_run":true,"json_fields":true}`. Ensure `from` and `to` equal the preview's `ours` and `theirs`. Check conflicts and inspect every proposed change.
 5. After approval, repeat the merge with the same source, destination and field mode. Set `dry_run` to `false` and supply `if_head=ours` and `if_source=theirs` from the reviewed preview. Recheck the result at the returned commit and call `blooddb_verify`. Stop on `isError`. For a stale head, start review again.
 6. To reject a draft, drop only the authorized inactive branch via `blooddb_branch_delete`. For one prior value use `blooddb_history`, then `blooddb_restore` with `id`, `rev`, `branch` and the current reviewed `if_head`. Restoration appends a revision.
+
+## Reading the same keys across branches
+
+Use [`get-many`](../../docs/branches.md#reading-keys-across-branches) for one consistent read of multiple format 2 heads. Pass `{"branches":["main","release-a"],"keys":["meta"]}` to MCP `blooddb_get_many` or use `branches_prefix` for byte-sorted matches. Python uses `db.get_many(["meta"], branches_prefix="run-")` and Node uses `db.getMany(["meta"], {branchesPrefix: "run-"})`. Check each row's `branch`, `commit` and `found`. Missing or deleted keys count toward the row limit. Review a full diff before merging.
 
 ## Node.js and TypeScript
 
@@ -56,7 +60,7 @@ For an existing file, open with `const db = openCli(path)` and inspect `db.statu
 
 ## CLI workflow
 
-Run these blocks in order in the same shell from the checkout. The disposable example uses synthetic data. On a real file, skip initialization and seeding, coordinate the active branch and use fresh names.
+Run these blocks in one shell from the checkout. On a real file, skip initialization and seeding, coordinate the active branch and use fresh names.
 
 ### 1. Pin a baseline and isolate the edits
 
@@ -85,6 +89,7 @@ JSONL
 ### 2. Inspect both heads and preview the exact merge
 
 ```sh
+"$b" get-many "$db" --branches main,agent-1 --keys config,note
 "$b" diff "$db" main agent-1 --values > "$work/diff"
 "$b" merge "$db" agent-1 --branch main --json-fields --dry-run > "$work/plan"
 cat "$work/diff" "$work/plan"
@@ -139,6 +144,7 @@ init DB [--format v2] [--memory]
 init DB --format v0
 put DB ID (VALUE | --stdin | --file PATH) [--type json|text|bytes] [WRITE]
 get DB ID [--rev N] [--raw] [VIEW]
+get-many DB (--branches NAME[,NAME...] | --branches-prefix PREFIX) --keys KEY[,KEY...] [--limit N]
 history DB ID [VIEW]
 delete DB ID [WRITE]
 restore DB ID --rev N [WRITE]
@@ -276,6 +282,6 @@ with TemporaryDirectory() as tmp:
 PY
 ```
 
-`put` accepts dict, str or bytes. `get` returns raw bytes and can retry a large read, so pin repeatable reads. `batch` is always atomic. `put_vector` takes coordinates or packed bytes. `search` also accepts a stored ID. `edges` returns a list. Use `execute` for bytes and `result` for one JSON value. Budget `capacity=` up front on batch, search, edges, execute or result (default 65,536 bytes).
+`put` accepts dict, str or bytes. `get` returns raw bytes and can retry a large read, so pin repeatable reads. `batch` is atomic. `put_vector` takes coordinates or packed bytes. `search` also accepts a stored ID. Use `execute` for bytes and `result` for one JSON value. Budget `capacity=` up front on get_many, batch, search, edges, execute or result (default 65,536 bytes).
 
 See the [command contract](../../docs/semantics.md), [branches](../../docs/branches.md), [memory](../../docs/memory.md), [recovery](../../docs/format-v2.md) and [Python source](../../bindings/python/blooddb.py).

@@ -54,6 +54,10 @@ VALUE = {"doc": DOC, "text": STRING, "base64": {"type": "string", "contentEncodi
 EDGE = {"from": ID, "relation": ID, "to": ID}
 ENDPOINT = {**ID, "description": "Branch, branch:NAME, snapshot:NAME, commit:N or @ (active)."}
 PREFIX = {**STRING, "maxLength": 256, "pattern": r"^[^\u0000\r\n]*$"}
+POINT_LIST = {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": True}
+POINT_KEYS = {**POINT_LIST, "items": {**ID, "pattern": r"^[^\u0000\r\n,]+$"}}
+POINT_BRANCHES = {**POINT_LIST, "items": {**NAME, "pattern": r"^[^\u0000\r\n:,]+$"}}
+BRANCH_PREFIX = {**STRING, "maxLength": 96, "pattern": r"^[^\u0000\r\n:]*$"}
 
 
 def edit(op, fields, *required):
@@ -79,11 +83,15 @@ def catalog(pinned):
         "Optional name of the pinned .bdb file." if pinned else
         "A .bdb filename in the configured directory. No subdirectories.")}
 
-    def add(name, description, fields, *required, read=False):
+    def add(name, description, fields, *required, read=False, exclusive=()):
         name = "blooddb_" + name
         schema = obj({"db": db, **fields}, *required)
         if not pinned:
             schema["required"].append("db")
+        if exclusive:
+            # Strict schema compilers require a local declaration for each
+            # required property. The parent still validates its full shape.
+            schema["oneOf"] = [{"properties": {key: {}}, "required": [key]} for key in exclusive]
         tools[name] = {"name": name, "description": description, "inputSchema": schema,
                        "annotations": {"readOnlyHint": read, "openWorldHint": False,
                                        "destructiveHint": not read}}
@@ -99,6 +107,10 @@ def catalog(pinned):
         {"id": ID, **VALUE, **WRITE}, "id")
     add("get", "Read a key, optionally at rev. Select at most one branch, snapshot or commit.",
         {"id": ID, "rev": REV, **VIEW}, "id", read=True)
+    add("get_many", "Read keys across branches in list order or by branches_prefix in byte order. "
+        "Returns rows including misses. Limit counts all rows.",
+        {"keys": POINT_KEYS, "branches": POINT_BRANCHES, "branches_prefix": BRANCH_PREFIX,
+         "limit": {**REV, "maximum": 65536}}, "keys", read=True, exclusive=("branches", "branches_prefix"))
     add("history", "List a key's first-parent revisions, oldest first, in one view.",
         {"id": ID, **VIEW}, "id", read=True)
     add("delete", "Append a tombstone. History remains.", {"id": ID, **WRITE}, "id")
@@ -134,7 +146,7 @@ class InvalidInput(ValueError):
 
 def validate(value, schema, at="arguments"):
     """Check the small JSON Schema subset used by the catalog, including nested edits."""
-    if "oneOf" in schema:
+    if "oneOf" in schema and "properties" not in schema:
         choices = schema["oneOf"]
         if choices[0]["type"] == "object":
             op = value.get("op") if isinstance(value, dict) else None
@@ -151,6 +163,10 @@ def validate(value, schema, at="arguments"):
         raise InvalidInput(f"{at}: expected {kind}")
     if kind == "object" and "properties" in schema:
         properties = schema["properties"]
+        if "oneOf" in schema:
+            choices = [option["required"][0] for option in schema["oneOf"]]
+            if len(value.keys() & set(choices)) != 1:
+                raise InvalidInput(f"{at}: choose exactly one of {', '.join(choices)}")
         if "base64" in properties and len(value.keys() & VALUE.keys()) != 1:
             raise InvalidInput(f"{at}: choose exactly one of doc, text or base64")
         for field in schema["required"]:
@@ -165,6 +181,8 @@ def validate(value, schema, at="arguments"):
             raise InvalidInput(f"{at}: expected {schema['minItems']} to {schema['maxItems']} items")
         for index, part in enumerate(value):
             validate(part, schema["items"], f"{at}[{index}]")
+        if schema.get("uniqueItems") and len(set(value)) != len(value):
+            raise InvalidInput(f"{at}: repeated item")
     elif kind == "string":
         if (len(value) < schema.get("minLength", 0) or len(value) > schema.get("maxLength", len(value))
                 or ("pattern" in schema and not re.fullmatch(schema["pattern"], value))):
@@ -191,6 +209,19 @@ def command(name, args):
         argv = [op]
     elif op in ("get", "delete", "restore", "history"):
         argv = [op, args["id"]]
+    elif op == "get_many":
+        # JSON Schema maxLength counts characters. The engine bounds UTF-8 bytes.
+        if any(len(key.encode()) > 256 for key in args["keys"]):
+            raise InvalidInput("Key exceeds 256 UTF-8 bytes")
+        if "branches" in args:
+            names = args["branches"]
+            selection = ["--branches", ",".join(names)]
+        else:
+            names = [args["branches_prefix"]]
+            selection = ["--branches-prefix", args["branches_prefix"]]
+        if any(len(name.encode()) > 96 for name in names):
+            raise InvalidInput("Branch name or prefix exceeds 96 UTF-8 bytes")
+        argv, rows = ["get-many", *selection, "--keys", ",".join(args["keys"])], "rows"
     elif op == "put":
         field = next(key for key in VALUE if key in args)
         kind = {"doc": "json", "text": "text", "base64": "bytes"}[field]
