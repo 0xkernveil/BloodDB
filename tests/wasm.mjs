@@ -14,6 +14,14 @@ db.json(["put", "task", '{"n":1.2300}']);
 db.json(["snapshot", "create", "base"]);
 db.json(["branch", "create", "agent"]);
 db.json(["put", "task", "--type", "text", "--stdin", "--branch", "agent"], "Coffee 🌍");
+const many = ["get-many", "--branches", "main,agent", "--keys", "task,missing"];
+assert.equal(db.rows(many).length, 4);
+assert.match(new TextDecoder().decode(db.execute(many)), /"doc":\{"n":1\.2300\}/);
+for (const args of [
+  ["--branches", "ma\0in", "--keys", "task"],
+  ["--branches-prefix", "a\0", "--keys", "task"],
+  ["--branches", "main", "--keys", "a\0b"]
+]) assert.throws(() => db.execute(["get-many", ...args]), {code: "ERR_INVALID_ARG", status: 2});
 assert.equal(db.json(["merge", "agent"]).changes, 1);
 assert.equal(db.json(["get", "task"]).text, "Coffee 🌍");
 assert.equal(db.json(["get", "task", "--snapshot", "base"]).doc.n, 1.23);
@@ -33,6 +41,7 @@ try {
   const path = join(dir, "memory.bdb");
   writeFileSync(path, db.image());
   const native = (op, ...args) => execFileSync(resolve("build/blooddb"), [op, path, ...args]);
+  assert.deepEqual(new Uint8Array(native(...many)), db.execute(many));
   assert.equal(JSON.parse(native("verify")).latest_rev, 1204);
   assert.equal(native("get", "task", "--snapshot", "base", "--raw").toString(), '{"n":1.2300}');
   assert.deepEqual(new Uint8Array(native("get", "bin", "--raw")), binary);

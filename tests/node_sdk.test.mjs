@@ -28,6 +28,31 @@ for (const backend of ["cli", "wasm"]) {
     return db;
   }
 
+  test(backend + " / getMany pins heads, preserves key order and distinguishes misses", async t => {
+    const db = await fresh(t);
+    const raw = '{"n":1.2300, "max":9223372036854775807}';
+    db.execute(["put", "meta", "--stdin"], raw);
+    db.put("doc/1", "line\n\0");
+    db.branch("run-b");
+    db.branch("run-a");
+    db.batchAtomic([{op: "put", id: "meta", base64: "AP8="}, {op: "delete", id: "doc/1"}], {branch: "run-b"});
+    const before = db.status();
+    const results = db.getMany(["doc/1", "meta"], {branches: ["run-b", "main"]});
+    assert.deepEqual(results, [
+      {branch: "run-b", commit: 5, key: "doc/1", found: false},
+      {branch: "run-b", commit: 5, key: "meta", found: true, rev: 3, kind: "bytes", base64: "AP8="},
+      {branch: "main", commit: 2, key: "doc/1", found: true, rev: 2, kind: "text", text: "line\n\0"},
+      {branch: "main", commit: 2, key: "meta", found: true, rev: 1, kind: "json", doc: JSON.parse(raw)}
+    ]);
+    assert.ok(decode(db.execute(["get-many", "--keys", "meta", "--branches", "main"])).includes(raw));
+    const limited = db.getMany(["doc/1", "meta"], {branchesPrefix: "run-", limit: 3});
+    assert.deepEqual(limited.map(r => [r.branch, r.key]), [["run-a", "doc/1"], ["run-a", "meta"], ["run-b", "doc/1"]]);
+    assert.deepEqual(db.getMany(["meta"], {branchesPrefix: "none"}), []);
+    assert.throws(() => db.getMany(["meta"], {branches: ["main", "unknown"], limit: 1}), error("ERR_NOT_FOUND", 3));
+    assert.throws(() => db.getMany(["meta"], {branchesPrefix: "", limit: 65537}), error("ERR_LIMIT_EXCEEDED", 2));
+    assert.deepEqual(db.status(), before);
+  });
+
   test(backend + " / BM25 and hybrid search use one view", async t => {
     const db = await fresh(t, true);
     db.put("a", {title: "ERR_CORRUPT"});
@@ -190,6 +215,17 @@ for (const backend of ["cli", "wasm"]) {
       () => db.merge("x", {ifSource: 0}),
       () => db.previewMerge("x", {dryRun: false}),
       () => db.get("a", {branch: "main", commit: 0}),
+      () => db.getMany([], {branches: ["main"]}),
+      () => db.getMany("a", {branches: ["main"]}),
+      () => db.getMany(["a,b"], {branches: ["main"]}),
+      () => db.getMany(["a"], {branches: ["main,run-a"]}),
+      () => db.getMany(["a"], {branches: ["main"], branchesPrefix: ""}),
+      () => db.getMany(["a"], {branches: ["main"], branch: "main"}),
+      () => db.getMany(["a"], {branchesPrefix: "\0"}),
+      () => db.getMany(["a"], {branches: ["ma\0in"]}),
+      () => db.getMany(["\0"], {branchesPrefix: ""}),
+      () => db.getMany(["a"], {limit: 1}),
+      () => db.getMany(["a"], {branches: ["main"], limit: 0}),
       () => db.diff("--prefix", "main"),
       () => db.execute(["--durability", "buffered", "anything"]),
       () => db.execute(["get", "invalid\0key"]),
@@ -199,6 +235,13 @@ for (const backend of ["cli", "wasm"]) {
     assert.deepEqual(db.status(), before);
   });
 }
+
+test("getMany issues one command to the volume", () => {
+  const calls = [];
+  const db = fromVolume({execute(args) { calls.push(args); return new Uint8Array(); }});
+  assert.deepEqual(db.getMany(["meta", "doc/1"], {branches: ["main", "run-a"], limit: 2}), []);
+  assert.deepEqual(calls, [["get-many", "--branches", "main,run-a", "--keys", "meta,doc/1", "--limit", "2"]]);
+});
 
 test("WASM volume, native file and reopened image interoperate without sharing mutable bytes", async t => {
   const path = tempFile(t);

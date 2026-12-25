@@ -43,6 +43,18 @@ function integer(value, minimum = 0) {
   return String(value);
 }
 
+function listed(values, width) {
+  if (!Array.isArray(values) || !values.length || values.length > 256) {
+    throw new TypeError("Expected an array of 1 to 256 strings");
+  }
+  for (const value of values) {
+    if (!string(value) || value.includes(",") || Buffer.byteLength(value) > width) {
+      throw new TypeError(`Expected a nonempty string without commas up to ${width} bytes`);
+    }
+  }
+  return values.join(",");
+}
+
 function record(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       ![null, Object.prototype].includes(Object.getPrototypeOf(value))) {
@@ -84,7 +96,7 @@ function embedding(values) {
 
 function database(backend, invoke) {
   const execute = (args, data = new Uint8Array()) => {
-    if (!Array.isArray(args) || !args.length || !/^[a-z]+$/.test(string(args[0]))) {
+    if (!Array.isArray(args) || !args.length || !/^(?:[a-z]+|get-many)$/.test(string(args[0]))) {
       throw new TypeError("Expected a BloodDB command without a database path");
     }
     for (const arg of args) string(arg);
@@ -124,6 +136,16 @@ function database(backend, invoke) {
       return json(["put", id, "--type", kind, "--stdin", ...flags(options, write)], data);
     },
     get(id, options = {}) { return json(["get", id, ...flags(options, [...view, "rev"])]); },
+    getMany(keys, options) {
+      const {branches, branchesPrefix, ...extra} = record(options);
+      const explicit = Object.hasOwn(options, "branches");
+      if (explicit === Object.hasOwn(options, "branchesPrefix")) {
+        throw new TypeError("Choose exactly one of branches and branchesPrefix");
+      }
+      const selector = explicit ? ["--branches", listed(branches, 96)] : ["--branches-prefix", string(branchesPrefix)];
+      if (!explicit && Buffer.byteLength(branchesPrefix) > 96) throw new RangeError("Prefix exceeds 96 bytes");
+      return rows(["get-many", ...selector, "--keys", listed(keys, 256), ...flags(extra, ["limit"])]);
+    },
     getRaw(id, options = {}) { return execute(["get", id, "--raw", ...flags(options, [...view, "rev"])]); },
     history(id, options = {}) { return json(["history", id, ...flags(options, view)]).revisions; },
     delete(id, options = {}) { return json(["delete", id, ...flags(options, write)]); },

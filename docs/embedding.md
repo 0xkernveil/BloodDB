@@ -37,6 +37,15 @@ PY
 
 `Database.execute` accepts raw stdin via `data=` and returns bytes. `result` decodes one JSON result. Set `capacity=` for larger responses. `put` maps a Python dict, string and bytes to JSON, text and bytes respectively. `get` returns exact payload bytes and can retry a large read. A concurrent writer may advance an unpinned view between calls. Branch and snapshot options are passed through to the engine.
 
+For [multi-branch reads](branches.md#reading-keys-across-branches), pass `["get-many","example.bdb","--branches","main,release-a","--keys","meta,doc/1"]` to `blooddb_exec`. Its output is NDJSON. Python returns a list of decoded rows from one call.
+
+```python
+rows = db.get_many(["meta", "doc/1"], branches=["main", "release-a"])
+recent = db.get_many(["meta"], branches_prefix="run-", limit=10, capacity=262144)
+```
+
+Check `row["found"]` before reading `rev`, `kind` or the value. Supply enough `capacity` up front (default 65,536 bytes). `get_many` raises `ResponseTooLarge` without retrying, so a call always observes one set of heads. Use `db.execute("get-many", "--branches", "main", "--keys", "meta")` for the original NDJSON number spellings.
+
 ## WebAssembly
 
 `make wasm` uses Blood 0.0.22 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. Set `LLVM_PREFIX` and `BLOOD_WASM_LD` for other installations. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).
