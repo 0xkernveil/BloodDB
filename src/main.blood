@@ -140,6 +140,7 @@ priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.
         execute2(fd, mut store, a)?
         return
     }
+    check_file(header)?
     if op != "verify" && op != "repair" { check_args(a)? }
     let idx = scan(fd, size, seed, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
     if op == "verify" {

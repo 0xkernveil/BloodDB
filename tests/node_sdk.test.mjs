@@ -272,3 +272,14 @@ test("CLI startup and output-limit failures surface without retries", t => {
   assert.throws(() => tiny.put("once", "written"), {code: "ENOBUFS"});
   assert.equal(db.history("once").length, 1);
 });
+
+test("CLI reserves diagnostic headroom at the exact 64 MiB output boundary", t => {
+  const path = tempFile(t);
+  const db = openCli(path);
+  db.init();
+  db.put("x", "z".repeat(1048492));
+  for (let i = 0; i < 65; i++) {
+    db.branch("b" + String(i).padStart(3, "0"));
+  }
+  assert.throws(() => db.getMany(["x"], {branchesPrefix: "b"}), error("ERR_LIMIT_EXCEEDED", 2));
+});

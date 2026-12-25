@@ -145,6 +145,16 @@ class GetMany(StoreCase):
         self.db.write_bytes(original_header())
         self.raw("put", "meta", "{}")
         self.assertEqual(self.result("get-many", *args)["doc"], {})
+        good = self.db.read_bytes()
+        bad_ver = bytearray(good)
+        bad_ver[8] = 3
+        self.db.write_bytes(bad_ver)
+        self.fail_with("ERR_CORRUPT", "get-many", *args, rc=4)
+        from tests.wire import crc32c
+        v3 = bytearray(bad_ver)
+        v3[60:64] = crc32c(bytes(v3[:60])).to_bytes(4, "little")
+        self.db.write_bytes(v3)
+        self.fail_with("ERR_UNSUPPORTED_VERSION", "get-many", *args, rc=4)
 
     def test_truncation_torn_tail_and_damaged_scoped_payload(self):
         self.raw("branch", "create", "run-001")

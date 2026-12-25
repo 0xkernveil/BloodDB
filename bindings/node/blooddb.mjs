@@ -217,8 +217,14 @@ export function openCli(path, {binary = build("blooddb"), timeoutMs = 60000, max
   const file = resolve(path);
   integer(timeoutMs, 1);
   integer(maxBuffer, 1);
+  const diagnosticHeadroom = 64 * 1024;
   return database("cli", ([op, ...args], input) => {
-    const proc = spawnSync(executable, [op, file, ...args], {input, timeout: timeoutMs, maxBuffer, shell: false});
+    const proc = spawnSync(executable, [op, file, ...args], {
+      input,
+      timeout: timeoutMs,
+      maxBuffer: maxBuffer + diagnosticHeadroom,
+      shell: false
+    });
     if (proc.error || proc.signal) {
       throw new BloodDBError(proc.status, {
         code: proc.error?.code || "ERR_SIGNAL",
@@ -229,6 +235,12 @@ export function openCli(path, {binary = build("blooddb"), timeoutMs = 60000, max
       let diagnostic;
       try { diagnostic = JSON.parse(decoder.decode(proc.stderr)).error; } catch { /* invalid diagnostic */ }
       throw new BloodDBError(proc.status, diagnostic || {code: "ERR_CLI", message: "Invalid CLI diagnostic"});
+    }
+    if (proc.stdout.byteLength > maxBuffer) {
+      throw new BloodDBError(null, {
+        code: "ENOBUFS",
+        message: "CLI output exceeded maxBuffer."
+      });
     }
     return new Uint8Array(proc.stdout.buffer, proc.stdout.byteOffset, proc.stdout.byteLength);
   });

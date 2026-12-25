@@ -109,6 +109,14 @@ test("the bundled controls switch demos and require confirmation to replace the 
   await demos[1].click();
   await controls["workbench-tab"].click();
   assert.equal(controls.key.textContent, "guide");
+  controls.content.value = '{"unsaved":true}';
+  controls.query.value = "get-many --branches main --keys guide";
+  await controls.command.listeners.submit({preventDefault() {}});
+  assert.ok(!controls.dialog.open);
+  assert.equal(controls.content.value, '{"unsaved":true}');
+  const render = node => typeof node === "string" ? node : (node.textContent || "") + node.children.map(render).join("");
+  assert.match(render(controls.result), /"key": "guide"/);
+  assert.equal(controls.context.textContent, "");
 });
 
 test("drop the rogue branch, retaining main and the baseline", async () => {
