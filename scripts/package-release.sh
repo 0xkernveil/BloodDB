@@ -74,6 +74,44 @@ need() {
     fi
 }
 
+refuse_symlink_path() {
+    path=$1
+    current=""
+    oldifs=$IFS
+    IFS=/
+    # Walk each prefix so a parent symlink cannot redirect later writes.
+    set -- $path
+    IFS=$oldifs
+    if [ "${path#/}" != "$path" ]; then
+        current=""
+    else
+        current=$(pwd)
+    fi
+    for part in "$@"; do
+        [ -n "$part" ] || continue
+        if [ -z "$current" ]; then
+            current="/$part"
+        else
+            current="$current/$part"
+        fi
+        if [ -L "$current" ]; then
+            echo "Refusing symlink path: $current" >&2
+            exit 1
+        fi
+    done
+}
+
+publish_file() {
+    src=$1
+    dest=$2
+    refuse_symlink_path "$dest"
+    if [ -L "$dest" ]; then
+        echo "Refusing to overwrite symlink: $dest" >&2
+        exit 1
+    fi
+    mv "$src" "$dest"
+}
+
 need "$root/build/blooddb"
 need "$root/build/blooddb.h"
 need "$root/build/libblooddb.a"
@@ -86,14 +124,34 @@ if [ ! -x "$root/build/blooddb" ]; then
     exit 1
 fi
 
+built_version=$("$root/build/blooddb" --version)
+case "$version" in
+    v[0-9]*.[0-9]*.[0-9]*)
+        expected_version="blooddb ${version#v}"
+        if [ "$built_version" != "$expected_version" ]; then
+            echo "Binary version mismatch: expected $expected_version, got $built_version" >&2
+            exit 1
+        fi
+        ;;
+esac
+
+if [ -L "$outdir" ]; then
+    echo "Refusing symlink output directory: $outdir" >&2
+    exit 1
+fi
 mkdir -p "$outdir"
+refuse_symlink_path "$outdir"
 outdir=$(CDPATH= cd -- "$outdir" && pwd)
+refuse_symlink_path "$outdir"
+
 archive_name="blooddb-${version}-${target}.tar.gz"
 archive="$outdir/$archive_name"
+checksum="$outdir/${archive_name}.sha256"
 stage=$(mktemp -d "${TMPDIR:-/tmp}/blooddb-stage.XXXXXX")
 unpack=$(mktemp -d "${TMPDIR:-/tmp}/blooddb-unpack.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/blooddb-work.XXXXXX")
 cleanup() {
-    rm -rf "$stage" "$unpack"
+    rm -rf "$stage" "$unpack" "$work"
 }
 trap cleanup EXIT
 
@@ -109,7 +167,7 @@ chmod 755 "$stage/$prefix/blooddb" "$stage/$prefix/$shared"
 chmod 644 "$stage/$prefix/blooddb.h" "$stage/$prefix/libblooddb.a" \
     "$stage/$prefix/LICENSE" "$stage/$prefix/README.md"
 
-python3 - "$stage" "$prefix" "$archive" <<'PY'
+python3 - "$stage" "$prefix" "$work/$archive_name" <<'PY'
 import gzip
 import io
 import sys
@@ -158,9 +216,9 @@ with archive.open("wb") as raw:
 PY
 
 echo "Archive contents:"
-tar -tzf "$archive"
+tar -tzf "$work/$archive_name"
 
-python3 - "$archive" "$prefix" "$shared" <<'PY'
+python3 - "$work/$archive_name" "$prefix" "$shared" <<'PY'
 import sys
 import tarfile
 
@@ -188,12 +246,26 @@ with tarfile.open(archive, "r:gz") as tar:
         raise SystemExit(f"Unexpected archive members: {sorted(names)} != {sorted(expected)}")
 PY
 
-tar -xzf "$archive" -C "$unpack"
+tar -xzf "$work/$archive_name" -C "$unpack"
 bin="$unpack/$prefix/blooddb"
 test -x "$bin"
 
 echo "Smoke-test extracted binary:"
-"$bin" --version
+extracted_version=$("$bin" --version)
+printf '%s\n' "$extracted_version"
+if [ "$extracted_version" != "$built_version" ]; then
+    echo "Extracted binary version mismatch: $extracted_version" >&2
+    exit 1
+fi
+case "$version" in
+    v[0-9]*.[0-9]*.[0-9]*)
+        expected_version="blooddb ${version#v}"
+        if [ "$extracted_version" != "$expected_version" ]; then
+            echo "Extracted binary version mismatch: expected $expected_version, got $extracted_version" >&2
+            exit 1
+        fi
+        ;;
+esac
 db="$unpack/smoke.bdb"
 "$bin" init "$db"
 "$bin" put "$db" smoke '{"ok":true}'
@@ -215,11 +287,14 @@ case "$host_os" in
 esac
 
 if command -v sha256sum >/dev/null 2>&1; then
-    digest=$(sha256sum "$archive" | awk '{print $1}')
-    (cd "$outdir" && sha256sum "$archive_name") >"$outdir/${archive_name}.sha256"
+    digest=$(sha256sum "$work/$archive_name" | awk '{print $1}')
+    printf '%s  %s\n' "$digest" "$archive_name" >"$work/${archive_name}.sha256"
 else
-    digest=$(shasum -a 256 "$archive" | awk '{print $1}')
-    (cd "$outdir" && shasum -a 256 "$archive_name") >"$outdir/${archive_name}.sha256"
+    digest=$(shasum -a 256 "$work/$archive_name" | awk '{print $1}')
+    printf '%s  %s\n' "$digest" "$archive_name" >"$work/${archive_name}.sha256"
 fi
+
+publish_file "$work/$archive_name" "$archive"
+publish_file "$work/${archive_name}.sha256" "$checksum"
 echo "SHA-256 $digest  $archive_name"
 echo "Wrote $archive"
