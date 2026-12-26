@@ -1,8 +1,9 @@
 namespace blooddb
 
-/// The caller owns all buffers. No C string, borrowed result or global
-/// handle crosses the boundary. The upper 32 bits are the command status.
-/// The lower 32 bits are the required number of output bytes.
+/// The caller owns all buffers. One-shot calls keep no C string, borrowed
+/// result or global handle across the boundary. Session handles are owned by
+/// the host table and never expose engine pointers. The upper 32 bits are the
+/// command status. The lower 32 bits are the required number of output bytes.
 priv fn result_word(code: u8, size: u64) -> u64 {
     if size > 4294967295 { return 4294967295 }
     (code.to_u64() << 32) | size

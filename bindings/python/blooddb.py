@@ -23,45 +23,68 @@ class ResponseTooLarge(Exception):
         super().__init__(f"Completed with status {status}, output needs {size} bytes")
 
 
+def _library(library=None):
+    name = "libblooddb.dylib" if sys.platform == "darwin" else "libblooddb.so"
+    default = Path(__file__).resolve().parents[2] / "build" / name
+    lib = c.CDLL(str(library or default))
+    lib.blooddb_exec.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t,
+                                 c.c_uint32, c.c_void_p, c.c_size_t]
+    lib.blooddb_exec.restype = c.c_uint64
+    lib.blood_thread_enter.argtypes = []
+    lib.blood_thread_enter.restype = c.c_int32
+    lib.blood_thread_leave.argtypes = []
+    lib.blood_thread_leave.restype = None
+    lib.blood_last_trap_code.argtypes = []
+    lib.blood_last_trap_code.restype = c.c_int32
+    if hasattr(lib, "blooddb_open"):
+        lib.blooddb_open.argtypes = [c.c_char_p, c.c_size_t, c.c_uint32, c.c_void_p, c.c_size_t]
+        lib.blooddb_open.restype = c.c_uint64
+        lib.blooddb_handle_exec.argtypes = [c.c_uint64, c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t,
+                                            c.c_void_p, c.c_size_t]
+        lib.blooddb_handle_exec.restype = c.c_uint64
+        lib.blooddb_close.argtypes = [c.c_uint64, c.c_void_p, c.c_size_t]
+        lib.blooddb_close.restype = c.c_uint64
+    return lib
+
+
+def _invoke(lib, call):
+    if lib.blood_thread_enter() != 0:
+        raise RuntimeError("Unable to register this thread with the Blood runtime")
+    try:
+        rc = call()
+        trap = lib.blood_last_trap_code()
+        if trap:
+            raise RuntimeError(f"Blood runtime trap {trap}")
+        return rc
+    finally:
+        lib.blood_thread_leave()
+
+
+def _decode(rc, out, capacity):
+    status, size = divmod(rc, 1 << 32)
+    if size > capacity:
+        raise ResponseTooLarge(status, size)
+    raw = out[:size]
+    if status:
+        raise BloodDBError(status, json.loads(raw)["error"])
+    return raw
+
+
 class Database:
     """One native lock per call. Use batch for a series of operations."""
 
     def __init__(self, path, *, library=None, buffered=False):
         self.path = str(path)
         self.buffered = buffered
-        name = "libblooddb.dylib" if sys.platform == "darwin" else "libblooddb.so"
-        default = Path(__file__).resolve().parents[2] / "build" / name
-        self.lib = c.CDLL(str(library or default))
-        self.lib.blooddb_exec.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t,
-                                         c.c_uint32, c.c_void_p, c.c_size_t]
-        self.lib.blooddb_exec.restype = c.c_uint64
-        self.lib.blood_thread_enter.argtypes = []
-        self.lib.blood_thread_enter.restype = c.c_int32
-        self.lib.blood_thread_leave.argtypes = []
-        self.lib.blood_thread_leave.restype = None
-        self.lib.blood_last_trap_code.argtypes = []
-        self.lib.blood_last_trap_code.restype = c.c_int32
+        self.lib = _library(library)
 
     def execute(self, command, *args, data=b"", capacity=65536):
         """Return bytes. Arguments are trusted and may name local files."""
         argv = json.dumps([command, self.path, *map(str, args)], ensure_ascii=False).encode()
         out = c.create_string_buffer(capacity)
-        if self.lib.blood_thread_enter() != 0:
-            raise RuntimeError("Unable to register this thread with the Blood runtime")
-        try:
-            rc = self.lib.blooddb_exec(argv, len(argv), data, len(data), self.buffered, out, capacity)
-            trap = self.lib.blood_last_trap_code()
-            if trap:
-                raise RuntimeError(f"Blood runtime trap {trap}")
-        finally:
-            self.lib.blood_thread_leave()
-        status, size = divmod(rc, 1 << 32)
-        if size > capacity:
-            raise ResponseTooLarge(status, size)
-        raw = out[:size]
-        if status:
-            raise BloodDBError(status, json.loads(raw)["error"])
-        return raw
+        rc = _invoke(self.lib, lambda: self.lib.blooddb_exec(
+            argv, len(argv), data, len(data), self.buffered, out, capacity))
+        return _decode(rc, out, capacity)
 
     def result(self, command, *args, **kwargs):
         return json.loads(self.execute(command, *args, **kwargs))
@@ -161,3 +184,53 @@ class Database:
     def edges(self, key, *options, capacity=65536):
         raw = self.execute("edge", "list", key, *options, capacity=capacity)
         return [json.loads(line) for line in raw.splitlines()]
+
+
+class Session(Database):
+    """Reusable native handle. Each command still locks, then releases the file."""
+
+    def __init__(self, path, *, library=None, buffered=False):
+        super().__init__(path, library=library, buffered=buffered)
+        if not hasattr(self.lib, "blooddb_open"):
+            raise RuntimeError("This BloodDB library does not export session handles")
+        out = c.create_string_buffer(4096)
+        encoded = self.path.encode()
+        rc = _invoke(self.lib, lambda: self.lib.blooddb_open(
+            encoded, len(encoded), int(self.buffered), out, 4096))
+        status, size = divmod(rc, 1 << 32)
+        if status:
+            raise BloodDBError(status, json.loads(out[:size])["error"])
+        self.handle = size
+
+    def execute(self, command, *args, data=b"", capacity=65536):
+        """Return bytes. Arguments are trusted and may name local files."""
+        if not self.handle:
+            raise BloodDBError(2, {"code": "ERR_INVALID_ARG", "message": "Session is closed"})
+        argv = json.dumps([command, self.path, *map(str, args)], ensure_ascii=False).encode()
+        out = c.create_string_buffer(capacity)
+        rc = _invoke(self.lib, lambda: self.lib.blooddb_handle_exec(
+            self.handle, argv, len(argv), data, len(data), out, capacity))
+        return _decode(rc, out, capacity)
+
+    def close(self):
+        handle, self.handle = getattr(self, "handle", 0), 0
+        if not handle:
+            return
+        out = c.create_string_buffer(4096)
+        rc = _invoke(self.lib, lambda: self.lib.blooddb_close(handle, out, 4096))
+        status, size = divmod(rc, 1 << 32)
+        if status:
+            raise BloodDBError(status, json.loads(out[:size])["error"])
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass

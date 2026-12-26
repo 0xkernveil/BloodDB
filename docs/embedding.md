@@ -1,6 +1,6 @@
 # Embedding BloodDB on macOS, Linux and the web
 
-Both targets are built by [the binding script](../scripts/build-bindings.sh) from the same Blood storage and command sources as the native executable. They call the engine in-process. Each operation opens and closes one database, so batch small operations together. These interfaces are experimental.
+Both targets are built by [the binding script](../scripts/build-bindings.sh) from the same Blood storage and command sources as the native executable. They call the engine in-process. One-shot operations open and close one database, so batch small operations together. A native session handle keeps a verified view across commands and still locks only for the duration of each call. These interfaces are experimental.
 
 For agents, use the [MCP setup guide](../mcp/README.md) to scope tool access to a private file. The [Node SDK](../bindings/node/README.md) offers the same high-level operations on an in-process WASM image or a native file via a CLI subprocess. Check the [platform matrix](platforms.md) before building.
 
@@ -15,6 +15,7 @@ cc -std=c11 -Ibuild tests/embedded.c build/libblooddb.a -o build/client
 
 - Include the generated header. Register each calling thread with `blood_thread_enter()`, check the return value, and call `blood_thread_leave()` when done. After every call check `blood_last_trap_code()` before interpreting the result.
 - `blooddb_exec` takes UTF-8 bytes for a JSON array of command arguments such as `["get","example.bdb","a","--raw"]`, an input byte slice for stdin, a `uint32_t` buffered flag (0 for Stable, 1 for buffered), and a caller-owned output byte slice. Use valid, non-overlapping buffers as the header specifies. Lengths exclude terminators. Avoid untrusted arguments, which can select native filesystem paths.
+- `blooddb_open` takes the database path bytes and the same buffered flag, then returns a packed status. On success the low 32 bits are a nonzero handle. `blooddb_handle_exec` runs one command on that handle with the same JSON argv form as `blooddb_exec`, including the bound path. `blooddb_close` releases the handle. A closed, unknown or null handle returns `ERR_INVALID_ARG`. The handle does not keep an exclusive write lock between commands. Each call reopens the path, checks file identity, and refreshes cached metadata when another writer or a replaced file changed the generation.
 - The upper 32 bits of the result are the command exit code. The low 32 bits give output length in bytes. Zero status returns command output, otherwise a JSON diagnostic. If the result exceeds capacity the destination stays untouched. **The operation already ran.** Never retry a write solely to obtain a longer result. Use `--if-head` for conditional writes, `--atomic` when the entire batch must succeed and immutable views for repeatable reads.
 - The native adapter captures output before copying it. Budget memory for results as well as storage. Use the CLI for large streaming exports. Native commands use the same cooperative nonblocking file locks as the CLI.
 
@@ -40,6 +41,8 @@ PY
 ```
 
 `Database.execute` accepts raw stdin via `data=` and returns bytes. `result` decodes one JSON result. Set `capacity=` for larger responses. `put` maps a Python dict, string and bytes to JSON, text and bytes respectively. `get` returns exact payload bytes and can retry a large read. A concurrent writer may advance an unpinned view between calls. Branch and snapshot options are passed through to the engine.
+
+`Session` is the reusable form of `Database`. Open it with `with Session(path) as db:` or call `close()` explicitly. Methods match `Database`. The handle still observes later writes from another process or `Database` instance, and a closed session rejects further commands.
 
 For [multi-branch reads](branches.md#reading-keys-across-branches), pass `["get-many","tasks.bdb","--branches","main,release-a","--keys","task"]` to `blooddb_exec`. Its output is NDJSON. Python returns a list of decoded rows from one call.
 

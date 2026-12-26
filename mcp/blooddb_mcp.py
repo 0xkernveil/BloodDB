@@ -17,7 +17,7 @@ from blooddb_tools import InvalidInput, NegativeZero, NumberToken, catalog, comm
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from blooddb import BloodDBError, Database, ResponseTooLarge  # noqa: E402
+from blooddb import BloodDBError, Database, ResponseTooLarge, Session  # noqa: E402
 
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2024-11-05")
@@ -90,6 +90,7 @@ class Engine:
         self.cli = cli.resolve()
         self.library = library
         self.native = mode != "cli"
+        self.sessions = {}
         if self.native:
             try:
                 # The constructor binds symbols only. No database is opened.
@@ -104,8 +105,12 @@ class Engine:
     def execute(self, path, argv, data):
         op, *args = argv
         if self.native:
-            db = Database(path, library=self.library)
-            return db.execute(op, *args, data=data, capacity=MAX_OUTPUT)
+            key = str(path)
+            session = self.sessions.get(key)
+            if session is None:
+                session = Session(path, library=self.library)
+                self.sessions[key] = session
+            return session.execute(op, *args, data=data, capacity=MAX_OUTPUT)
         # Bound Python memory even for a long history. TemporaryFile is private
         # and unlinked on POSIX. Keep diagnostics separate from partial results.
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as diagnostic:

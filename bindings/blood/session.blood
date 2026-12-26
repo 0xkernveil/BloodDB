@@ -1,0 +1,110 @@
+namespace blooddb
+
+priv const SESSION_FRAME: u64 = 67108864
+priv const SESSION_CLOSE: u32 = 4294967295
+
+priv shareable extern service HostSession {
+    fn open(path: [u8], buffered: u32, mut output: [u8]) -> u64 = "bdb_host_open"
+    fn exec(handle: u64, argv: [u8], input: [u8], mut output: [u8]) -> u64 = "bdb_host_exec"
+    fn close(handle: u64, mut output: [u8]) -> u64 = "bdb_host_close"
+}
+
+priv fn pipe_read_exact(fd: std.os.Fd, n: u64) -> std.bytes.Bytes
+    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    if n > SESSION_FRAME { fail err("ERR_LIMIT_EXCEEDED") }
+    let b = std.bytes.Bytes.new()
+    while b.len() < n {
+        let want = n - b.len()
+        let chunk = std.bytes.Bytes.new()
+        chunk.resize(want, 0)
+        let got = std.os.Fd.read(fd, mut chunk.slice_mut(0, want))?
+        if got == 0 || got > want { fail err("ERR_IO") }
+        b.push_bytes(chunk.view_of()[0..got])
+    }
+    b
+}
+
+priv fn pipe_read_u32(fd: std.os.Fd) -> u32 needs { std.os.Libc } fails { Error, std.os.Errno } {
+    let b = pipe_read_exact(fd, 4)?
+    std.bytes.load_u32_le(b, 0)
+}
+
+priv fn pipe_write_frame(raw: i32, status: u32, payload: [u8])
+    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    if payload.len > SESSION_FRAME { fail err("ERR_LIMIT_EXCEEDED") }
+    let header = std.bytes.Bytes.new()
+    header.push_u32_le(status)
+    header.push_u32_le(payload.len.to_u32())
+    std.os.write_raw_all(raw, header)?
+    if payload.len > 0 { std.os.write_raw_all(raw, payload)? }
+}
+
+priv fn run_session(bound: str, argv: [u8], input: [u8], durable: bool, mut cache: SessionCache)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let args = argv_json(argv) catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG"), _ => ? }
+    if args[1] != bound { fail err("ERR_INVALID_ARG") }
+    std.sys.Stdio.CaptureControl.feed(input)
+    command_cached(args, durable, mut cache)?
+}
+
+/// Own one database view for the life of a native handle. The worker locks
+/// only while a command runs, then releases the descriptor so other
+/// processes can read or write. Cached state is reused only when the locked
+/// file identity and format-2 slot still match.
+@export("blooddb_session_main")
+pub fn blooddb_session_main(path: [u8], buffered: u32, cmd_fd: i32, res_fd: i32) -> u32 {
+    provide { std.sys.SystemFs, std.sys.Random.Live, std.sys.Stdio.Capture, std.os.Libc } {
+        try {
+            if buffered > 1 { return 1 }
+            let bound = std.text.from_utf8_slice(path) catch { std.Malformed { .. } => return 1 }
+            if bound.is_empty() || bound.contains("\x00") { return 1 }
+            let input_fd = std.os.from_raw(cmd_fd)
+            defer { let _ = std.os.into_raw(move input_fd) }
+            let cache = empty_cache(buffered == 0)
+            loop {
+                let argv_len = pipe_read_u32(input_fd)?
+                if argv_len == SESSION_CLOSE { break }
+                let argv = pipe_read_exact(input_fd, argv_len.to_u64())?
+                let input_len = pipe_read_u32(input_fd)?
+                let input = pipe_read_exact(input_fd, input_len.to_u64())?
+                std.sys.Stdio.CaptureControl.clear_stdout()
+                std.sys.Stdio.CaptureControl.clear_stderr()
+                try {
+                    run_session(bound, argv, input, buffered == 0, mut cache)?
+                    let result = std.sys.Stdio.CaptureControl.stdout_bytes()
+                    pipe_write_frame(res_fd, 0, result)?
+                } catch {
+                    Error { code, line, imported, details } => {
+                        drop_cache(mut cache, buffered == 0)
+                        let status = exit_code(code).to_u32()
+                        let message = diagnostic(Error { code, line, imported, details })
+                        pipe_write_frame(res_fd, status, message)?
+                    }
+                    std.sys.IoError { .. } | std.os.Errno { .. } => {
+                        drop_cache(mut cache, buffered == 0)
+                        pipe_write_frame(res_fd, 1, diagnostic(err("ERR_IO")))?
+                    }
+                }
+            }
+            0
+        } catch {
+            Error { .. } | std.os.Errno { .. } => 1
+        }
+    }
+}
+
+@export("blooddb_open")
+pub fn blooddb_open(path: [u8], buffered: u32, mut output: [u8]) -> u64 {
+    provide { HostSession } { HostSession.open(path, buffered, mut output) }
+}
+
+@export("blooddb_handle_exec")
+pub fn blooddb_handle_exec(handle: u64, argv: [u8], input: [u8], mut output: [u8]) -> u64 {
+    provide { HostSession } { HostSession.exec(handle, argv, input, mut output) }
+}
+
+@export("blooddb_close")
+pub fn blooddb_close(handle: u64, mut output: [u8]) -> u64 {
+    provide { HostSession } { HostSession.close(handle, mut output) }
+}

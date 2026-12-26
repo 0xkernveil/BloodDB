@@ -1,0 +1,67 @@
+"""Run from the root with PYTHONPATH=bindings/python after make bindings."""
+from pathlib import Path
+import json
+import os
+import subprocess
+import tempfile
+
+from blooddb import BloodDBError, Database, Session
+
+
+CLI = Path(__file__).resolve().parents[1] / "build" / "blooddb"
+
+
+def smoke(path):
+    with Session(path, buffered=True) as db:
+        assert db.result("init") == {"latest_rev": 0}
+        assert db.put("k", {"n": 1})["rev"] == 1
+        assert json.loads(db.get("k")) == {"n": 1}
+        db.result("snapshot", "create", "base")
+        db.result("branch", "create", "work")
+        db.put("k", {"n": 2}, "--branch", "work")
+        assert json.loads(db.get("k")) == {"n": 1}
+        assert json.loads(db.get("k", "--branch", "work")) == {"n": 2}
+        assert json.loads(db.get("k", "--snapshot", "base")) == {"n": 1}
+        subprocess.check_call([CLI, "--durability", "buffered", "put", path, "k", '{"n":9}'])
+        assert json.loads(db.get("k")) == {"n": 9}
+        other = Database(path, buffered=True)
+        other.put("k", {"n": 10})
+        assert json.loads(db.get("k")) == {"n": 10}
+        db.put_vector  # attribute exists on Database
+    try:
+        db.get("k")
+    except BloodDBError as exc:
+        assert exc.code == "ERR_INVALID_ARG"
+    else:
+        raise AssertionError("closed session accepted a command")
+
+    with Session(path.with_suffix(".memory.bdb"), buffered=True) as mem:
+        mem.result("init", "--memory")
+        mem.batch([
+            {"op": "put", "id": "p", "text": "first"},
+            {"op": "vector", "id": "p", "vector": [1, 0, 0, 0]},
+            {"op": "edge", "from": "p", "relation": "mentions", "to": "q"},
+        ])
+        assert mem.search("p")["hits"][0]["id"] == "p"
+        assert mem.edges("q", "--incoming")[0]["from"] == "p"
+        assert mem.result("verify")["ok"]
+
+    gone = path.with_name("gone.bdb")
+    session = Session(gone, buffered=True)
+    session.result("init")
+    session.put("k", {"n": 1})
+    os.unlink(gone)
+    try:
+        session.get("k")
+    except BloodDBError as exc:
+        assert exc.code == "ERR_IO"
+    else:
+        raise AssertionError("unlinked database stayed readable")
+    session.close()
+    session.close()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as root:
+        smoke(Path(root) / "session.bdb")
+    print("PASS Python session handle, refresh, memory commands and close")

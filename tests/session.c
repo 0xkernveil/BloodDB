@@ -1,0 +1,119 @@
+/* Run in an empty temporary directory. */
+#include "blooddb.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static uint8_t output[8192];
+
+static uint64_t open_handle(const char *path) {
+    memset(output, 0, sizeof output);
+    uint64_t rc = blooddb_open((const uint8_t *)path, strlen(path), 1, output, sizeof output - 1);
+    if (blood_last_trap_code() || rc >> 32) {
+        fprintf(stderr, "open %s failed %llu trap %d %.180s\n",
+                path, (unsigned long long)rc, blood_last_trap_code(), (const char *)output);
+        assert(0);
+    }
+    assert((uint32_t)rc != 0);
+    return (uint32_t)rc;
+}
+
+static uint32_t run(uint64_t handle, const char *args, unsigned expected) {
+    memset(output, 0, sizeof output);
+    uint64_t rc = blooddb_handle_exec(handle, (const uint8_t *)args, strlen(args), NULL, 0,
+                                      output, sizeof output - 1);
+    if (blood_last_trap_code() || rc >> 32 != expected) {
+        fprintf(stderr, "handle %llu command %s returned %llu trap %d output %.180s\n",
+                (unsigned long long)handle, args, (unsigned long long)rc,
+                blood_last_trap_code(), (const char *)output);
+        assert(0);
+    }
+    return (uint32_t)rc;
+}
+
+static void expect(uint64_t handle, const char *args, unsigned status, const char *part) {
+    run(handle, args, status);
+    assert(strstr((const char *)output, part));
+}
+
+static const char *cli = "./blooddb";
+
+static int cli_run(const char *args) {
+    char cmd[1024];
+    if (snprintf(cmd, sizeof cmd, "%s %s", cli, args) >= (int)sizeof cmd) return -1;
+    return system(cmd);
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1) cli = argv[1];
+    assert(blood_thread_enter() == 0);
+
+    uint64_t bad = blooddb_open(NULL, 0, 1, output, sizeof output);
+    assert(bad >> 32 == 2);
+    bad = blooddb_open((const uint8_t *)"", 0, 1, output, sizeof output);
+    assert(bad >> 32 == 2);
+    assert(blooddb_handle_exec(0, (const uint8_t *)"[\"get\",\"s.bdb\",\"k\"]", 18, NULL, 0,
+                               output, sizeof output) >> 32 == 2);
+    assert(blooddb_close(0, output, sizeof output) >> 32 == 2);
+
+    uint64_t h = open_handle("session.bdb");
+    expect(h, "[\"init\",\"session.bdb\"]", 0, "\"latest_rev\":0");
+    expect(h, "[\"put\",\"session.bdb\",\"task\",\"{\\\"n\\\":1}\"]", 0, "\"rev\":1");
+    expect(h, "[\"get\",\"session.bdb\",\"task\",\"--raw\"]", 0, "{\"n\":1}");
+    expect(h, "[\"snapshot\",\"session.bdb\",\"create\",\"base\"]", 0, "\"rev\":1");
+    expect(h, "[\"branch\",\"session.bdb\",\"create\",\"work\"]", 0, "\"name\":\"work\"");
+    expect(h, "[\"put\",\"session.bdb\",\"task\",\"{\\\"n\\\":2}\",\"--branch\",\"work\"]", 0, "\"rev\":2");
+    expect(h, "[\"get\",\"session.bdb\",\"task\",\"--raw\"]", 0, "{\"n\":1}");
+    expect(h, "[\"get\",\"session.bdb\",\"task\",\"--raw\",\"--branch\",\"work\"]", 0, "{\"n\":2}");
+    expect(h, "[\"get\",\"session.bdb\",\"task\",\"--snapshot\",\"base\"]", 0, "1");
+    expect(h, "[\"get\",\"session.bdb\",\"missing\"]", 3, "ERR_NOT_FOUND");
+    expect(h, "[\"get\",\"other.bdb\",\"task\"]", 2, "ERR_INVALID_ARG");
+
+    assert(cli_run("--durability buffered put session.bdb task '{\"n\":9}'") == 0);
+    expect(h, "[\"get\",\"session.bdb\",\"task\",\"--raw\"]", 0, "{\"n\":9}");
+
+    uint64_t other = open_handle("session.bdb");
+    expect(other, "[\"put\",\"session.bdb\",\"task\",\"{\\\"n\\\":10}\"]", 0, "\"rev\":4");
+    expect(h, "[\"get\",\"session.bdb\",\"task\",\"--raw\"]", 0, "{\"n\":10}");
+    assert(blooddb_close(other, output, sizeof output) == 0);
+
+    expect(h, "[\"init\",\"memory.bdb\",\"--memory\"]", 2, "ERR_INVALID_ARG");
+    uint64_t mem = open_handle("memory.bdb");
+    expect(mem, "[\"init\",\"memory.bdb\",\"--memory\"]", 0, "\"latest_rev\":0");
+    const float vec[] = {0.25f, -0.5f, 0.25f, 0.5f};
+    memset(output, 0, sizeof output);
+    uint64_t rc = blooddb_handle_exec(mem,
+        (const uint8_t *)"[\"vector\",\"memory.bdb\",\"put\",\"v\",\"--f32le\"]",
+        strlen("[\"vector\",\"memory.bdb\",\"put\",\"v\",\"--f32le\"]"),
+        (const uint8_t *)vec, sizeof vec, output, sizeof output - 1);
+    assert(rc >> 32 == 0);
+    expect(mem, "[\"vector\",\"memory.bdb\",\"search\",\"--id\",\"v\"]", 0, "\"score\":1");
+    expect(mem, "[\"edge\",\"memory.bdb\",\"add\",\"v\",\"ref\",\"w\"]", 0, "\"rev\":2");
+    expect(mem, "[\"edge\",\"memory.bdb\",\"list\",\"w\",\"--incoming\"]", 0, "\"from\":\"v\"");
+    expect(mem, "[\"verify\",\"memory.bdb\"]", 0, "\"ok\":true");
+    assert(blooddb_close(mem, output, sizeof output) == 0);
+
+    assert(unlink("session.bdb") == 0);
+    run(h, "[\"get\",\"session.bdb\",\"task\"]", 1);
+    assert(blooddb_close(h, output, sizeof output) == 0);
+    assert(blooddb_close(h, output, sizeof output) >> 32 == 2);
+    assert(blooddb_handle_exec(h, (const uint8_t *)"[\"get\",\"session.bdb\",\"task\"]", 27, NULL, 0,
+                               output, sizeof output) >> 32 == 2);
+
+    uint64_t replaced = open_handle("replace.bdb");
+    expect(replaced, "[\"init\",\"replace.bdb\"]", 0, "\"latest_rev\":0");
+    expect(replaced, "[\"put\",\"replace.bdb\",\"k\",\"{\\\"n\\\":1}\"]", 0, "\"rev\":1");
+    assert(cli_run("dump replace.bdb --output replace.bdb.arc") == 0);
+    assert(unlink("replace.bdb") == 0);
+    assert(cli_run("load replace.bdb replace.bdb.arc") == 0);
+    expect(replaced, "[\"put\",\"replace.bdb\",\"k\",\"{\\\"n\\\":2}\"]", 0, "\"rev\":2");
+    expect(replaced, "[\"get\",\"replace.bdb\",\"k\",\"--raw\"]", 0, "{\"n\":2}");
+    assert(blooddb_close(replaced, output, sizeof output) == 0);
+
+    blood_thread_leave();
+    puts("PASS native session handle, refresh, replacement and lifecycle");
+    return 0;
+}
