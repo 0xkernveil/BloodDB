@@ -20,7 +20,7 @@
 Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1 GiB database, fork an isolated **writable branch** for an AI agent, inspect a field-level **diff**, run a guarded **3-way merge**, and query **exact SIMD vector embeddings and knowledge-graph edges** across any branch or point in history — all inside one `.bdb` file with zero servers, zero daemons, and zero hidden engines.
 
 > [!NOTE]
-> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.23`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Tested on Apple Silicon (macOS arm64 / APFS).
+> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.23`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Local full-suite checks include Apple Silicon (macOS arm64 / APFS) and Linux x86_64. See the [platform matrix](docs/platforms.md).
 
 ## Try BloodDB v0.6.0
 
@@ -198,7 +198,7 @@ JSONL
 We publish limits upfront so you never hit surprises:
 
 - **File links:** Opening an existing file for mutation fails with `ERR_IO` if the locked descriptor reports zero or multiple hard links. Keep the directory trusted against concurrent link changes.
-- **Platforms:** Blood `0.0.23` is pre-alpha. The full v0.6.0 suite ran on macOS arm64. The [platform matrix](docs/platforms.md) covers earlier Linux tests. Hosted v0.6.0 checks on Linux x86-64 and arm64 are pending. Windows is unverified.
+- **Platforms:** Blood `0.0.23` is pre-alpha. Local full v0.6.0 suites ran on macOS arm64 and Linux x86_64 with Blood `0.0.22`. Hosted CI passed `make test-all` on Linux x86-64 and arm64. See the [platform matrix](docs/platforms.md). Windows is unverified.
 - **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention by default; `--lock-timeout-ms` may wait up to 60000 ms; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.

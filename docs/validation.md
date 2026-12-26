@@ -12,6 +12,17 @@ Local integration on macOS 26.6.2 arm64 used Blood `0.0.22 (#609f4152, store vin
 - `make sanitize` passed 112 tests against each diagnostic CLI (ASan and UBSan). All 28 native Blood tests also passed separately under each sanitizer. The native library and WASM were built separately. This does not establish full instrumentation coverage.
 - WASM checks ran in Node. The offline, documentation and Pages HTML files matched byte-for-byte (1,263,682 bytes each). Browser UI and Linux execution were outside this local run.
 
+## Linux x86_64 · 2026-12-26
+
+Local run on Ubuntu 24.04.5 LTS, kernel 6.12.120+, ext4, glibc 2.39, Intel Xeon (KVM, 4 CPUs). Post-`v0.6.0` `main` commit `c44d782f53868bfa3db31bf4446191879a6142e1`. Blood `0.0.22 (#22a8a91f, store vintage #97d9c993)`, Python 3.12.3, Node 22.24.0, Clang and LLD 20.1.2, `LLVM_PREFIX=/usr/lib/llvm-20`. The CLI reported `blooddb 0.6.0`. Hosted CI for this commit is recorded separately below.
+
+- `make bootstrap` matched the pinned Linux x86_64 archive and compiler digests. `make demo-memory` completed.
+- `make test-all` passed 30 native Blood tests, 124 Python tests, three 1,000-step differential runs (13, 42, 129), static and shared C clients, ctypes, WASM interchange, six playground guide tests, 20 Node SDK tests and indexed history through 25,583 revisions. Lint reported zero findings.
+- `make test-mcp` passed 28 tests. Python discovery includes those MCP tests.
+- `make sanitize LLVM_PREFIX=/usr/lib/llvm-20` passed 124 Python tests against the ASan CLI and 124 against the UBSan CLI. The diagnostic links emitted `ld.lld` ICF warnings and no sanitizer runtime errors. Native Blood tests were not re-run under the sanitizers in this local pass. The native library and WASM were built separately.
+- Hosted [Linux x86_64](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876795) and [Linux ARM64](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876491) CI passed `make test-node-types` and `make test-all` on this commit. `make sanitize` was not yet enabled in hosted CI on that run. The macOS arm64 job in that workflow run was cancelled.
+- Not tested in this local Linux run: macOS after later documentation edits, local Linux arm64, browser `make test-playground`, `make test-node-types`, and physical power-loss.
+
 ## v0.5.1 experimental · 2026-12-24
 
 Local checks used macOS 26.6.2 arm64, Blood `0.0.19 (#54f5e63e, store vintage #c0ae8ad1)`, Python 3.14.5 and Node 22.22.3. The CLI reported `blooddb 0.5.1-experimental`.

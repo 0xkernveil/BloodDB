@@ -1,0 +1,311 @@
+name: BloodDB Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version label for dry-run archives
+        required: false
+        default: dry-run
+        type: string
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/package-release.sh"
+      - "scripts/bootstrap.sh"
+      - "scripts/build-native.sh"
+      - "scripts/build-bindings.sh"
+      - "Makefile"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      archive_name: ${{ steps.meta.outputs.archive_name }}
+      sha256: ${{ steps.meta.outputs.sha256 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+            arch: x86_64
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+          - target: darwin-arm64
+            runner: macos-26
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Confirm native architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          uname -sm
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+      - name: Install Clang, LLVM and LLD on macOS
+        if: runner.os == 'macOS'
+        run: brew install llvm@22 lld@22
+      - name: Install Clang, LLVM and LLD on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # Keep the LLVM 19+ minimum for WASM IR compatibility.
+          ver=20
+          for pkg in clang llvm lld; do
+            if ! apt-cache show --no-all-versions "$pkg-20" >/dev/null 2>&1; then
+              ver=19
+              break
+            fi
+          done
+          sudo apt-get install -y --no-install-recommends "clang-$ver" "llvm-$ver" "lld-$ver"
+          prefix="/usr/lib/llvm-$ver"
+          test -x "$prefix/bin/wasm-ld"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+          echo "LLVM_PREFIX=$prefix" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=$prefix/bin/wasm-ld" >> "$GITHUB_ENV"
+          echo "CC=clang-$ver" >> "$GITHUB_ENV"
+      - name: Resolve version label
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG_NAME: ${{ github.ref_name }}
+          DISPATCH_VERSION: ${{ inputs.version }}
+        run: |
+          case "$EVENT_NAME" in
+            push)
+              version=$TAG_NAME
+              printf '%s\n' "$version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
+                echo "Tag must match vMAJOR.MINOR.PATCH: $version" >&2
+                exit 1
+              }
+              ;;
+            workflow_dispatch) version=${DISPATCH_VERSION:-dry-run} ;;
+            *) version=dry-run ;;
+          esac
+          case "$version" in
+            "" | "." | ".." | *..* | *[!A-Za-z0-9._-]*)
+              echo "Invalid version label: $version" >&2
+              exit 1
+              ;;
+          esac
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Packaging version label: $version"
+      - name: Install verified Blood 0.0.23
+        run: make bootstrap
+      - name: Build native CLI and C bindings
+        run: |
+          make build
+          make bindings
+          test -x build/blooddb
+          test -f build/blooddb.h
+          test -f build/libblooddb.a
+      - name: Check binary version against the release tag
+        if: github.event_name == 'push'
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          expected="blooddb ${TAG_NAME#v}"
+          actual=$(./build/blooddb --version)
+          printf 'expected: %s\nactual: %s\n' "$expected" "$actual"
+          test "$actual" = "$expected"
+      - name: Run native and conformance tests
+        run: make test
+      - name: Package, smoke-test and checksum
+        id: meta
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist" "$RUNNER_TEMP/meta"
+          sh scripts/package-release.sh "$RELEASE_VERSION" "$TARGET" "$RUNNER_TEMP/dist"
+          archive_name="blooddb-${RELEASE_VERSION}-${TARGET}.tar.gz"
+          archive="$RUNNER_TEMP/dist/$archive_name"
+          test -f "$archive"
+          test ! -L "$archive"
+          if command -v sha256sum >/dev/null 2>&1; then
+            digest=$(sha256sum "$archive" | awk '{print $1}')
+          else
+            digest=$(shasum -a 256 "$archive" | awk '{print $1}')
+          fi
+          printf '%s  %s\n' "$digest" "$archive_name" > "$RUNNER_TEMP/meta/${TARGET}.sha256"
+          echo "archive_name=$archive_name" >> "$GITHUB_OUTPUT"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "Build digest $digest  $archive_name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blooddb-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist/blooddb-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blooddb-${{ matrix.target }}-meta
+          path: ${{ runner.temp }}/meta/${{ matrix.target }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  checksums:
+    name: SHA256SUMS
+    needs: build
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-linux-x86_64
+          path: dist/linux-x86_64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-linux-arm64
+          path: dist/linux-arm64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-darwin-arm64
+          path: dist/darwin-arm64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-linux-x86_64-meta
+          path: meta/linux-x86_64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-linux-arm64-meta
+          path: meta/linux-arm64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-darwin-arm64-meta
+          path: meta/darwin-arm64
+      - name: Verify build digests and write SHA256SUMS
+        run: |
+          set -eu
+          mkdir -p verified
+          : > SHA256SUMS.unsorted
+          for target in linux-x86_64 linux-arm64 darwin-arm64; do
+            meta="meta/$target/${target}.sha256"
+            test -f "$meta"
+            test ! -L "$meta"
+            expected_digest=$(awk '{print $1}' "$meta")
+            expected_name=$(awk '{print $2}' "$meta")
+            test -n "$expected_digest"
+            test -n "$expected_name"
+            archive="dist/$target/$expected_name"
+            test -f "$archive"
+            test ! -L "$archive"
+            actual_digest=$(sha256sum "$archive" | awk '{print $1}')
+            if [ "$actual_digest" != "$expected_digest" ]; then
+              echo "Digest mismatch for $expected_name: expected $expected_digest got $actual_digest" >&2
+              exit 1
+            fi
+            extra=$(find "dist/$target" -type f ! -name "$expected_name" | wc -l)
+            test "$extra" -eq 0
+            cp "$archive" "verified/$expected_name"
+            printf '%s  %s\n' "$expected_digest" "$expected_name" >> SHA256SUMS.unsorted
+          done
+          sort -k2 SHA256SUMS.unsorted > SHA256SUMS
+          cat SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SHA256SUMS
+          path: SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-linux-x86_64
+          path: dist/linux-x86_64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-linux-arm64
+          path: dist/linux-arm64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-darwin-arm64
+          path: dist/darwin-arm64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-linux-x86_64-meta
+          path: meta/linux-x86_64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-linux-arm64-meta
+          path: meta/linux-arm64
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: blooddb-darwin-arm64-meta
+          path: meta/darwin-arm64
+      - name: Verify build digests and write SHA256SUMS
+        run: |
+          set -eu
+          mkdir -p verified
+          : > SHA256SUMS.unsorted
+          for target in linux-x86_64 linux-arm64 darwin-arm64; do
+            meta="meta/$target/${target}.sha256"
+            test -f "$meta"
+            test ! -L "$meta"
+            expected_digest=$(awk '{print $1}' "$meta")
+            expected_name=$(awk '{print $2}' "$meta")
+            test -n "$expected_digest"
+            test -n "$expected_name"
+            archive="dist/$target/$expected_name"
+            test -f "$archive"
+            test ! -L "$archive"
+            actual_digest=$(sha256sum "$archive" | awk '{print $1}')
+            if [ "$actual_digest" != "$expected_digest" ]; then
+              echo "Digest mismatch for $expected_name: expected $expected_digest got $actual_digest" >&2
+              exit 1
+            fi
+            extra=$(find "dist/$target" -type f ! -name "$expected_name" | wc -l)
+            test "$extra" -eq 0
+            cp "$archive" "verified/$expected_name"
+            printf '%s  %s\n' "$expected_digest" "$expected_name" >> SHA256SUMS.unsorted
+          done
+          sort -k2 SHA256SUMS.unsorted > SHA256SUMS
+          cat SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 3
+      - name: Attach archives to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; refusing to overwrite published assets" >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --generate-notes \
+            --title "BloodDB $GITHUB_REF_NAME" \
+            verified/blooddb-*.tar.gz SHA256SUMS
