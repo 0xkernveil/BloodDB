@@ -72,3 +72,7 @@ The v0.0.22 tag resolves to `0d07ddcf89721ce27cff19f8a346029fc0f28937`. All thre
 ### Current workflows
 
 [CI](../.github/workflows/ci.yml) checks the architecture before running the native suite on each host. The [Pages workflow](../.github/workflows/pages.yml) rebuilds the offline demo, runs `make test-wasm` and uploads only the generated `index.html`. Publishing requires the owner to select **Settings → Pages → GitHub Actions**. Deployment is restricted to `main`, on relevant pushes or a manual run.
+
+### Release archives
+
+The [release workflow](../.github/workflows/release.yml) builds the native CLI and C bindings on the same three CI hosts with Blood 0.0.22. Each `blooddb-<version>-<target>.tar.gz` archive contains `blooddb`, `blooddb.h`, `libblooddb.a`, the host shared library, `LICENSE` and `README.md`. Tag pushes matching `v*` attach those archives and a combined `SHA256SUMS` file to a GitHub Release. A manual run uses the same build, package and smoke-test steps and uploads workflow artifacts without creating a release. Archive layout remains subject to owner review of [distribution](roadmap-and-open-questions.md) contents, supported environments and compatibility expectations.

@@ -1,0 +1,170 @@
+name: BloodDB Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version label for dry-run archives
+        required: false
+        default: dry-run
+        type: string
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-24.04
+            arch: x86_64
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            arch: aarch64
+          - target: darwin-arm64
+            runner: macos-26
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm native architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          uname -sm
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+      - name: Install Clang, LLVM and LLD on macOS
+        if: runner.os == 'macOS'
+        run: brew install llvm@22 lld@22
+      - name: Install Clang, LLVM and LLD on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          # Keep the LLVM 19+ minimum for WASM IR compatibility.
+          ver=20
+          for pkg in clang llvm lld; do
+            if ! apt-cache show --no-all-versions "$pkg-20" >/dev/null 2>&1; then
+              ver=19
+              break
+            fi
+          done
+          sudo apt-get install -y --no-install-recommends "clang-$ver" "llvm-$ver" "lld-$ver"
+          prefix="/usr/lib/llvm-$ver"
+          test -x "$prefix/bin/wasm-ld"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+          echo "LLVM_PREFIX=$prefix" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=$prefix/bin/wasm-ld" >> "$GITHUB_ENV"
+          echo "CC=clang-$ver" >> "$GITHUB_ENV"
+      - name: Resolve version label
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG_NAME: ${{ github.ref_name }}
+          DISPATCH_VERSION: ${{ inputs.version }}
+        run: |
+          case "$EVENT_NAME" in
+            push) version=$TAG_NAME ;;
+            workflow_dispatch) version=${DISPATCH_VERSION:-dry-run} ;;
+            *) version=dry-run ;;
+          esac
+          case "$version" in
+            "" | *[!A-Za-z0-9._-]*)
+              echo "Invalid version label: $version" >&2
+              exit 1
+              ;;
+          esac
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Packaging version label: $version"
+      - name: Install verified Blood 0.0.22
+        run: make bootstrap
+      - name: Build native CLI and C bindings
+        run: |
+          make build
+          make bindings
+          test -x build/blooddb
+          test -f build/blooddb.h
+          test -f build/libblooddb.a
+      - name: Package, smoke-test and checksum
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          sh scripts/package-release.sh "$RELEASE_VERSION" "${{ matrix.target }}" "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blooddb-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist/blooddb-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  checksums:
+    name: SHA256SUMS
+    needs: build
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write combined SHA256SUMS
+        run: |
+          cd dist
+          ls -l
+          sha256sum blooddb-*.tar.gz | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write combined SHA256SUMS
+        run: |
+          cd dist
+          ls -l
+          sha256sum blooddb-*.tar.gz | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 3
+      - name: Attach archives to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --generate-notes \
+            --title "BloodDB $GITHUB_REF_NAME" \
+            dist/blooddb-*.tar.gz dist/SHA256SUMS
