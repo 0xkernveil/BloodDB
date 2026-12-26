@@ -93,6 +93,11 @@ static int write_all(int fd, const void *buf, size_t n) {
     return 0;
 }
 
+int32_t bdb_host_send(int32_t fd, const uint8_t *buf, size_t len) {
+    if (fd < 0 || (!buf && len)) return -1;
+    return write_all(fd, buf, len) == 0 ? 0 : -1;
+}
+
 static int read_all(int fd, void *buf, size_t n) {
     uint8_t *p = buf;
     while (n) {
@@ -265,10 +270,6 @@ uint64_t bdb_host_exec(uint64_t handle, const uint8_t *argv, size_t argv_len,
         pthread_mutex_unlock(&table_lock);
         return fail_diag(2, "ERR_INVALID_ARG", "Invalid arguments. Run blooddb --help", output, capacity);
     }
-    if (s->poisoned) {
-        pthread_mutex_unlock(&table_lock);
-        return fail_diag(1, "ERR_IO", "File, lock, sync or stream operation failed", output, capacity);
-    }
     s->in_flight++;
     pthread_mutex_unlock(&table_lock);
 
@@ -291,7 +292,6 @@ uint64_t bdb_host_exec(uint64_t handle, const uint8_t *argv, size_t argv_len,
     pthread_mutex_unlock(&s->lock);
 
     pthread_mutex_lock(&table_lock);
-    if (io) s->poisoned = 1;
     s->in_flight--;
     if (s->in_flight == 0) pthread_cond_broadcast(&s->idle);
     pthread_mutex_unlock(&table_lock);

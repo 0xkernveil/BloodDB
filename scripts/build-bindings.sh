@@ -22,7 +22,8 @@ case "$target" in
         cp bindings/c/session.c "$pkg/session.c"
         ffi='Ffi {
         symbols: ["blooddb_exec", "blooddb_open", "blooddb_handle_exec", "blooddb_close",
-                  "blooddb_session_main", "bdb_host_open", "bdb_host_exec", "bdb_host_close"]
+                  "blooddb_session_main", "bdb_host_open", "bdb_host_exec", "bdb_host_close",
+                  "bdb_host_send"]
         common: Link { c_sources: ["session.c"] }
     }' ;;
     memory)

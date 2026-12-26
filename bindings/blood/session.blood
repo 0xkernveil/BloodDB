@@ -7,6 +7,7 @@ priv shareable extern service HostSession {
     fn open(path: [u8], buffered: u32, mut output: [u8]) -> u64 = "bdb_host_open"
     fn exec(handle: u64, argv: [u8], input: [u8], mut output: [u8]) -> u64 = "bdb_host_exec"
     fn close(handle: u64, mut output: [u8]) -> u64 = "bdb_host_close"
+    fn send(fd: i32, data: [u8]) -> i32 = "bdb_host_send"
 }
 
 priv fn pipe_read_exact(fd: std.os.Fd, n: u64) -> std.bytes.Bytes
@@ -30,18 +31,19 @@ priv fn pipe_read_u32(fd: std.os.Fd) -> u32 needs { std.os.Libc } fails { Error,
 }
 
 priv fn pipe_write_frame(raw: i32, status: u32, payload: [u8])
-    needs { std.os.Libc } fails { Error, std.os.Errno } {
+    needs { HostSession } fails { Error } {
     if payload.len > SESSION_FRAME { fail err("ERR_LIMIT_EXCEEDED") }
     let header = std.bytes.Bytes.new()
     header.push_u32_le(status)
     header.push_u32_le(payload.len.to_u32())
-    std.os.write_raw_all(raw, header)?
-    if payload.len > 0 { std.os.write_raw_all(raw, payload)? }
+    if HostSession.send(raw, header) != 0 { fail err("ERR_IO") }
+    if payload.len > 0 && HostSession.send(raw, payload) != 0 { fail err("ERR_IO") }
 }
 
 priv fn drain_stdin() needs { std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
     let trash = std.bytes.Bytes.new()
     while std.sys.Stdio.CaptureControl.stdin_left() > 0 {
+        trash.clear()
         let n = std.sys.Stdio.read_in_max(mut trash, 65536)?
         if n == 0 { break }
     }
@@ -67,7 +69,7 @@ priv fn run_session(bound: str, argv: [u8], input: [u8], durable: bool, mut cach
 /// file identity and format-2 slot still match.
 @export("blooddb_session_main")
 pub fn blooddb_session_main(path: [u8], buffered: u32, cmd_fd: i32, res_fd: i32) -> u32 {
-    provide { std.sys.SystemFs, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.Clock.Live, std.os.Libc } {
+    provide { std.sys.SystemFs, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.Clock.Live, std.os.Libc, HostSession } {
         try {
             if buffered > 1 { return 1 }
             let bound = std.text.from_utf8_slice(path) catch { std.Malformed { .. } => return 1 }
