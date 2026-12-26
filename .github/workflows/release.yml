@@ -12,6 +12,13 @@ on:
         default: dry-run
         type: string
   pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/package-release.sh"
+      - "scripts/bootstrap.sh"
+      - "scripts/build-native.sh"
+      - "scripts/build-bindings.sh"
+      - "Makefile"
 
 permissions:
   contents: read
@@ -44,6 +51,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
       - name: Confirm native architecture
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
@@ -84,7 +94,7 @@ jobs:
             *) version=dry-run ;;
           esac
           case "$version" in
-            "" | *[!A-Za-z0-9._-]*)
+            "" | "." | ".." | *..* | *[!A-Za-z0-9._-]*)
               echo "Invalid version label: $version" >&2
               exit 1
               ;;
@@ -93,6 +103,8 @@ jobs:
           echo "Packaging version label: $version"
       - name: Install verified Blood 0.0.22
         run: make bootstrap
+      - name: Run native and conformance tests
+        run: make test
       - name: Build native CLI and C bindings
         run: |
           make build
@@ -101,9 +113,11 @@ jobs:
           test -f build/blooddb.h
           test -f build/libblooddb.a
       - name: Package, smoke-test and checksum
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           mkdir -p "$RUNNER_TEMP/dist"
-          sh scripts/package-release.sh "$RELEASE_VERSION" "${{ matrix.target }}" "$RUNNER_TEMP/dist"
+          sh scripts/package-release.sh "$RELEASE_VERSION" "$TARGET" "$RUNNER_TEMP/dist"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: blooddb-${{ matrix.target }}
@@ -163,8 +177,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --verify-tag \
-            --generate-notes \
-            --title "BloodDB $GITHUB_REF_NAME" \
-            dist/blooddb-*.tar.gz dist/SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber \
+              dist/blooddb-*.tar.gz dist/SHA256SUMS
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --verify-tag \
+              --generate-notes \
+              --title "BloodDB $GITHUB_REF_NAME" \
+              dist/blooddb-*.tar.gz dist/SHA256SUMS
+          fi

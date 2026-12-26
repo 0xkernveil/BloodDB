@@ -21,20 +21,27 @@ outdir=${3:-dist}
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 
 case "$version" in
-    "" | *[!A-Za-z0-9._-]*)
+    "" | "." | ".." | *..* | *[!A-Za-z0-9._-]*)
         echo "Invalid version label: $version" >&2
         exit 2
         ;;
 esac
 
 case "$target" in
-    linux-x86_64 | linux-arm64)
+    linux-x86_64)
         shared=libblooddb.so
         expected_os=Linux
+        expected_arch=x86_64
+        ;;
+    linux-arm64)
+        shared=libblooddb.so
+        expected_os=Linux
+        expected_arch="aarch64 arm64"
         ;;
     darwin-arm64)
         shared=libblooddb.dylib
         expected_os=Darwin
+        expected_arch=arm64
         ;;
     *)
         echo "Unknown release target: $target" >&2
@@ -43,14 +50,26 @@ case "$target" in
 esac
 
 host_os=$(uname -s)
+host_arch=$(uname -m)
 if [ "$host_os" != "$expected_os" ]; then
     echo "Target $target requires $expected_os, host is $host_os" >&2
     exit 1
 fi
+arch_ok=0
+for arch in $expected_arch; do
+    if [ "$host_arch" = "$arch" ]; then
+        arch_ok=1
+        break
+    fi
+done
+if [ "$arch_ok" -ne 1 ]; then
+    echo "Target $target requires architecture $expected_arch, host is $host_arch" >&2
+    exit 1
+fi
 
 need() {
-    if [ ! -e "$1" ]; then
-        echo "Missing build output: $1" >&2
+    if [ ! -f "$1" ] || [ -L "$1" ]; then
+        echo "Missing regular build output: $1" >&2
         exit 1
     fi
 }
@@ -86,9 +105,9 @@ cp "$root/build/libblooddb.a" "$stage/$prefix/libblooddb.a"
 cp "$root/build/$shared" "$stage/$prefix/$shared"
 cp "$root/LICENSE" "$stage/$prefix/LICENSE"
 cp "$root/README.md" "$stage/$prefix/README.md"
-chmod 755 "$stage/$prefix/blooddb"
+chmod 755 "$stage/$prefix/blooddb" "$stage/$prefix/$shared"
 chmod 644 "$stage/$prefix/blooddb.h" "$stage/$prefix/libblooddb.a" \
-    "$stage/$prefix/$shared" "$stage/$prefix/LICENSE" "$stage/$prefix/README.md"
+    "$stage/$prefix/LICENSE" "$stage/$prefix/README.md"
 
 python3 - "$stage" "$prefix" "$archive" <<'PY'
 import gzip
@@ -109,7 +128,7 @@ members = [
     (f"{prefix}/blooddb", 0o755, False),
     (f"{prefix}/blooddb.h", 0o644, False),
     (f"{prefix}/libblooddb.a", 0o644, False),
-    (f"{prefix}/{shared}", 0o644, False),
+    (f"{prefix}/{shared}", 0o755, False),
 ]
 members.sort(key=lambda item: item[0])
 
