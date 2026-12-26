@@ -2,7 +2,7 @@ namespace blooddb
 
 @export("blooddb_exec")
 pub fn blooddb_exec(argv: [u8], input: [u8], buffered: u32, mut output: [u8]) -> u64 {
-    provide { std.sys.SystemFs, std.sys.Random.Live, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemFs, std.sys.Random.Live, std.sys.Stdio.Capture, std.sys.Clock.Live } {
         try {
             if buffered > 1 { fail err("ERR_INVALID_ARG") }
             run_embedded(argv, input, buffered == 0)?

@@ -74,14 +74,20 @@ def _decode(rc, out, capacity):
 class Database:
     """One native lock per call. Use batch for a series of operations."""
 
-    def __init__(self, path, *, library=None, buffered=False):
+    def __init__(self, path, *, library=None, buffered=False, lock_timeout_ms=0):
+        if type(lock_timeout_ms) is not int or not 0 <= lock_timeout_ms <= 60000:
+            raise ValueError("lock_timeout_ms must be an integer from 0 to 60000")
         self.path = str(path)
         self.buffered = buffered
+        self.lock_timeout_ms = lock_timeout_ms
         self.lib = _library(library)
 
     def execute(self, command, *args, data=b"", capacity=65536):
         """Return bytes. Arguments are trusted and may name local files."""
-        argv = json.dumps([command, self.path, *map(str, args)], ensure_ascii=False).encode()
+        argv_items = [command, self.path, *map(str, args)]
+        if self.lock_timeout_ms:
+            argv_items = ["--lock-timeout-ms", str(self.lock_timeout_ms), *argv_items]
+        argv = json.dumps(argv_items, ensure_ascii=False).encode()
         out = c.create_string_buffer(capacity)
         rc = _invoke(self.lib, lambda: self.lib.blooddb_exec(
             argv, len(argv), data, len(data), self.buffered, out, capacity))
@@ -190,8 +196,8 @@ class Database:
 class Session(Database):
     """Reusable native handle. Each command still locks, then releases the file."""
 
-    def __init__(self, path, *, library=None, buffered=False):
-        super().__init__(path, library=library, buffered=buffered)
+    def __init__(self, path, *, library=None, buffered=False, lock_timeout_ms=0):
+        super().__init__(path, library=library, buffered=buffered, lock_timeout_ms=lock_timeout_ms)
         if not hasattr(self.lib, "blooddb_open"):
             raise RuntimeError("This BloodDB library does not export session handles")
         self.handle = 0
@@ -210,7 +216,10 @@ class Session(Database):
         with self._lock:
             if not self.handle:
                 raise BloodDBError(2, {"code": "ERR_INVALID_ARG", "message": "Session is closed"})
-            argv = json.dumps([command, self.path, *map(str, args)], ensure_ascii=False).encode()
+            argv_items = [command, self.path, *map(str, args)]
+            if self.lock_timeout_ms:
+                argv_items = ["--lock-timeout-ms", str(self.lock_timeout_ms), *argv_items]
+            argv = json.dumps(argv_items, ensure_ascii=False).encode()
             out = c.create_string_buffer(capacity)
             rc = _invoke(self.lib, lambda: self.lib.blooddb_handle_exec(
                 self.handle, argv, len(argv), data, len(data), out, capacity))

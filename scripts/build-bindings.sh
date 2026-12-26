@@ -37,7 +37,7 @@ cat >"$pkg/package.blood" <<EOF
 Package {
     name: "blooddb"
     src: "src"
-    caps: [.Env, .Stdio, .Fs, .Random]
+    caps: [.Env, .Stdio, .Fs, .Random, .Clock]
     ffi: $ffi
 }
 EOF

@@ -18,7 +18,7 @@ python3 mcp/blooddb_mcp.py --db "$PWD/build/agent-data/demo.bdb" <<'JSONL'
 JSONL
 ```
 
-The smoke test lists tools without creating a database. The default backend loads the [Python C ABI](../bindings/python/blooddb.py). If it cannot load the library, it selects this checkout's `build/blooddb` **before** any operation. `make build` alone is enough for CLI mode. Use `--backend native` to require the library or `--backend cli` to force the executable. Only the server operator can override `--library` or `--cli`. Rebuild both after changing engine versions.
+The smoke test lists tools without creating a database. The default backend loads the [Python C ABI](../bindings/python/blooddb.py). If it cannot load the library, it selects this checkout's `build/blooddb` **before** any operation. `make build` alone is enough for CLI mode. Use `--backend native` to require the library or `--backend cli` to force the executable. Only the server operator can override `--library` or `--cli`. `--lock-timeout-ms N` waits up to `N` milliseconds for a contended database lock; the default `0` fails immediately. Keep `N` below the 60 second CLI timeout. Rebuild both after changing engine versions.
 
 ## Client configuration
 
@@ -105,7 +105,7 @@ All names below have the `blooddb_` prefix. The default view is the file's activ
 
 Use read-only `blooddb_get_many` with `{"branches":["main","release-a"],"keys":["meta","doc/1"]}` or `{"branches_prefix":"run-","keys":["meta"],"limit":10}`. Explicit branches and keys keep request order. Prefix matches use UTF-8 byte order and can return an empty array. An unknown explicit branch fails the call. Check `found` before using `rev`, `kind` and `doc`, `text` or `base64`. The [engine limits](../docs/branches.md#reading-keys-across-branches) allow 256 branches and 256 keys. Lists require distinct, nonempty strings without commas. The server's 2 MiB response limit still applies.
 
-Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.22 before starting this server.
+Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.23 before starting this server.
 
 For get, history, vector search and edge list choose at most one of `branch`, `snapshot` or `commit`. Value edits, restore, atomic batches, merge and memory edits accept `branch` and `if_head` (a commit, including zero). Names and IDs must also fit the engine's UTF-8 byte limits.
 
