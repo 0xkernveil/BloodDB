@@ -52,7 +52,9 @@ priv fn parse_lock_timeout_ms(s: str) -> u64 fails { Error } {
     for i in 0..s.len() {
         if s.byte(i) < '0' || s.byte(i) > '9' { fail err("ERR_INVALID_ARG") }
     }
-    let n = std.num.parse_u64(s) ?? 0
+    let n = try { std.num.parse_u64(s)? } catch {
+        std.Overflow { .. } | std.Malformed { .. } => fail err("ERR_INVALID_ARG")
+    }
     if n > 60000 { fail err("ERR_INVALID_ARG") }
     n
 }

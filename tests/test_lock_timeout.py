@@ -72,7 +72,8 @@ class LockTimeoutTests(unittest.TestCase):
         self.call("get", self.db, "x", rc=3, error="ERR_NOT_FOUND")
 
     def test_invalid_timeout_values_are_rejected(self):
-        for value in ("-1", "60001", "abc", "1.5", "+10", "", "08ms"):
+        for value in ("-1", "60001", "abc", "1.5", "+10", "", "08ms",
+                      "18446744073709551616", "999999999999999999999"):
             self.call("--lock-timeout-ms", value, "status", self.db, rc=2, error="ERR_INVALID_ARG")
         self.call("--lock-timeout-ms", "status", self.db, rc=2, error="ERR_INVALID_ARG")
         self.call("--lock-timeout-ms", "10", "--lock-timeout-ms", "10", "status", self.db,
@@ -122,3 +123,26 @@ class LockTimeoutTests(unittest.TestCase):
         self.assertGreaterEqual(time.monotonic() - started, 0.15)
         with self.assertRaises(ValueError):
             Database(self.db, lock_timeout_ms=-1)
+
+    @unittest.skipUnless(LIB.is_file(), "build native bindings before the ABI timeout check")
+    def test_c_abi_rejects_overflowing_timeout_values(self):
+        import ctypes as c
+        lib = c.CDLL(str(LIB))
+        lib.blooddb_exec.argtypes = [c.c_char_p, c.c_size_t, c.c_char_p, c.c_size_t,
+                                     c.c_uint32, c.c_void_p, c.c_size_t]
+        lib.blooddb_exec.restype = c.c_uint64
+        lib.blood_thread_enter.restype = c.c_int32
+        lib.blood_thread_leave.restype = None
+        lib.blood_last_trap_code.restype = c.c_int32
+        for value in ("18446744073709551616", "999999999999999999999"):
+            argv = json.dumps(["--lock-timeout-ms", value, "status", str(self.db)]).encode()
+            out = c.create_string_buffer(65536)
+            self.assertEqual(lib.blood_thread_enter(), 0)
+            try:
+                rc = lib.blooddb_exec(argv, len(argv), b"", 0, 0, out, 65536)
+                self.assertEqual(lib.blood_last_trap_code(), 0)
+            finally:
+                lib.blood_thread_leave()
+            status, size = divmod(rc, 1 << 32)
+            self.assertEqual(status, 2, out[:size])
+            self.assertEqual(json.loads(out[:size])["error"]["code"], "ERR_INVALID_ARG")

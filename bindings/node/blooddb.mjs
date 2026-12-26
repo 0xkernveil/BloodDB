@@ -218,7 +218,7 @@ export function openCli(path, {binary = build("blooddb"), timeoutMs = 60000, max
   integer(timeoutMs, 1);
   integer(maxBuffer, 1);
   integer(lockTimeoutMs, 0);
-  if (lockTimeoutMs > 60000) throw new RangeError("Expected a safe integer >= 0");
+  if (lockTimeoutMs > 60000) throw new RangeError("Expected a safe integer between 0 and 60000");
   const diagnosticHeadroom = 64 * 1024;
   const lockFlags = lockTimeoutMs ? ["--lock-timeout-ms", String(lockTimeoutMs)] : [];
   return database("cli", ([op, ...args], input) => {
