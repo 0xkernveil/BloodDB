@@ -62,7 +62,7 @@ cc -std=c11 -Ibuild tests/embedded.c build/libblooddb.a -pthread -ldl -lm -o bui
 
 ## What was checked
 
-The v0.0.22 tag resolves to `0d07ddcf89721ce27cff19f8a346029fc0f28937`. All three archive SHA-256 values matched the release manifest. The installer and manifest digests and each extracted compiler digest are in the bootstrap script. The manifest also lists Windows. This project has no Windows bootstrap target. Native Linux x86_64 execution of the current tree is recorded in [validation](validation.md). Linux arm64 has hosted CI evidence only.
+The v0.0.22 tag resolves to `0d07ddcf89721ce27cff19f8a346029fc0f28937`. All three archive SHA-256 values matched the release manifest. The installer and manifest digests and each extracted compiler digest are in the bootstrap script. The manifest also lists Windows. This project has no Windows bootstrap target. Native Linux x86_64 execution of `c44d782` is recorded in [validation](validation.md). Linux arm64 has hosted CI evidence only.
 
 ### Earlier platform evidence
 
@@ -76,4 +76,4 @@ On `c44d782`, [Linux x86_64](https://github.com/0xkernveil/BloodDB/actions/runs/
 
 ### Current workflows
 
-[CI](../.github/workflows/ci.yml) checks the architecture before running the native suite on each host. Linux jobs also run `make sanitize` with the installed LLVM 20 or 19 prefix. The [Pages workflow](../.github/workflows/pages.yml) rebuilds the offline demo, runs `make test-wasm` and uploads only the generated `index.html`. Publishing requires the owner to select **Settings → Pages → GitHub Actions**. Deployment is restricted to `main`, on relevant pushes or a manual run.
+[CI](../.github/workflows/ci.yml) checks the architecture before running the native suite on each host. Linux jobs also run `make sanitize` with `LLVM_PREFIX` exported from the installed LLVM 20 or 19 toolchain. The [Pages workflow](../.github/workflows/pages.yml) rebuilds the offline demo, runs `make test-wasm` and uploads only the generated `index.html`. Publishing requires the owner to select **Settings → Pages → GitHub Actions**. Deployment is restricted to `main`, on relevant pushes or a manual run.
