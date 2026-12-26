@@ -65,7 +65,7 @@ The default mode syncs the complete copy before linking and the directory after 
 
 ## Local concurrency
 
-Regular database files use nonblocking advisory locks. Reads and recovery take shared locks. Creation, mutations, import and the entire batch session take exclusive locks. A conflict returns `ERR_IO`. Cooperative access on the tested local filesystem is the supported case. Never edit, rename or copy a file while another process may be writing it. A failed init can leave an incomplete file that a later init refuses to overwrite.
+Regular database files use nonblocking advisory locks. Reads and recovery take shared locks. Creation, mutations, import and the entire batch session take exclusive locks. A conflict returns `ERR_IO`. `--lock-timeout-ms N` may retry that contention for up to `N` milliseconds; the default `0` still fails immediately. Cooperative access on the tested local filesystem is the supported case. Never edit, rename or copy a file while another process may be writing it. A failed init can leave an incomplete file that a later init refuses to overwrite.
 
 ## Evidence
 

@@ -9,7 +9,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1d34?style=flat-square" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/version-v0.6.0%20experimental-18181b?style=flat-square" alt="v0.6.0 experimental" />
-  <img src="https://img.shields.io/badge/written%20in-Blood%200.0.22-dc1d34?style=flat-square" alt="Written in Blood 0.0.22" />
+  <img src="https://img.shields.io/badge/written%20in-Blood%200.0.23-dc1d34?style=flat-square" alt="Written in Blood 0.0.23" />
   <img src="https://img.shields.io/badge/runtime-CLI%20%7C%20C%20%7C%20Python%20%7C%20WASM%20%7C%20Node%20%7C%20MCP-18181b?style=flat-square" alt="CLI C Python WASM Node MCP" />
 </p>
 
@@ -20,7 +20,7 @@
 Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1 GiB database, fork an isolated **writable branch** for an AI agent, inspect a field-level **diff**, run a guarded **3-way merge**, and query **exact SIMD vector embeddings and knowledge-graph edges** across any branch or point in history — all inside one `.bdb` file with zero servers, zero daemons, and zero hidden engines.
 
 > [!NOTE]
-> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.22`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Local full-suite checks include Apple Silicon (macOS arm64 / APFS) and Linux x86_64. See the [platform matrix](docs/platforms.md).
+> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.23`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Local full-suite checks include Apple Silicon (macOS arm64 / APFS) and Linux x86_64. See the [platform matrix](docs/platforms.md).
 
 ## Try BloodDB v0.6.0
 
@@ -110,7 +110,7 @@ Install Python 3, Make and curl. On macOS arm64, install the Xcode Command Line 
 git clone https://github.com/0xkernveil/BloodDB.git
 cd BloodDB
 
-make bootstrap    # downloads pinned Blood 0.0.22 compiler into build/toolchain (SHA-256 verified)
+make bootstrap    # downloads pinned Blood 0.0.23 compiler into build/toolchain (SHA-256 verified)
 make build        # compiles standalone native ./build/blooddb
 make demo-memory  # runs end-to-end versioned agent memory walkthrough
 ```
@@ -198,8 +198,8 @@ JSONL
 We publish limits upfront so you never hit surprises:
 
 - **File links:** Opening an existing file for mutation fails with `ERR_IO` if the locked descriptor reports zero or multiple hard links. Keep the directory trusted against concurrent link changes.
-- **Platforms:** Blood `0.0.22` is pre-alpha. Local full v0.6.0 suites ran on macOS arm64 and Linux x86_64. Hosted CI passed `make test-all` on Linux x86-64 and arm64. See the [platform matrix](docs/platforms.md). Windows is unverified.
-- **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention; use branches + `--if-head` for multi-agent workflows).
+- **Platforms:** Blood `0.0.23` is pre-alpha. Local full v0.6.0 suites ran on macOS arm64 and Linux x86_64 with Blood `0.0.22`. Hosted CI passed `make test-all` on Linux x86-64 and arm64. See the [platform matrix](docs/platforms.md). Windows is unverified.
+- **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention by default; `--lock-timeout-ms` may wait up to 60000 ms; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.
 - **Physical power loss untested:** Simulated crash/fault injection (`SimDisk`, process kills, torn tails, ASan/UBSan) all pass, but physical SSD power-cut testing has not been performed.

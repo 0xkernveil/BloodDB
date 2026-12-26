@@ -1,13 +1,13 @@
 # BloodDB source map
 
-Run `make build` from the project root using Blood 0.0.22. The executable is `build/blooddb`. Product code is Blood. The [bindings](../bindings/blood/) adapt the same command implementation to native C callers and WebAssembly. Python and JavaScript provide host adapters and tests.
+Run `make build` from the project root using Blood 0.0.23. The executable is `build/blooddb`. Product code is Blood. The [bindings](../bindings/blood/) adapt the same command implementation to native C callers and WebAssembly. Python and JavaScript provide host adapters and tests.
 
 ## Storage
 
 | Layer | Files | Responsibility |
 | --- | --- | --- |
 | Pure decoding | [codec](codec.blood), [format2](format2.blood), [document](document.blood) | Little-endian frames, CRC32C, slot and seal decoding, ID and strict JSON validation |
-| Files | [storage](storage.blood), [files](files.blood) | Windowed reads, short I/O, locking, sync and file creation |
+| Files | [storage](storage.blood), [files](files.blood) | Windowed reads, short I/O, locking with optional busy timeout, sync and file creation |
 | Primary and secondary indexes | [pages](pages.blood), [scalar](scalar.blood) | Checked 4 KiB pages, path copying, prefix scans and top-level JSON equality |
 | Open and read | [open2](open2.blood), [query](query.blood) | Header, latest roots, bounded edit overlay, typed reads and selected first-parent history |
 | Write | [transaction](transaction.blood), [stream2](stream2.blood) | Stage changes, build pages, publish with a linear permit, batch and grouped import |

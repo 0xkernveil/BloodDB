@@ -87,7 +87,18 @@ priv fn load_file(path: str, archive: str, seed: std.crypto.SipKey, durable: boo
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let src = std.sys.Fs.open(archive, .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close(move src)?
-    let size = lock_file(src, false)?
+    load_from(path, src, seed, durable, lock_file(src, false)?)?
+}
+
+priv fn load_file_ms(path: str, archive: str, seed: std.crypto.SipKey, durable: bool, lock_timeout_ms: u64)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { Error, std.sys.IoError } {
+    let src = std.sys.Fs.open(archive, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close(move src)?
+    load_from(path, src, seed, durable, lock_file_ms(src, false, lock_timeout_ms)?)?
+}
+
+priv fn load_from(path: str, src: std.os.Fd, seed: std.crypto.SipKey, durable: bool, size: u64)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if size < ARCHIVE_START + ARCHIVE_END { fail err("ERR_CORRUPT") }
     let end = size - ARCHIVE_END
     let head = std.bytes.Bytes.new()

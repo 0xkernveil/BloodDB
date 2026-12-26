@@ -2,7 +2,9 @@
 
 ## v0.6.0 command contract
 
-The native CLI accepts `blooddb [--durability durable|buffered] COMMAND DB ...`. The [command list](../src/main.blood) is available through `--help`. New files use [format 2](format-v2.md) unless `init DB --format v0` is requested. Legacy JSON IDs, object validation and numeric limits below apply to both formats. These additions govern format 2.
+The native CLI accepts `blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB ...`. The [command list](../src/main.blood) is available through `--help`. New files use [format 2](format-v2.md) unless `init DB --format v0` is requested. Legacy JSON IDs, object validation and numeric limits below apply to both formats. These additions govern format 2.
+
+Optional global flags precede the command and may appear in either order. `--durability durable|buffered` defaults to `durable`. `--lock-timeout-ms N` defaults to `0`. `N` is a decimal integer from 0 to 60000; any other value returns `ERR_INVALID_ARG`.
 
 ### Values, revisions and views
 
@@ -11,6 +13,10 @@ The native CLI accepts `blooddb [--durability durable|buffered] COMMAND DB ...`.
 - `--rev N` requires a positive revision no later than the file's global high-water mark. It acts as a ceiling within the selected history. A revision on a sibling branch never exposes that branch's rows. `--commit 0` selects the empty view. A single commit may contain multiple revisions. A metadata operation may consume a generation without consuming a revision.
 - Read a view with one of `--snapshot NAME`, `--branch NAME` or `--commit N`. `use DB NAME` changes shared selection. Prefer `--branch NAME` for independent clients. [Branches and merge](branches.md) defines view selection, diff endpoints, guarded writes, ambiguity handling and retention.
 - `status DB` distinguishes `latest_rev` (file-wide) from `head_rev` and `commit` (active view). The same response includes the required feature mask, retention floor, overlay, memory and scalar index state.
+
+### Locking
+
+Regular database files use advisory shared or exclusive locks. The default `--lock-timeout-ms 0` keeps the historical fail-fast behavior: a contended lock returns `ERR_IO` immediately. A positive timeout retries only Blood `IoKind.WouldBlock` until the monotonic deadline, using sleeps that start at 1 ms and double up to 50 ms. Other I/O errors, including permission failures and hard-link rejection after the lock, are not retried. When the deadline expires the command still returns `ERR_IO` and exit 1. The C ABI, Python adapter and WASM entry accept a leading `--lock-timeout-ms N` pair before the command. WASM volumes do not contend across instances.
 
 ### Recovery
 
@@ -51,7 +57,7 @@ The following is the original format 1 contract. Its full-open behavior, transac
 
 The [native CLI](../src/main.blood) and the [behavioral oracle](../reference/model.py) share the operation contract below. The oracle models logical state. Files, locking, sync and recovery are exercised against the compiled executable.
 
-The optional global flag `--durability durable|buffered` precedes the command. The default is `durable`. See the [failure policy](durability.md) for per-record sync and ambiguous write errors.
+The optional global flags `--durability durable|buffered` and `--lock-timeout-ms N` precede the command. The durability default is `durable`. The lock-timeout default is `0`. See the [failure policy](durability.md) for per-record sync and ambiguous write errors.
 
 ---
 

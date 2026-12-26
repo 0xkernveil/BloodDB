@@ -211,15 +211,18 @@ export async function openWasm({module, image} = {}) {
 }
 
 /** The caller must trust both the executable and any low-level command arguments. */
-export function openCli(path, {binary = build("blooddb"), timeoutMs = 60000, maxBuffer = 64 * 1024 ** 2} = {}) {
+export function openCli(path, {binary = build("blooddb"), timeoutMs = 60000, maxBuffer = 64 * 1024 ** 2, lockTimeoutMs = 0} = {}) {
   if (!string(path) || !string(binary)) throw new TypeError("Expected non-empty local paths");
   const executable = resolve(binary);
   const file = resolve(path);
   integer(timeoutMs, 1);
   integer(maxBuffer, 1);
+  integer(lockTimeoutMs, 0);
+  if (lockTimeoutMs > 60000) throw new RangeError("Expected a safe integer between 0 and 60000");
   const diagnosticHeadroom = 64 * 1024;
+  const lockFlags = lockTimeoutMs ? ["--lock-timeout-ms", String(lockTimeoutMs)] : [];
   return database("cli", ([op, ...args], input) => {
-    const proc = spawnSync(executable, [op, file, ...args], {
+    const proc = spawnSync(executable, [...lockFlags, op, file, ...args], {
       input,
       timeout: timeoutMs,
       maxBuffer: maxBuffer + diagnosticHeadroom,

@@ -66,13 +66,17 @@ jobs:
             fi
           done
           sudo apt-get install -y --no-install-recommends "clang-$ver" "llvm-$ver" "lld-$ver"
+          # --no-install-recommends omits compiler-rt; Blood passes sanitizer flags to the linker.
+          apt-cache show --no-all-versions "libclang-rt-$ver-dev" >/dev/null
+          sudo apt-get install -y --no-install-recommends "libclang-rt-$ver-dev"
           prefix="/usr/lib/llvm-$ver"
           test -x "$prefix/bin/wasm-ld"
+          ls "$prefix/lib/clang/$ver/lib/linux"/libclang_rt.asan-*.a >/dev/null
           echo "$prefix/bin" >> "$GITHUB_PATH"
           echo "LLVM_PREFIX=$prefix" >> "$GITHUB_ENV"
           echo "BLOOD_WASM_LD=$prefix/bin/wasm-ld" >> "$GITHUB_ENV"
           echo "CC=clang-$ver" >> "$GITHUB_ENV"
-      - name: Install verified Blood 0.0.22
+      - name: Install verified Blood 0.0.23
         run: make bootstrap
       - name: Test engine, bindings, MCP, SDK and playground
         run: make test-all

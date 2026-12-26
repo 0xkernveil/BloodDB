@@ -1,18 +1,18 @@
 # Building BloodDB on macOS and Linux
 
-The [Blood 0.0.22 release](https://github.com/anomalyco/blood/releases/tag/v0.0.22) includes the three Unix compiler archives supported by bootstrap. A compiler download, a successful link and a passing native test suite are separate checks.
+The [Blood 0.0.23 release](https://github.com/anomalyco/blood/releases/tag/v0.0.23) includes the three Unix compiler archives supported by bootstrap. A compiler download, a successful link and a passing native test suite are separate checks.
 
-| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/0d07ddcf89721ce27cff19f8a346029fc0f28937/README.md#get-started) | BloodDB v0.6.0 evidence |
+| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/f3fc22cb0beab5bef698feaf274a7d472deb61af/README.md#get-started) | BloodDB v0.6.0 evidence |
 | --- | --- | --- |
 | macOS arm64 | macOS 15+ and Xcode Command Line Tools | Local bootstrap and full tests on macOS 26.6.2 arm64, APFS |
-| Linux x86_64 | glibc 2.27+, Clang 16+, Haswell or Zen or newer | Local suite at `c44d782` (`blooddb 0.6.0`) on Ubuntu 24.04.5, plus hosted [Linux x86_64 CI](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876795). See [validation](validation.md) |
-| Linux aarch64 | glibc 2.27+, Clang 16+, Graviton2 or Raspberry Pi 5 or newer | Hosted [Linux ARM64 CI](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876491) passed `make test-all` at `c44d782`. No local arm64 run is recorded here |
+| Linux x86_64 | glibc 2.27+, Clang 16+, Haswell or Zen or newer | Local suite on post-`v0.6.0` `main` commit `c44d782` (`blooddb 0.6.0`, Blood 0.0.22) on Ubuntu 24.04.5, plus hosted [Linux x86_64 CI](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876795). See [validation](validation.md) |
+| Linux aarch64 | glibc 2.27+, Clang 16+, Graviton2 or Raspberry Pi 5 or newer | Hosted [Linux ARM64 CI](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876491) passed `make test-node-types` and `make test-all` at post-`v0.6.0` `main` commit `c44d782`. `make sanitize` was not yet enabled. No local arm64 run is recorded here |
 
 Use a trusted checkout on a local filesystem. Install Make, curl, tar, gzip, SHA-256 tools and Python 3 (3.13 in CI). On Linux, native CLI builds require Clang 16+. WASM builds require Clang and LLD 19+ with `wasm-ld`. Clang 18 cannot parse the `getelementptr nuw` instruction emitted by Blood 0.0.19. Use Node 22 for the JS tests.
 
 ## Inspect the compiler before installing
 
-From the checkout root, read [bootstrap.sh](../scripts/bootstrap.sh) and the [pinned installer](https://raw.githubusercontent.com/anomalyco/blood/0d07ddcf89721ce27cff19f8a346029fc0f28937/tools/install/install.sh). These commands print digests and locations without downloading or installing anything.
+From the checkout root, read [bootstrap.sh](../scripts/bootstrap.sh) and the [pinned installer](https://raw.githubusercontent.com/anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.sh). These commands print digests and locations without downloading or installing anything.
 
 ```sh
 sh scripts/bootstrap.sh --print macos-arm64
@@ -20,7 +20,7 @@ sh scripts/bootstrap.sh --print linux-x86_64
 sh scripts/bootstrap.sh --print linux-arm64
 ```
 
-`make bootstrap` selects the local host with `uname -sm`. It checks the installer, [SHA256SUMS.txt](https://github.com/anomalyco/blood/releases/download/v0.0.22/SHA256SUMS.txt), the selected archive against both the manifest and a local pin, then the installed compiler before running `--version`. The binary pins were measured on the `blood` files extracted from the verified archives. Cached downloads in `build/v0.0.22/` are rechecked. If one fails, investigate and remove the bad cached file before trying again. Keep the checkout and toolchain directory private to trusted users.
+`make bootstrap` selects the local host with `uname -sm`. It checks the installer, [SHA256SUMS.txt](https://github.com/anomalyco/blood/releases/download/v0.0.23/SHA256SUMS.txt), the selected archive against both the manifest and a local pin, then the installed compiler before running `--version`. The binary pins were measured on the `blood` files extracted from the verified archives. Cached downloads in `build/v0.0.23/` are rechecked. If one fails, investigate and remove the bad cached file before trying again. Keep the checkout and toolchain directory private to trusted users.
 
 For a clean reinstall, run `rm -rf build/toolchain && make bootstrap` from the checkout root. This deletes the local toolchain and rechecks the cached downloads.
 
@@ -62,7 +62,7 @@ cc -std=c11 -Ibuild tests/embedded.c build/libblooddb.a -pthread -ldl -lm -o bui
 
 ## What was checked
 
-The v0.0.22 tag resolves to `0d07ddcf89721ce27cff19f8a346029fc0f28937`. All three archive SHA-256 values matched the release manifest. The installer and manifest digests and each extracted compiler digest are in the bootstrap script. The manifest also lists Windows. This project has no Windows bootstrap target. Native Linux x86_64 execution of `c44d782` is recorded in [validation](validation.md). Linux arm64 has hosted CI evidence only.
+The v0.0.23 tag resolves to `f3fc22cb0beab5bef698feaf274a7d472deb61af`. All three archive SHA-256 values matched the release manifest. The installer and manifest digests and each extracted compiler digest are in the bootstrap script. The manifest also lists Windows. This project has no Windows bootstrap target. Native Linux x86_64 execution of post-`v0.6.0` `main` commit `c44d782` on Blood 0.0.22 is recorded in [validation](validation.md). Linux arm64 has hosted CI evidence only.
 
 ### Earlier platform evidence
 
@@ -72,7 +72,7 @@ The v0.0.22 tag resolves to `0d07ddcf89721ce27cff19f8a346029fc0f28937`. All thre
 
 ### Hosted CI
 
-On `c44d782`, [Linux x86_64](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876795) and [Linux ARM64](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876491) passed `make test-all`. The same [workflow run](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875) cancelled the macOS arm64 job, so that run is not a three-host pass. The [v0.6.0 preparation run](https://github.com/0xkernveil/BloodDB/actions/runs/51654245872) and the [get-many pull request run](https://github.com/0xkernveil/BloodDB/actions/runs/51773143995) passed on macOS arm64 and both Linux hosts. Those hosted jobs ran `make test-all` only.
+On post-`v0.6.0` `main` commit `c44d782`, [Linux x86_64](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876795) and [Linux ARM64](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876491) passed `make test-node-types` and `make test-all`. The same [workflow run](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875) cancelled the macOS arm64 job, so that run is not a three-host pass. The [v0.6.0 preparation run](https://github.com/0xkernveil/BloodDB/actions/runs/51654245872) and the [get-many pull request run](https://github.com/0xkernveil/BloodDB/actions/runs/51773143995) passed on macOS arm64 and both Linux hosts. Those hosted jobs ran `make test-node-types` and `make test-all`. `make sanitize` was not yet enabled in hosted CI on those runs.
 
 ### Current workflows
 
