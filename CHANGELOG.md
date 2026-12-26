@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added optional `--lock-timeout-ms N` so a contended advisory lock can retry with bounded backoff instead of failing immediately. The default `0` keeps fail-fast `ERR_IO`. The CLI, C ABI, Python, Node CLI backend and MCP server share the same engine contract. The file format is unchanged.
 - Added [`get-many`](docs/branches.md#reading-keys-across-branches) for point reads across branch heads in one format 2 command. The CLI, C ABI, Python, Node/TypeScript, WASM and read-only MCP tool share the same engine. The file format is unchanged.
 
 ## [0.6.0] - 2026-12-24

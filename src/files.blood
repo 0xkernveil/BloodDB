@@ -24,9 +24,55 @@ pub fn initialize(path: str, uuid: [u8], durable: bool) needs { std.sys.Fs } fai
     }
 }
 
+priv const LOCK_TIMEOUT_MAX_MS: u64 = 60000
+priv const LOCK_BACKOFF_START_MS: u64 = 1
+priv const LOCK_BACKOFF_CAP_MS: u64 = 50
+
+priv fn lock_mode(write: bool) -> std.os.FlockMode {
+    if write { .ExclusiveNonBlocking } else { .SharedNonBlocking }
+}
+
+priv fn acquire_lock(fd: std.os.Fd, write: bool, timeout_ms: u64)
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let how = lock_mode(write)
+    if timeout_ms == 0 {
+        std.sys.Fs.lock(fd, how)?
+        return
+    }
+    let start = std.sys.Clock.now()
+    let budget = timeout_ms * 1_000_000
+    let deadline = if start > std.u64.MAX - budget { std.u64.MAX } else { start + budget }
+    let delay_ms = LOCK_BACKOFF_START_MS
+    while true {
+        let blocked = try { std.sys.Fs.lock(fd, how)?; false } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => true
+            _ => ?
+        }
+        if !blocked { return }
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail std.sys.io(.WouldBlock, "") }
+        let remain = deadline - now
+        let slice = delay_ms * 1_000_000
+        std.sys.Clock.sleep(std.time.nanos(if slice < remain { slice } else { remain }))
+        if delay_ms < LOCK_BACKOFF_CAP_MS {
+            let next = delay_ms * 2
+            delay_ms = if next < LOCK_BACKOFF_CAP_MS { next } else { LOCK_BACKOFF_CAP_MS }
+        }
+    }
+}
+
 pub fn lock_file(fd: std.os.Fd, write: bool) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { fail std.sys.io(.Invalid, "") }
-    std.sys.Fs.lock(fd, if write { .ExclusiveNonBlocking } else { .SharedNonBlocking })?
+    std.sys.Fs.lock(fd, lock_mode(write))?
+    std.sys.Fs.size(fd)?
+}
+
+pub fn lock_file_ms(fd: std.os.Fd, write: bool, timeout_ms: u64) -> u64
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if timeout_ms == 0 { return lock_file(fd, write)? }
+    if timeout_ms > LOCK_TIMEOUT_MAX_MS { fail std.sys.io(.Invalid, "") }
+    if !(std.sys.Fs.stat_fd(fd)?.kind is .File) { fail std.sys.io(.Invalid, "") }
+    acquire_lock(fd, write, timeout_ms)?
     std.sys.Fs.size(fd)?
 }
 

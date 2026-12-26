@@ -171,7 +171,10 @@ priv layer BrowserMemFs: std.sys.Fs needs { Browser } {
 
 priv fn web_command(argv: [u8]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
     fails { Error, std.sys.IoError, std.os.Errno } {
-    let args = argv_json(argv) catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG"), _ => ? }
+    let raw = argv_json(argv) catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG"), _ => ? }
+    let (_timeout_ms, skip) = take_embedded_timeout(raw)?
+    if raw.len() < skip + 2 { fail err("ERR_INVALID_ARG") }
+    let args = raw.view_of()[skip..raw.len()]
     if args[1] != "/memory.bdb" { fail err("ERR_INVALID_ARG") }
     match args[0] {
         "repair" | "recover" | "dump" | "load" | "compact" | "import" => fail err("ERR_INVALID_ARG")

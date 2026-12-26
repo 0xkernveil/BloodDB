@@ -132,7 +132,7 @@ Snapshots are read-only. Direct subsequent work to `--branch rollback`. Only use
 
 ## Command reference
 
-Prefix each command with `blooddb [--durability durable|buffered]`. Default durable uses Stable sync. Buffered skips sync. A power cut can make the whole file unreadable. Use a separate copy for buffered work. Brackets mean optional arguments, pipes denote alternatives. In the syntax below, expand these placeholders only where shown.
+Prefix each command with `blooddb [--durability durable|buffered] [--lock-timeout-ms N]`. Default durable uses Stable sync. Buffered skips sync. A power cut can make the whole file unreadable. Use a separate copy for buffered work. Default lock timeout `0` fails immediately on contention; `N` may be 0 to 60000. Brackets mean optional arguments, pipes denote alternatives. In the syntax below, expand these placeholders only where shown.
 
 - `VIEW` = one of `--branch NAME`, `--snapshot NAME`, `--commit N`. Commit 0 is the empty view.
 - `WRITE` = `[--branch NAME] [--if-head N]`. The guard is checked once per invocation under lock.

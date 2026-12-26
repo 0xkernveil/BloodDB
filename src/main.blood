@@ -1,7 +1,7 @@
 namespace blooddb
 
 priv const HELP: str = "BloodDB 0.6.0 experimental • local versioned storage
-Usage: blooddb [--durability durable|buffered] COMMAND DB [arguments]
+Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB [arguments]
 
   init [--format v2|v0] [--memory]
   put ID (VALUE | --stdin | --file PATH) [--type json|text|bytes]
@@ -34,7 +34,9 @@ Add --if-head N to require a specific commit before a write.
 All commands take DB immediately after the verb. Default durable uses Stable
 sync. A power cut after a --durability buffered write can make the entire
 file unreadable. Use a snapshot copy or a separate file for buffered work.
-recover --fallback-slot may discard published commits to salvage an older root."
+recover --fallback-slot may discard published commits to salvage an older root.
+--lock-timeout-ms N waits up to N milliseconds for a contended advisory lock.
+N is 0 to 60000. Default 0 fails immediately with ERR_IO."
 
 priv fn parse_rev(s: str) -> u64 fails { Error } {
     for i in 0..s.len() {
@@ -43,6 +45,53 @@ priv fn parse_rev(s: str) -> u64 fails { Error } {
     let n = std.num.parse_u64(s) ?? 0
     if n == 0 { fail err("ERR_INVALID_ARG") }
     n
+}
+
+priv fn parse_lock_timeout_ms(s: str) -> u64 fails { Error } {
+    if s.is_empty() { fail err("ERR_INVALID_ARG") }
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { fail err("ERR_INVALID_ARG") }
+    }
+    let n = std.num.parse_u64(s) ?? 0
+    if n > 60000 { fail err("ERR_INVALID_ARG") }
+    n
+}
+
+@derive(Copy)
+priv struct Globals {
+    durable: bool
+    lock_timeout_ms: u64
+    rest: u64
+}
+
+priv fn parse_cli_globals(args: [str]) -> Globals fails { Error } {
+    let durable = true
+    let lock_timeout_ms: u64 = 0
+    let seen_durability = false
+    let seen_timeout = false
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--durability" {
+            if seen_durability || i + 1 >= args.len() { fail err("ERR_INVALID_ARG") }
+            if args[i + 1] != "durable" && args[i + 1] != "buffered" { fail err("ERR_INVALID_ARG") }
+            durable = args[i + 1] == "durable"
+            seen_durability = true
+            i += 2
+        } else if args[i] == "--lock-timeout-ms" {
+            if seen_timeout || i + 1 >= args.len() { fail err("ERR_INVALID_ARG") }
+            lock_timeout_ms = parse_lock_timeout_ms(args[i + 1])?
+            seen_timeout = true
+            i += 2
+        } else { break }
+    }
+    Globals { durable, lock_timeout_ms, rest: i }
+}
+
+pub fn take_embedded_timeout(args: [str]) -> (u64, u64) fails { Error } {
+    if args.len() >= 1 && args[0] == "--lock-timeout-ms" {
+        if args.len() < 2 { fail err("ERR_INVALID_ARG") }
+        (parse_lock_timeout_ms(args[1])?, 2)
+    } else { (0, 0) }
 }
 
 priv fn check_args(a: [str]) fails { Error } {
@@ -170,7 +219,101 @@ priv fn command(a: [str], durable: bool) needs { std.sys.Fs, std.sys.Stdio, std.
     }
 }
 
-priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random }
+// Timeout 0 keeps the original fail-fast command path so WASM exports and
+// MemFs tests stay free of Clock. A positive timeout uses this Clock-backed copy.
+pub fn command_ms(a: [str], durable: bool, lock_timeout_ms: u64)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
+    let op = a[0]
+    let db = a[1]
+    if op == "init" {
+        if a.len == 4 && a[2] == "--format" && a[3] == "v0" {
+            initialize(db, std.sys.Random.bytes(16)?, durable)?
+        } else if a.len == 2 || (a.len == 3 && a[2] == "--memory") ||
+            ((a.len == 4 || (a.len == 5 && a[4] == "--memory")) && a[2] == "--format" && a[3] == "v2") {
+            initialize2(db, std.sys.Random.bytes(16)?, durable, a.len == 3 || a.len == 5)?
+        } else { fail err("ERR_INVALID_ARG") }
+        out("{\"latest_rev\":0}")?
+        return
+    }
+    if op == "load" {
+        if a.len != 3 || a[2].is_empty() { fail err("ERR_INVALID_ARG") }
+        load_file_ms(db, a[2], std.crypto.SipKey.random()?, durable, lock_timeout_ms)?
+        return
+    }
+    let fallback = op == "recover" && a.len == 5 && (a[2] == "--fallback-slot" || a[4] == "--fallback-slot")
+    let output_opt: u64 = if fallback && a[2] == "--fallback-slot" { 3 } else { 2 }
+    if (op == "recover" || op == "dump") &&
+        ((!fallback && a.len != 4) || a[output_opt] != "--output" || a[output_opt + 1].is_empty() ||
+         (op == "recover" && a[output_opt + 1] == "--fallback-slot")) {
+        fail err("ERR_INVALID_ARG")
+    }
+    if op == "verify" && a.len != 2 { fail err("ERR_INVALID_ARG") }
+    if op == "repair" && a.len != 2 && (a.len != 4 || a[2] != "--backup" || a[3].is_empty()) {
+        fail err("ERR_INVALID_ARG")
+    }
+    let backup = if op == "repair" && a.len == 4 { a[3].clone() } else { "$db.bak" }
+    let write = match op {
+        "put" | "delete" | "restore" | "batch" | "import" | "use" | "merge" | "repair" | "index" => true
+        "vector" => a.len >= 3 && (a[2] == "put" || a[2] == "delete")
+        "edge" => a.len >= 3 && (a[2] == "add" || a[2] == "remove")
+        "snapshot" | "branch" => a.len != 3 || a[2] != "list"
+        _ => false
+    }
+    let fd = std.sys.Fs.open(db, if write { .ReadWriteNoFollow } else { .ReadNonBlockNoFollow })?
+    defer std.sys.Fs.close(move fd)?
+    let size = lock_file_ms(fd, write, lock_timeout_ms)?
+    // Repair can replace the pathname after open and before the lock.
+    let metadata = if write { writable_metadata(fd)? } else { std.sys.Fs.stat_fd(fd)? }
+    let held = metadata.file_id()
+    if held.is_some() && held != std.sys.Fs.stat(db)?.file_id() { fail err("ERR_IO") }
+    if size < FILE_HEADER { fail err("ERR_CORRUPT") }
+    let header = std.bytes.Bytes.new()
+    exact(fd, 0, FILE_HEADER, mut header)?
+    let seed = std.crypto.SipKey.random()?
+    if op == "dump" { dump_file(fd, size, header, seed, durable, a[3])?; return }
+    if std.bytes.load_u16_le(header, 8) == 2 {
+        let _ = header_tag(header)?
+        if op == "verify" { report_verify(fd, size, seed)?; return }
+        if op == "recover" { recover2(fd, size, seed, durable, a[output_opt + 1], "", fallback)?; return }
+        if op == "repair" { recover2(fd, size, seed, true, db, backup, false)?; return }
+        let store = open2(fd, size, seed, durable, false)?
+        if op == "compact" { compact_file(fd, store, a, std.sys.Random.bytes(16)?)?; return }
+        execute2(fd, mut store, a)?
+        return
+    }
+    check_file(header)?
+    if op != "verify" && op != "repair" { check_args(a)? }
+    let idx = scan(fd, size, seed, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
+    if op == "verify" {
+        out("{\"ok\":true,\"format\":1,\"latest_rev\":${idx.latest},\"bytes\":$size}")?
+        return
+    }
+    if op == "repair" { repair_legacy(fd, size, db, backup, idx)?; return }
+    match op {
+        "batch" => batch_stream(fd, mut idx)?
+        "import" => import_jsonl(fd, mut idx, a[2], a[4])?
+        "export" => export_jsonl(fd, idx, a.len == 5)?
+        "recover" => {
+            recover_to(fd, a[3], idx)?
+            out("{\"source\":${std.json.encode(db)},\"output\":${std.json.encode(a[3])},\"recovered_rev\":${idx.latest},\"valid_bytes\":${idx.end},\"dropped_trailing_bytes\":${size - idx.end}}")?
+        }
+        "put" => {
+            let buf = std.bytes.Bytes.new()
+            let doc = put_input(a)?
+            let n = put(fd, mut idx, mut buf, a[2], doc)?
+            report_put(a[2], n)?
+        }
+        _ => {
+            let buf = std.bytes.Bytes.new()
+            let rev: Option<u64> = if a.len == 5 { .Some(parse_rev(a[4])?) } else { .None }
+            perform_by_id(fd, mut idx, mut buf, op, a[2], rev, false)?
+        }
+    }
+}
+
+priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock }
     fails { Error, std.sys.IoError, std.os.Errno } {
     let args: Vec<str> = []
     for arg in std.os.args_bytes() {
@@ -179,10 +322,10 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random }
     }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { out(HELP)?; return }
     if args.len() == 1 && args[0] == "--version" { out("blooddb 0.6.0")?; return }
-    if args.len() >= 2 && args[0] == "--durability" {
-        if args[1] != "durable" && args[1] != "buffered" { fail err("ERR_INVALID_ARG") }
-        command(args.view_of()[2..args.len()], args[1] == "durable")?
-    } else { command(args, true)? }
+    let globals = parse_cli_globals(args)?
+    let rest = args.view_of()[globals.rest..args.len()]
+    if globals.lock_timeout_ms == 0 { command(rest, globals.durable)? }
+    else { command_ms(rest, globals.durable, globals.lock_timeout_ms)? }
 }
 
 pub fn main() -> u8 {

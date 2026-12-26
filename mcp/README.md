@@ -18,7 +18,7 @@ python3 mcp/blooddb_mcp.py --db "$PWD/build/agent-data/demo.bdb" <<'JSONL'
 JSONL
 ```
 
-The smoke test lists tools without creating a database. The default backend loads the [Python C ABI](../bindings/python/blooddb.py). If it cannot load the library, it selects this checkout's `build/blooddb` **before** any operation. `make build` alone is enough for CLI mode. Use `--backend native` to require the library or `--backend cli` to force the executable. Only the server operator can override `--library` or `--cli`. Rebuild both after changing engine versions.
+The smoke test lists tools without creating a database. The default backend loads the [Python C ABI](../bindings/python/blooddb.py). If it cannot load the library, it selects this checkout's `build/blooddb` **before** any operation. `make build` alone is enough for CLI mode. Use `--backend native` to require the library or `--backend cli` to force the executable. Only the server operator can override `--library` or `--cli`. `--lock-timeout-ms N` waits up to `N` milliseconds for a contended database lock; the default `0` fails immediately. Keep `N` below the 60 second CLI timeout. Rebuild both after changing engine versions.
 
 ## Client configuration
 

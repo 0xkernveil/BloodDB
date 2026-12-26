@@ -16,7 +16,7 @@ cc -std=c11 -Ibuild tests/embedded.c build/libblooddb.a -o build/client
 - Include the generated header. Register each calling thread with `blood_thread_enter()`, check the return value, and call `blood_thread_leave()` when done. After every call check `blood_last_trap_code()` before interpreting the result.
 - `blooddb_exec` takes UTF-8 bytes for a JSON array of command arguments such as `["get","example.bdb","a","--raw"]`, an input byte slice for stdin, a `uint32_t` buffered flag (0 for Stable, 1 for buffered), and a caller-owned output byte slice. Use valid, non-overlapping buffers as the header specifies. Lengths exclude terminators. Avoid untrusted arguments, which can select native filesystem paths.
 - The upper 32 bits of the result are the command exit code. The low 32 bits give output length in bytes. Zero status returns command output, otherwise a JSON diagnostic. If the result exceeds capacity the destination stays untouched. **The operation already ran.** Never retry a write solely to obtain a longer result. Use `--if-head` for conditional writes, `--atomic` when the entire batch must succeed and immutable views for repeatable reads.
-- The native adapter captures output before copying it. Budget memory for results as well as storage. Use the CLI for large streaming exports. Native commands use the same cooperative nonblocking file locks as the CLI.
+- The native adapter captures output before copying it. Budget memory for results as well as storage. Use the CLI for large streaming exports. Native commands use the same cooperative nonblocking file locks as the CLI. Pass a leading `--lock-timeout-ms N` pair in the ABI argument array, or set `Database(..., lock_timeout_ms=N)`, to retry `WouldBlock` contention up to 60000 ms.
 
 The [Python adapter](../bindings/python/blooddb.py) uses the dynamic library via `ctypes`.
 
@@ -39,7 +39,7 @@ with TemporaryDirectory() as folder:
 PY
 ```
 
-`Database.execute` accepts raw stdin via `data=` and returns bytes. `result` decodes one JSON result. Set `capacity=` for larger responses. `put` maps a Python dict, string and bytes to JSON, text and bytes respectively. `get` returns exact payload bytes and can retry a large read. A concurrent writer may advance an unpinned view between calls. Branch and snapshot options are passed through to the engine.
+`Database.execute` accepts raw stdin via `data=` and returns bytes. `result` decodes one JSON result. Set `capacity=` for larger responses. `put` maps a Python dict, string and bytes to JSON, text and bytes respectively. `get` returns exact payload bytes and can retry a large read. A concurrent writer may advance an unpinned view between calls. Branch and snapshot options are passed through to the engine. `Database(path, lock_timeout_ms=N)` retries contended locks for up to `N` milliseconds.
 
 For [multi-branch reads](branches.md#reading-keys-across-branches), pass `["get-many","tasks.bdb","--branches","main,release-a","--keys","task"]` to `blooddb_exec`. Its output is NDJSON. Python returns a list of decoded rows from one call.
 
