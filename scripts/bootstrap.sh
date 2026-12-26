@@ -3,12 +3,12 @@
 # --print TARGET reports the release pins without downloading or running anything.
 set -eu
 cd "$(dirname "$0")/.."
-version=0.0.22
-commit=0d07ddcf89721ce27cff19f8a346029fc0f28937
+version=0.0.23
+commit=f3fc22cb0beab5bef698feaf274a7d472deb61af
 base="https://github.com/anomalyco/blood/releases/download/v$version"
 installer="https://raw.githubusercontent.com/anomalyco/blood/$commit/tools/install/install.sh"
-installer_sha=1ea6e84a721766502bac2cdcb22c96eb5157e161f321ef13d95f656d68ffc6cd
-manifest_sha=2f390491c65fba7e82cec9e2d680a1e6ef62ddf54d19ce5fdf1f4ad56272b083
+installer_sha=efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
+manifest_sha=94ebc7de3960f5c4b0279d58216e9520788a4a682a566a12838d08e8ea55ffbb
 
 if [ "$#" -eq 0 ]; then
     case "$(uname -sm)" in
@@ -23,18 +23,18 @@ else
     echo "Usage: $0 [--print macos-arm64|linux-x86_64|linux-arm64]" >&2
     exit 2
 fi
-# Archive digests are from v0.0.22/SHA256SUMS.txt. Compiler digests were
+# Archive digests are from v0.0.23/SHA256SUMS.txt. Compiler digests were
 # measured separately on the 'blood' member of each verified archive.
 case "$target" in
     macos-arm64)
-        archive_sha=c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
-        binary_sha=ebe937efe9b4639d2767c8978a81a69ca41f9a3b7ffab14624a953df24d551c4 ;;
+        archive_sha=f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+        binary_sha=afa1d66753c45e036ff0764befcddab2395ea34f7819cd72b9e70ff7fcab03e3 ;;
     linux-x86_64)
-        archive_sha=f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
-        binary_sha=00ef5d447d5caaf6ee633e00cf645aeb4904c7fd9f0e381145721d99067bfc88 ;;
+        archive_sha=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+        binary_sha=94a976eface5c6d2aa6e47ecc67791e0efbd041c6cc01b56c430428855e3d654 ;;
     linux-arm64)
-        archive_sha=2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468
-        binary_sha=48eceb493da93ef4e7f7da98d719229f9f99392cf71f19b779f6cab2501159de ;;
+        archive_sha=d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e
+        binary_sha=58787b4af1d1a2a8b778aaa78e596a35dfcaf8ba29c133a1e56e534521871297 ;;
     *) echo "Unknown release target: $target" >&2; exit 2 ;;
 esac
 file="blood-$version-$target.tar.gz"
