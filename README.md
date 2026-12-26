@@ -199,7 +199,7 @@ We publish limits upfront so you never hit surprises:
 
 - **File links:** Opening an existing file for mutation fails with `ERR_IO` if the locked descriptor reports zero or multiple hard links. Keep the directory trusted against concurrent link changes.
 - **Platforms:** Blood `0.0.23` is pre-alpha. The full v0.6.0 suite ran on macOS arm64. The [platform matrix](docs/platforms.md) covers earlier Linux tests. Hosted v0.6.0 checks on Linux x86-64 and arm64 are pending. Windows is unverified.
-- **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention; use branches + `--if-head` for multi-agent workflows).
+- **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention by default; `--lock-timeout-ms` may wait up to 60000 ms; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.
 - **Physical power loss untested:** Simulated crash/fault injection (`SimDisk`, process kills, torn tails, ASan/UBSan) all pass, but physical SSD power-cut testing has not been performed.

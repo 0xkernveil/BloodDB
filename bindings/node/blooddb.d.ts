@@ -169,4 +169,5 @@ export function openCli(path: string, options?: {
   binary?: string;
   timeoutMs?: number;
   maxBuffer?: number;
+  lockTimeoutMs?: number;
 }): CliDatabase;

@@ -86,9 +86,12 @@ def database_path(root, filename, pinned):
 class Engine:
     """Choose a backend before execution. Never replay a failed or oversized write."""
 
-    def __init__(self, mode, cli, library):
+    def __init__(self, mode, cli, library, lock_timeout_ms=0):
+        if type(lock_timeout_ms) is not int or not 0 <= lock_timeout_ms <= 60000:
+            raise InvalidInput("lock timeout must be an integer from 0 to 60000")
         self.cli = cli.resolve()
         self.library = library
+        self.lock_timeout_ms = lock_timeout_ms
         self.native = mode != "cli"
         if self.native:
             try:
@@ -104,12 +107,15 @@ class Engine:
     def execute(self, path, argv, data):
         op, *args = argv
         if self.native:
-            db = Database(path, library=self.library)
+            db = Database(path, library=self.library, lock_timeout_ms=self.lock_timeout_ms)
             return db.execute(op, *args, data=data, capacity=MAX_OUTPUT)
         # Bound Python memory even for a long history. TemporaryFile is private
         # and unlinked on POSIX. Keep diagnostics separate from partial results.
+        cli = [self.cli]
+        if self.lock_timeout_ms:
+            cli.extend(["--lock-timeout-ms", str(self.lock_timeout_ms)])
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as diagnostic:
-            proc = subprocess.run([self.cli, op, path, *args], input=data, timeout=60,
+            proc = subprocess.run([*cli, op, path, *args], input=data, timeout=60,
                                   stdout=output, stderr=diagnostic)
             stream = diagnostic if proc.returncode else output
             size = stream.tell()
@@ -269,6 +275,8 @@ def main():
     parser.add_argument("--backend", choices=("auto", "native", "cli"), default="auto")
     parser.add_argument("--cli", type=Path, default=ROOT / "build/blooddb")
     parser.add_argument("--library", type=Path, help="Trusted local libblooddb path.")
+    parser.add_argument("--lock-timeout-ms", type=int, default=0,
+                        help="Wait up to N milliseconds for a contended advisory lock (0-60000, default 0).")
     opts = parser.parse_args()
     pinned = opts.db.name if opts.db else None
     root = (opts.db.parent if opts.db else opts.root or Path.cwd()).resolve()
@@ -277,7 +285,8 @@ def main():
     try:
         if opts.db:
             database_path(root, pinned, pinned)
-        engine = Engine(opts.backend, opts.cli, opts.library.resolve() if opts.library else None)
+        engine = Engine(opts.backend, opts.cli, opts.library.resolve() if opts.library else None,
+                        opts.lock_timeout_ms)
     except (InvalidInput, OSError) as exc:
         parser.error(str(exc))
     try:

@@ -14,7 +14,7 @@ Use one local file for related history. Give parallel agents separate writable b
 - **Check the interface.** The CLI takes the path immediately after the verb, as in `blooddb put DB ID VALUE`, `blooddb branch DB create NAME` and `blooddb vector DB search ARRAY`. Only the MCP server uses `--db` to pin a file.
 - **Keep secrets and API keys out.** Databases, snapshots, embeddings, dumps and backups are plaintext. Delete appends a tombstone. Old revisions survive in the original file. Keep a separate backup. Stable sync has no verified physical power-loss guarantee.
 - **Inspect the target.** Run `status DB` and `branch DB list` on format 2. Check the active branch and memory flag. Take a uniquely named snapshot of the intended active view before risky writes. Coordinate changes to the shared active branch. Use explicit `--branch` options for independent clients.
-- **Guard every supported write.** One writer holds the file lock. Contention fails immediately even across branches. Use the reviewed commit with `--if-head`. On `ERR_HEAD_CHANGED`, reread, recompute and review the change before a bounded retry. Serialize repeated contention. Never substitute a newer guard without review.
+- **Guard every supported write.** One writer holds the file lock. By default, contention fails immediately even across branches; `--lock-timeout-ms` may wait up to 60000 ms. Use the reviewed commit with `--if-head`. On `ERR_HEAD_CHANGED`, reread, recompute and review the change before a bounded retry. Serialize repeated contention. Never substitute a newer guard without review.
 - **Stop on an ambiguous outcome.** After I/O failure, interruption or `ResponseTooLarge`, a write may already have committed. Reopen, inspect `status`, the target's `branch DB list` entry, `log`, `get` and affected memory rows. Never replay a confirmed write. If the result is still uncertain, stop and report it.
 
 ## MCP tools
@@ -132,7 +132,7 @@ Snapshots are read-only. Direct subsequent work to `--branch rollback`. Only use
 
 ## Command reference
 
-Prefix each command with `blooddb [--durability durable|buffered]`. Default durable uses Stable sync. Buffered skips sync. A power cut can make the whole file unreadable. Use a separate copy for buffered work. Brackets mean optional arguments, pipes denote alternatives. In the syntax below, expand these placeholders only where shown.
+Prefix each command with `blooddb [--durability durable|buffered] [--lock-timeout-ms N]`. Default durable uses Stable sync. Buffered skips sync. A power cut can make the whole file unreadable. Use a separate copy for buffered work. Default lock timeout `0` fails immediately on contention; `N` may be 0 to 60000. Brackets mean optional arguments, pipes denote alternatives. In the syntax below, expand these placeholders only where shown.
 
 - `VIEW` = one of `--branch NAME`, `--snapshot NAME`, `--commit N`. Commit 0 is the empty view.
 - `WRITE` = `[--branch NAME] [--if-head N]`. The guard is checked once per invocation under lock.

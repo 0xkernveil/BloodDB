@@ -29,11 +29,15 @@ priv fn argv_json(b: [u8]) -> Vec<str> fails { Error, std.json.Bad } {
 }
 
 priv fn run_embedded(argv: [u8], input: [u8], durable: bool)
-    needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Stdio.CaptureControl }
+    needs { std.sys.Fs, std.sys.Random, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Clock }
     fails { Error, std.sys.IoError, std.os.Errno } {
     let args = argv_json(argv) catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG"), _ => ? }
+    let (timeout_ms, skip) = take_embedded_timeout(args)?
+    if args.len() < skip + 2 { fail err("ERR_INVALID_ARG") }
     std.sys.Stdio.CaptureControl.feed(input)
-    command(args, durable)?
+    let rest = args.view_of()[skip..args.len()]
+    if timeout_ms == 0 { command(rest, durable)? }
+    else { command_ms(rest, durable, timeout_ms)? }
 }
 
 priv fn embedded_error(code: str, line: u64, imported: u64, details: str, mut dst: [u8]) -> u64 {
