@@ -4,7 +4,7 @@ BloodDB v0.6.0 is experimental and [MIT licensed](LICENSE). Use synthetic data i
 
 ## Build and test
 
-Tested hosts include macOS arm64 and Linux x86-64 (PR #1). Linux native CLI builds require Clang 16+. Linux WASM builds require Clang and LLD 19+. See [platform prerequisites](docs/platforms.md) for the native and WASM toolchains and the Linux arm64 CI target. From the repository root, review [the bootstrap script](scripts/bootstrap.sh), then run
+Tested hosts include macOS arm64 and Linux x86-64. Hosted CI also runs Linux arm64. Linux native CLI builds require Clang 16+. Linux WASM builds require Clang and LLD 19+. See [platform prerequisites](docs/platforms.md) for the native and WASM toolchains and the recorded Linux results. From the repository root, review [the bootstrap script](scripts/bootstrap.sh), then run
 
 ```sh
 make bootstrap

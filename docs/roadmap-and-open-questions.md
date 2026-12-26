@@ -1,6 +1,6 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.6.0 experimental** · 2026-12-24 · Tested on [macOS arm64](validation.md). Hosted [Linux x86-64 and arm64 checks](platforms.md) for this patch are pending.
+**v0.6.0 experimental** · 2026-12-24 · Local suites on [macOS arm64 and Linux x86_64](validation.md). Hosted [Linux x86-64 and arm64 CI](platforms.md) passed `make test-all`.
 
 ---
 

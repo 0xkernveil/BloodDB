@@ -76,3 +76,6 @@ jobs:
         run: make bootstrap
       - name: Test engine, bindings, MCP, SDK and playground
         run: make test-all
+      - name: Sanitize diagnostic CLIs on Linux
+        if: runner.os == 'Linux'
+        run: make sanitize
