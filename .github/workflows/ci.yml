@@ -72,7 +72,7 @@ jobs:
           echo "LLVM_PREFIX=$prefix" >> "$GITHUB_ENV"
           echo "BLOOD_WASM_LD=$prefix/bin/wasm-ld" >> "$GITHUB_ENV"
           echo "CC=clang-$ver" >> "$GITHUB_ENV"
-      - name: Install verified Blood 0.0.22
+      - name: Install verified Blood 0.0.23
         run: make bootstrap
       - name: Test engine, bindings, MCP, SDK and playground
         run: make test-all

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pinned Blood 0.0.23 and versioned the bootstrap cache.
 - Added [`get-many`](docs/branches.md#reading-keys-across-branches) for point reads across branch heads in one format 2 command. The CLI, C ABI, Python, Node/TypeScript, WASM and read-only MCP tool share the same engine. The file format is unchanged.
 
 ## [0.6.0] - 2026-12-24

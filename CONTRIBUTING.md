@@ -12,7 +12,7 @@ make bootstrap
 make test
 ```
 
-Bootstrap checks pinned SHA-256 digests and installs the pre-alpha Blood 0.0.22 compiler under `build/toolchain`. The test target runs check, lint, a native build, native tests, Python discovery and differential CLI checks.
+Bootstrap checks pinned SHA-256 digests and installs the pre-alpha Blood 0.0.23 compiler under `build/toolchain`. The test target runs check, lint, a native build, native tests, Python discovery and differential CLI checks.
 
 - Run `make test-all` for the above plus C and Python bindings, both MCP backends, WebAssembly, the Node SDK and indexed history. Use `make test-mcp`, `make test-wasm` or `make test-node` for individual targets. The [embedding guide](docs/embedding.md) covers Node 22, LLVM 22 and LLD 22. Browser testing via `make test-playground` is separate.
 - Run `make test-node-types` with TypeScript 6.0.3 to check the SDK declarations against ES2022 without DOM types.

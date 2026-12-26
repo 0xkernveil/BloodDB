@@ -40,8 +40,8 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual(len(manifest), 4)
             for digest, _ in manifest:
                 self.assertRegex(digest, "^[0-9a-f]{64}$")
-            archive = f"blood-0.0.22-{target}.tar.gz"
-            base = "https://github.com/anomalyco/blood/releases/download/v0.0.22/"
+            archive = f"blood-0.0.23-{target}.tar.gz"
+            base = "https://github.com/anomalyco/blood/releases/download/v0.0.23/"
             self.assertEqual(manifest[1][1], base + "SHA256SUMS.txt")
             self.assertEqual(manifest[2][1], base + archive)
             self.assertEqual(manifest[3][1], "toolchain/bin/blood")
@@ -49,13 +49,13 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual(len(set(archives.values())), 3)
         # Reconstruct the released manifest, including Windows and non-compiler
         # assets, so changing one platform pin without the manifest fails.
-        entries = [f"{archives['blood-0.0.22-' + t + '.tar.gz']}  blood-0.0.22-{t}.tar.gz"
+        entries = [f"{archives['blood-0.0.23-' + t + '.tar.gz']}  blood-0.0.23-{t}.tar.gz"
                    for t in ("linux-x86_64", "linux-arm64", "macos-arm64")]
         entries.extend([
-            "52292dd17861f8f33edab7b8f395e52487d184c5da01c6e2392d2cb2132cfbff  blood-0.0.22-windows-x86_64.zip",
-            "83e4b8a61e6673b6649a290fbb36ae861f1f6b7dbe9eb1f4afe99a76ec76a297  UPGRADE.md",
-            "fe3d71fa76ed24afae07375e3c810efaef471e7cedadb65087b8553ab794befa  api-diff.txt",
-            "4e62207b79b48d6159a7f506777170daaed27cbcfedec7a90c9a2617de4baa6f  api-sigs.tar.gz",
+            "5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc  blood-0.0.23-windows-x86_64.zip",
+            "391772344db1450bf999a4735881836f8ed751e51a93d6ce2dd546cbf76d62e7  UPGRADE.md",
+            "98c74df46e5aa0b12d295c183f41989e539dd532b215a5150709593c21e9a1c6  api-diff.txt",
+            "fff9702935f0de94a743c1864e821ab6473bfc526eb386a5b5731de8cc0bcc46  api-sigs.tar.gz",
         ])
         self.assertEqual(hashlib.sha256(("\n".join(entries) + "\n").encode()).hexdigest(), manifest[1][0])
         self.assertFalse((self.root / "build").exists())
@@ -65,7 +65,7 @@ class Bootstrap(unittest.TestCase):
         self.stub("uname", 'echo "Other unsupported"')
         self.assertEqual(self.invoke().returncode, 1)
         self.assertFalse((self.root / "build").exists())
-        build = self.root / "build/v0.0.22"
+        build = self.root / "build/v0.0.23"
         build.mkdir(parents=True)
         installer = build / "install-blood.sh"
         installer.write_text("touch should-not-run\n")
