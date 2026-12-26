@@ -1,5 +1,6 @@
 """Run from the root with PYTHONPATH=bindings/python after make bindings."""
 from pathlib import Path
+import fcntl
 import json
 import os
 import shutil
@@ -98,6 +99,39 @@ def smoke(path):
         result = db.result("compact", "--output", out)
         assert result["latest_rev"] == 2
         assert json.loads(db.get("k")) == {"n": 2}
+
+    leftover = path.with_name("stdin.bdb")
+    with Session(leftover, buffered=True) as db:
+        db.result("init")
+        held = leftover.open("rb")
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            db.put("k", "PREV")
+        except BloodDBError as exc:
+            assert exc.code == "ERR_IO"
+        else:
+            raise AssertionError("contended stdin write succeeded")
+        fcntl.flock(held, fcntl.LOCK_UN)
+        held.close()
+        db.put("k", "NEXT")
+    reader = Database(leftover, buffered=True)
+    assert reader.get("k") == b"NEXT"
+
+    timed = path.with_name("timeout.bdb")
+    with Session(timed, buffered=True, lock_timeout_ms=200) as db:
+        db.result("init")
+        held = timed.open("rb")
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            db.put("k", {"n": 1})
+        except BloodDBError as exc:
+            assert exc.code == "ERR_IO"
+        else:
+            raise AssertionError("session ignored a contended lock")
+        fcntl.flock(held, fcntl.LOCK_UN)
+        held.close()
+        db.put("k", {"n": 1})
+        assert json.loads(db.get("k")) == {"n": 1}
 
 
 if __name__ == "__main__":

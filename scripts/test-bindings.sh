@@ -28,6 +28,7 @@ for kind in dynamic static; do
         PATH=/usr/bin:/bin "../session-client-$kind" "$out/blooddb"
         "$out/blooddb" verify replace.bdb
         "$out/blooddb" verify memory.bdb
+        "$out/blooddb" --durability buffered get stdin.bdb k --raw | grep -qx NEXT
     )
 done
 cmp "$scratch/dynamic/ffi.bdb" "$scratch/static/ffi.bdb" >/dev/null 2>&1 && {

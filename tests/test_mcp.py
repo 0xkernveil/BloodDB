@@ -1,4 +1,5 @@
 """Black-box stdio transport, safety checks and native/CLI BloodDB workflows."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -496,6 +497,29 @@ class SessionCacheTests(unittest.TestCase):
         self.assertEqual(json.loads(engine.execute(paths[0], ["get", "k", "--raw"], b"")), {"n": 1})
         engine.close()
         self.assertEqual(engine.sessions, {})
+
+    def test_failed_stdin_write_does_not_leak_into_the_next_command(self):
+        sys.path.insert(0, str(ROOT / "mcp"))
+        sys.path.insert(0, str(ROOT / "bindings/python"))
+        from blooddb import BloodDBError
+        from blooddb_mcp import Engine
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        db = root / "stdin.bdb"
+        engine = Engine("native", CLI, LIB)
+        self.addCleanup(engine.close)
+        engine.execute(db, ["init"], b"")
+        held = db.open("rb")
+        self.addCleanup(held.close)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with self.assertRaises(BloodDBError) as raised:
+            engine.execute(db, ["put", "k", "--type", "text", "--stdin"], b"PREV")
+        self.assertEqual(raised.exception.code, "ERR_IO")
+        fcntl.flock(held, fcntl.LOCK_UN)
+        engine.execute(db, ["put", "k", "--type", "text", "--stdin"], b"NEXT")
+        reader = subprocess.check_output([CLI, "--durability", "buffered", "get", db, "k", "--raw"])
+        self.assertEqual(reader, b"NEXT")
 
 
 @unittest.skipUnless(LIB.is_file(), "make bindings first")

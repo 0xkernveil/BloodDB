@@ -2,11 +2,13 @@
 #include "blooddb.h"
 
 #include <assert.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 static void *hammer(void *raw);
@@ -25,9 +27,10 @@ static uint64_t open_handle(const char *path) {
     return (uint32_t)rc;
 }
 
-static uint32_t run(uint64_t handle, const char *args, unsigned expected) {
+static uint32_t run_in(uint64_t handle, const char *args, const uint8_t *input, size_t input_len,
+                       unsigned expected) {
     memset(output, 0, sizeof output);
-    uint64_t rc = blooddb_handle_exec(handle, (const uint8_t *)args, strlen(args), NULL, 0,
+    uint64_t rc = blooddb_handle_exec(handle, (const uint8_t *)args, strlen(args), input, input_len,
                                       output, sizeof output - 1);
     if (blood_last_trap_code() || rc >> 32 != expected) {
         fprintf(stderr, "handle %llu command %s returned %llu trap %d output %.180s\n",
@@ -36,6 +39,10 @@ static uint32_t run(uint64_t handle, const char *args, unsigned expected) {
         assert(0);
     }
     return (uint32_t)rc;
+}
+
+static uint32_t run(uint64_t handle, const char *args, unsigned expected) {
+    return run_in(handle, args, NULL, 0, expected);
 }
 
 static void expect(uint64_t handle, const char *args, unsigned status, const char *part) {
@@ -135,6 +142,41 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 4; i++) assert(pthread_join(threads[i], NULL) == 0);
     assert(blooddb_handle_exec(reused, (const uint8_t *)"[\"get\",\"reuse.bdb\",\"k\"]", 24, NULL, 0,
                                output, sizeof output) >> 32 == 2);
+
+    uint64_t stdin_h = open_handle("stdin.bdb");
+    expect(stdin_h, "[\"init\",\"stdin.bdb\"]", 0, "\"latest_rev\":0");
+    int held = open("stdin.bdb", O_RDWR);
+    assert(held >= 0);
+    assert(flock(held, LOCK_EX) == 0);
+    run_in(stdin_h, "[\"put\",\"stdin.bdb\",\"k\",\"--type\",\"text\",\"--stdin\"]",
+           (const uint8_t *)"PREV", 4, 1);
+    assert(strstr((const char *)output, "ERR_IO"));
+    assert(flock(held, LOCK_UN) == 0);
+    assert(close(held) == 0);
+    run_in(stdin_h, "[\"put\",\"stdin.bdb\",\"k\",\"--type\",\"text\",\"--stdin\"]",
+           (const uint8_t *)"NEXT", 4, 0);
+    expect(stdin_h, "[\"get\",\"stdin.bdb\",\"k\",\"--raw\"]", 0, "NEXT");
+    assert(blooddb_close(stdin_h, output, sizeof output) == 0);
+    uint64_t reader = open_handle("stdin.bdb");
+    expect(reader, "[\"get\",\"stdin.bdb\",\"k\",\"--raw\"]", 0, "NEXT");
+    assert(strstr((const char *)output, "PREV") == NULL);
+    assert(blooddb_close(reader, output, sizeof output) == 0);
+
+    uint8_t bad_path[] = { 0xff, 0xfe };
+    memset(output, 0, sizeof output);
+    uint64_t dead_rc = blooddb_open(bad_path, sizeof bad_path, 1, output, sizeof output - 1);
+    assert(blood_last_trap_code() == 0 && dead_rc >> 32 == 0);
+    uint64_t dead = (uint32_t)dead_rc;
+    memset(output, 0, sizeof output);
+    uint64_t dead_exec = blooddb_handle_exec(dead, (const uint8_t *)"[\"get\",\"x\",\"k\"]", 15, NULL, 0,
+                                             output, sizeof output - 1);
+    assert(blood_last_trap_code() == 0 && dead_exec >> 32 == 1);
+    assert(strstr((const char *)output, "ERR_IO"));
+    memset(output, 0, sizeof output);
+    uint64_t dead_again = blooddb_handle_exec(dead, (const uint8_t *)"[\"get\",\"x\",\"k\"]", 15, NULL, 0,
+                                              output, sizeof output - 1);
+    assert(blood_last_trap_code() == 0 && dead_again >> 32 == 1);
+    assert(blooddb_close(dead, output, sizeof output) == 0);
 
     blood_thread_leave();
     puts("PASS native session handle, refresh, replacement and lifecycle");

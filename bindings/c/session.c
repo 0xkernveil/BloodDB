@@ -1,14 +1,20 @@
-/* Host-side native session table. Blood 0.0.22 cannot keep engine objects
+/* Host-side native session table. Blood 0.0.23 cannot keep engine objects
    alive across @export calls, so each handle owns a worker thread that
    caches verified state and releases the file lock between commands. */
-#define _POSIX_C_SOURCE 200809L
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#else
+#define _DEFAULT_SOURCE
+#endif
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 extern int32_t blood_thread_enter(void);
@@ -27,6 +33,7 @@ enum {
 struct session {
     int live;
     int closing;
+    int poisoned;
     int in_flight;
     int sync_ready;
     uint32_t generation;
@@ -55,10 +62,29 @@ static uint64_t fail_diag(uint32_t status, const char *code, const char *message
     return pack(status, (uint32_t)n);
 }
 
+static int set_cloexec(int fd) {
+    int flags = fcntl(fd, F_GETFD);
+    if (flags < 0) return -1;
+    return fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+}
+
+static int prepare_socket(int fd) {
+    if (set_cloexec(fd)) return -1;
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one)) return -1;
+#endif
+    return 0;
+}
+
 static int write_all(int fd, const void *buf, size_t n) {
     const uint8_t *p = buf;
     while (n) {
-        ssize_t w = write(fd, p, n);
+#ifdef MSG_NOSIGNAL
+        ssize_t w = send(fd, p, n, MSG_NOSIGNAL);
+#else
+        ssize_t w = send(fd, p, n, 0);
+#endif
         if (w < 0 && errno == EINTR) continue;
         if (w <= 0) return -1;
         p += (size_t)w;
@@ -70,7 +96,7 @@ static int write_all(int fd, const void *buf, size_t n) {
 static int read_all(int fd, void *buf, size_t n) {
     uint8_t *p = buf;
     while (n) {
-        ssize_t r = read(fd, p, n);
+        ssize_t r = recv(fd, p, n, 0);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) return -1;
         p += (size_t)r;
@@ -89,6 +115,20 @@ static int read_u32(int fd, uint32_t *n) {
     if (read_all(fd, b, 4)) return -1;
     *n = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
     return 0;
+}
+
+static void close_fd(int *fd) {
+    if (*fd >= 0) {
+        shutdown(*fd, SHUT_RDWR);
+        close(*fd);
+        *fd = -1;
+    }
+}
+
+static void poison_locked(struct session *s) {
+    s->poisoned = 1;
+    close_fd(&s->cmd_wr);
+    close_fd(&s->res_rd);
 }
 
 struct worker_args {
@@ -140,13 +180,24 @@ static uint32_t alloc_generation(void) {
     return generation;
 }
 
+static int open_pair(int pair[2]) {
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) return -1;
+    if (prepare_socket(pair[0]) || prepare_socket(pair[1])) {
+        close(pair[0]);
+        close(pair[1]);
+        pair[0] = pair[1] = -1;
+        return -1;
+    }
+    return 0;
+}
+
 uint64_t bdb_host_open(const uint8_t *path, size_t path_len, uint32_t buffered,
                        uint8_t *output, size_t capacity) {
     if (!path || path_len == 0 || path_len > 4096 || buffered > 1 || memchr(path, 0, path_len)) {
         return fail_diag(2, "ERR_INVALID_ARG", "Invalid arguments. Run blooddb --help", output, capacity);
     }
     int cmd[2] = { -1, -1 }, res[2] = { -1, -1 };
-    if (pipe(cmd) || pipe(res)) {
+    if (open_pair(cmd) || open_pair(res)) {
         if (cmd[0] >= 0) { close(cmd[0]); close(cmd[1]); }
         if (res[0] >= 0) { close(res[0]); close(res[1]); }
         return fail_diag(1, "ERR_IO", "File, lock, sync or stream operation failed", output, capacity);
@@ -187,6 +238,7 @@ uint64_t bdb_host_open(const uint8_t *path, size_t path_len, uint32_t buffered,
     s->res_rd = res[0];
     s->in_flight = 0;
     s->closing = 0;
+    s->poisoned = 0;
     if (pthread_create(&s->thread, NULL, worker_main, args) != 0) {
         s->generation = 0;
         pthread_mutex_unlock(&table_lock);
@@ -213,11 +265,16 @@ uint64_t bdb_host_exec(uint64_t handle, const uint8_t *argv, size_t argv_len,
         pthread_mutex_unlock(&table_lock);
         return fail_diag(2, "ERR_INVALID_ARG", "Invalid arguments. Run blooddb --help", output, capacity);
     }
+    if (s->poisoned) {
+        pthread_mutex_unlock(&table_lock);
+        return fail_diag(1, "ERR_IO", "File, lock, sync or stream operation failed", output, capacity);
+    }
     s->in_flight++;
     pthread_mutex_unlock(&table_lock);
 
     pthread_mutex_lock(&s->lock);
-    int io = write_u32(s->cmd_wr, (uint32_t)argv_len) ||
+    int io = s->poisoned || s->cmd_wr < 0 || s->res_rd < 0 ||
+             write_u32(s->cmd_wr, (uint32_t)argv_len) ||
              (argv_len && write_all(s->cmd_wr, argv, argv_len)) ||
              write_u32(s->cmd_wr, (uint32_t)input_len) ||
              (input_len && write_all(s->cmd_wr, input, input_len));
@@ -230,9 +287,11 @@ uint64_t bdb_host_exec(uint64_t handle, const uint8_t *argv, size_t argv_len,
     } else if (!io) {
         io = 1;
     }
+    if (io) poison_locked(s);
     pthread_mutex_unlock(&s->lock);
 
     pthread_mutex_lock(&table_lock);
+    if (io) s->poisoned = 1;
     s->in_flight--;
     if (s->in_flight == 0) pthread_cond_broadcast(&s->idle);
     pthread_mutex_unlock(&table_lock);
@@ -257,19 +316,19 @@ uint64_t bdb_host_close(uint64_t handle, uint8_t *output, size_t capacity) {
     while (s->in_flight > 0) pthread_cond_wait(&s->idle, &table_lock);
     s->live = 0;
     pthread_mutex_lock(&s->lock);
-    (void)write_u32(s->cmd_wr, CLOSE_FRAME);
-    close(s->cmd_wr);
+    if (!s->poisoned && s->cmd_wr >= 0) (void)write_u32(s->cmd_wr, CLOSE_FRAME);
+    close_fd(&s->cmd_wr);
+    close_fd(&s->res_rd);
     pthread_t thread = s->thread;
-    int res_rd = s->res_rd;
     pthread_mutex_unlock(&s->lock);
     pthread_mutex_unlock(&table_lock);
     pthread_join(thread, NULL);
-    close(res_rd);
     pthread_mutex_lock(&table_lock);
     pthread_cond_destroy(&s->idle);
     pthread_mutex_destroy(&s->lock);
     s->sync_ready = 0;
     s->closing = 0;
+    s->poisoned = 0;
     s->cmd_wr = -1;
     s->res_rd = -1;
     pthread_mutex_unlock(&table_lock);
