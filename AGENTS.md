@@ -2,7 +2,7 @@
 
 ## Project Status & Role
 BloodDB is a local, versioned store for JSON, text and bytes implemented in **Blood** (`anomalyco/blood`).
-**v0.6.0 experimental** is [MIT licensed](LICENSE) and uses pre-alpha Blood 0.0.23. Tested on macOS arm64. Check the [platform matrix](docs/platforms.md) for earlier Linux x86-64 and arm64 results and pending v0.6.0 checks. Files are plaintext, writes use a single exclusive lock and physical power-loss durability is unverified. [Format 2](docs/format-v2.md) supports branches, snapshots, merge and optional versioned memory. Format 1 remains supported. Stage B is recorded in [the capability audit](research/blood-capabilities.md). Both G1 decisions were GO WITH LIMITATIONS on Blood 0.0.19. See the [roadmap](docs/roadmap-and-open-questions.md) for subsequent gates.
+**v0.6.0 experimental** is [MIT licensed](LICENSE) and uses pre-alpha Blood 0.0.23. Local full-suite records include macOS arm64 and Linux x86_64 on Blood 0.0.22. Hosted CI has passed `make test-all` on Linux x86_64 and Linux arm64. Check the [platform matrix](docs/platforms.md) and [validation record](docs/validation.md). Files are plaintext, writes use a single exclusive lock and physical power-loss durability is unverified. [Format 2](docs/format-v2.md) supports branches, snapshots, merge and optional versioned memory. Format 1 remains supported. Stage B is recorded in [the capability audit](research/blood-capabilities.md). Both G1 decisions were GO WITH LIMITATIONS on Blood 0.0.19. See the [roadmap](docs/roadmap-and-open-questions.md) for subsequent gates.
 
 ## Non-Negotiable Engineering Rules
 
