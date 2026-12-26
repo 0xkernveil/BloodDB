@@ -26,9 +26,12 @@ class ResponseTooLarge(Exception):
 class Database:
     """One native lock per call. Use batch for a series of operations."""
 
-    def __init__(self, path, *, library=None, buffered=False):
+    def __init__(self, path, *, library=None, buffered=False, lock_timeout_ms=0):
+        if type(lock_timeout_ms) is not int or not 0 <= lock_timeout_ms <= 60000:
+            raise ValueError("lock_timeout_ms must be an integer from 0 to 60000")
         self.path = str(path)
         self.buffered = buffered
+        self.lock_timeout_ms = lock_timeout_ms
         name = "libblooddb.dylib" if sys.platform == "darwin" else "libblooddb.so"
         default = Path(__file__).resolve().parents[2] / "build" / name
         self.lib = c.CDLL(str(library or default))
@@ -44,7 +47,10 @@ class Database:
 
     def execute(self, command, *args, data=b"", capacity=65536):
         """Return bytes. Arguments are trusted and may name local files."""
-        argv = json.dumps([command, self.path, *map(str, args)], ensure_ascii=False).encode()
+        argv_items = [command, self.path, *map(str, args)]
+        if self.lock_timeout_ms:
+            argv_items = ["--lock-timeout-ms", str(self.lock_timeout_ms), *argv_items]
+        argv = json.dumps(argv_items, ensure_ascii=False).encode()
         out = c.create_string_buffer(capacity)
         if self.lib.blood_thread_enter() != 0:
             raise RuntimeError("Unable to register this thread with the Blood runtime")

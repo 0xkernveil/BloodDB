@@ -1,8 +1,8 @@
 # Building BloodDB on macOS and Linux
 
-The [Blood 0.0.22 release](https://github.com/anomalyco/blood/releases/tag/v0.0.22) includes the three Unix compiler archives supported by bootstrap. A compiler download, a successful link and a passing native test suite are separate checks.
+The [Blood 0.0.23 release](https://github.com/anomalyco/blood/releases/tag/v0.0.23) includes the three Unix compiler archives supported by bootstrap. A compiler download, a successful link and a passing native test suite are separate checks.
 
-| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/0d07ddcf89721ce27cff19f8a346029fc0f28937/README.md#get-started) | BloodDB v0.6.0 evidence |
+| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/f3fc22cb0beab5bef698feaf274a7d472deb61af/README.md#get-started) | BloodDB v0.6.0 evidence |
 | --- | --- | --- |
 | macOS arm64 | macOS 15+ and Xcode Command Line Tools | Local bootstrap and full tests on macOS 26.6.2 arm64, APFS |
 | Linux x86_64 | glibc 2.27+, Clang 16+, Haswell or Zen or newer | Archive verified. [Earlier native PR #1 suite](validation.md) on Arch / Omarchy, btrfs. Full integration CI pending |
@@ -12,7 +12,7 @@ Use a trusted checkout on a local filesystem. Install Make, curl, tar, gzip, SHA
 
 ## Inspect the compiler before installing
 
-From the checkout root, read [bootstrap.sh](../scripts/bootstrap.sh) and the [pinned installer](https://raw.githubusercontent.com/anomalyco/blood/0d07ddcf89721ce27cff19f8a346029fc0f28937/tools/install/install.sh). These commands print digests and locations without downloading or installing anything.
+From the checkout root, read [bootstrap.sh](../scripts/bootstrap.sh) and the [pinned installer](https://raw.githubusercontent.com/anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.sh). These commands print digests and locations without downloading or installing anything.
 
 ```sh
 sh scripts/bootstrap.sh --print macos-arm64
@@ -20,7 +20,7 @@ sh scripts/bootstrap.sh --print linux-x86_64
 sh scripts/bootstrap.sh --print linux-arm64
 ```
 
-`make bootstrap` selects the local host with `uname -sm`. It checks the installer, [SHA256SUMS.txt](https://github.com/anomalyco/blood/releases/download/v0.0.22/SHA256SUMS.txt), the selected archive against both the manifest and a local pin, then the installed compiler before running `--version`. The binary pins were measured on the `blood` files extracted from the verified archives. Cached downloads in `build/v0.0.22/` are rechecked. If one fails, investigate and remove the bad cached file before trying again. Keep the checkout and toolchain directory private to trusted users.
+`make bootstrap` selects the local host with `uname -sm`. It checks the installer, [SHA256SUMS.txt](https://github.com/anomalyco/blood/releases/download/v0.0.23/SHA256SUMS.txt), the selected archive against both the manifest and a local pin, then the installed compiler before running `--version`. The binary pins were measured on the `blood` files extracted from the verified archives. Cached downloads in `build/v0.0.23/` are rechecked. If one fails, investigate and remove the bad cached file before trying again. Keep the checkout and toolchain directory private to trusted users.
 
 For a clean reinstall, run `rm -rf build/toolchain && make bootstrap` from the checkout root. This deletes the local toolchain and rechecks the cached downloads.
 
@@ -62,7 +62,7 @@ cc -std=c11 -Ibuild tests/embedded.c build/libblooddb.a -pthread -ldl -lm -o bui
 
 ## What was checked
 
-The v0.0.22 tag resolves to `0d07ddcf89721ce27cff19f8a346029fc0f28937`. All three archive SHA-256 values matched the release manifest. The installer and manifest digests and each extracted compiler digest are in the bootstrap script. The manifest also lists Windows. This project has no Windows bootstrap target. Native Linux execution for this draft remains unverified.
+The v0.0.23 tag resolves to `f3fc22cb0beab5bef698feaf274a7d472deb61af`. All three archive SHA-256 values matched the release manifest. The installer and manifest digests and each extracted compiler digest are in the bootstrap script. The manifest also lists Windows. This project has no Windows bootstrap target. Native Linux execution for this draft remains unverified.
 
 ### Earlier platform evidence
 

@@ -4,13 +4,13 @@
 
 ## Boundaries
 
-The CLI, native ABI and memory-backed WebAssembly module dispatch the same commands. The core asks Blood for filesystem, randomness and standard I/O services. Native file locking and sync belong to the system filesystem implementation. The fault suite replaces that service with a simulated disk. The browser replaces it with a single volatile volume. The product core has no SQL runtime, remote service, clock dependency or model inference.
+The CLI, native ABI and memory-backed WebAssembly module dispatch the same commands. The core asks Blood for filesystem, randomness and standard I/O services. Native file locking and sync belong to the system filesystem implementation. The fault suite replaces that service with a simulated disk. The browser replaces it with a single volatile volume. The product core has no SQL runtime, remote service or model inference. The default lock path does not wait. Optional `--lock-timeout-ms` uses a monotonic clock only while retrying contended advisory locks.
 
 The pure codec validates framing and checksums. The payload layer validates JSON objects, text and optional memory records at write time and during replay. Raw bytes use the same record structure. The primary tree maps keys to tagged offsets, including tombstones. An optional secondary tree maps scalar hash and ID to the same rows. The catalog tree holds named references. Each root points into the same file.
 
 ## Opening a view
 
-1. Open a regular file, acquire a nonblocking cooperative lock and measure its length under lock. Read the header and check its required features.
+1. Open a regular file, acquire a cooperative lock and measure its length under lock. The default lock attempt is nonblocking. `--lock-timeout-ms` may retry contention up to the requested deadline. Read the header and check its required features.
 2. On format 2, validate both publication slots, select the newest generation, check the last seal and committed end, then resolve the active head. A named lookup can select another head without changing the file.
 3. Rebuild only the pending overlay for that view. With packed pages the upper bounds are 512 rows, 512 KiB of frame bytes and 512 commits. The reader prefetches a contiguous region before the tip, following older interleaved commits separately when needed.
 4. Look in the overlay and descend the immutable primary tree on a miss. Verify visited pages and target records. A historical read additionally walks previous offsets for that key. Revision and byte offsets decrease along this path.
