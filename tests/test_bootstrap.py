@@ -33,6 +33,16 @@ class Bootstrap(unittest.TestCase):
 
     def test_release_plan(self):
         archives = {}
+        binaries = {
+            "macos-arm64": "afa1d66753c45e036ff0764befcddab2395ea34f7819cd72b9e70ff7fcab03e3",
+            "linux-x86_64": "94a976eface5c6d2aa6e47ecc67791e0efbd041c6cc01b56c430428855e3d654",
+            "linux-arm64": "58787b4af1d1a2a8b778aaa78e596a35dfcaf8ba29c133a1e56e534521871297",
+        }
+        installer = (
+            "https://raw.githubusercontent.com/anomalyco/blood/"
+            "f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.sh"
+        )
+        installer_sha = "efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3"
         for target in ("macos-arm64", "linux-x86_64", "linux-arm64"):
             proc = self.invoke("--print", target)
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -42,11 +52,15 @@ class Bootstrap(unittest.TestCase):
                 self.assertRegex(digest, "^[0-9a-f]{64}$")
             archive = f"blood-0.0.23-{target}.tar.gz"
             base = "https://github.com/anomalyco/blood/releases/download/v0.0.23/"
+            self.assertEqual(manifest[0][0], installer_sha)
+            self.assertEqual(manifest[0][1], installer)
             self.assertEqual(manifest[1][1], base + "SHA256SUMS.txt")
             self.assertEqual(manifest[2][1], base + archive)
+            self.assertEqual(manifest[3][0], binaries[target])
             self.assertEqual(manifest[3][1], "toolchain/bin/blood")
             archives[archive] = manifest[2][0]
         self.assertEqual(len(set(archives.values())), 3)
+        self.assertEqual(len(set(binaries.values())), 3)
         # Reconstruct the released manifest, including Windows and non-compiler
         # assets, so changing one platform pin without the manifest fails.
         entries = [f"{archives['blood-0.0.23-' + t + '.tar.gz']}  blood-0.0.23-{t}.tar.gz"

@@ -6,7 +6,7 @@ Run `make demo-memory` for a checked [branch review](../examples/agent_memory.py
 
 ## Text and hybrid retrieval
 
-BloodDB v0.6.0 (Blood 0.0.23) supports `search DB --text QUERY` on plain and memory-enabled format 2 databases. Add `--vector ARRAY` for reciprocal rank fusion of BM25 and exact SIMD cosine (k = 60). Both channels honor the same prefix and selected branch, snapshot, commit or revision. [Scoring rules](query-engine.md#text-and-hybrid-search) cover tokenization, ties, missing scores and cost. A vector-only result can lack a live document. Delete both records together when that matters.
+BloodDB v0.6.0 (Blood 0.0.22) supports `search DB --text QUERY` on plain and memory-enabled format 2 databases. Add `--vector ARRAY` for reciprocal rank fusion of BM25 and exact SIMD cosine (k = 60). Both channels honor the same prefix and selected branch, snapshot, commit or revision. [Scoring rules](query-engine.md#text-and-hybrid-search) cover tokenization, ties, missing scores and cost. A vector-only result can lack a live document. Delete both records together when that matters.
 
 In Python, call `db.search(text="installation", snapshot="baseline")` or `db.search(text="installation", vector=[1, 0, 0], branch="editor", limit=3)`. Use `at=3` for a revision ceiling. Positional `db.search("guide")` still uses the stored vector ID.
 

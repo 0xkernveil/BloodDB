@@ -38,7 +38,7 @@
 
 ### v0.6.0 · Local search
 
-[BM25 and hybrid RRF](query-engine.md#text-and-hybrid-search) scan the selected format 2 view. Blood 0.0.23 also exposes the link count used to require exactly one link for writes to existing files. Search has no persistent text index.
+[BM25 and hybrid RRF](query-engine.md#text-and-hybrid-search) scan the selected format 2 view. Blood 0.0.22 also exposes the link count used to require exactly one link for writes to existing files. Search has no persistent text index.
 
 ### v0.5.1 · Recovery and Linux WASM builds
 
