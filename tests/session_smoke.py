@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 
@@ -59,6 +60,44 @@ def smoke(path):
         raise AssertionError("unlinked database stayed readable")
     session.close()
     session.close()
+
+    v0 = path.with_name("legacy.bdb")
+    other = path.with_name("legacy-other.bdb")
+    with Session(v0, buffered=True) as legacy:
+        assert legacy.result("init", "--format", "v0") == {"latest_rev": 0}
+        legacy.result("put", "k", '{"n":1}')
+        assert legacy.result("get", "k")["doc"] == {"n": 1}
+        peer = Database(other, buffered=True)
+        peer.result("init", "--format", "v0")
+        peer.result("put", "k", '{"n":2}')
+        assert v0.stat().st_size == other.stat().st_size
+        shutil.copyfile(other, v0)
+        assert legacy.result("get", "k")["doc"] == {"n": 2}
+
+    left = path.with_name("same-a.bdb")
+    right = path.with_name("same-b.bdb")
+    with Session(left, buffered=True) as current:
+        current.result("init")
+        current.put("k", {"n": 1})
+        peer = Database(right, buffered=True)
+        peer.result("init")
+        peer.put("k", {"n": 8})
+        if left.stat().st_size == right.stat().st_size:
+            shutil.copyfile(right, left)
+            assert json.loads(current.get("k")) == {"n": 8}
+        else:
+            shutil.copyfile(right, left)
+            assert json.loads(current.get("k")) == {"n": 8}
+
+    compacted = path.with_name("compact-src.bdb")
+    with Session(compacted, buffered=True) as db:
+        db.result("init")
+        db.put("k", {"n": 1})
+        db.put("k", {"n": 2})
+        out = path.with_name("compact-dst.bdb")
+        result = db.result("compact", "--output", out)
+        assert result["latest_rev"] == 2
+        assert json.loads(db.get("k")) == {"n": 2}
 
 
 if __name__ == "__main__":

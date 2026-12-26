@@ -61,7 +61,7 @@ pub fn blooddb_session_main(path: [u8], buffered: u32, cmd_fd: i32, res_fd: i32)
             if bound.is_empty() || bound.contains("\x00") { return 1 }
             let input_fd = std.os.from_raw(cmd_fd)
             defer { let _ = std.os.into_raw(move input_fd) }
-            let cache = empty_cache(buffered == 0)
+            let cache = session_cache(buffered == 0)
             loop {
                 let argv_len = pipe_read_u32(input_fd)?
                 if argv_len == SESSION_CLOSE { break }

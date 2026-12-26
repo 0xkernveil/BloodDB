@@ -477,6 +477,28 @@ class Workflows(StdioCase):
 
 
 @unittest.skipUnless(LIB.is_file(), "make bindings first")
+class SessionCacheTests(unittest.TestCase):
+    def test_native_engine_bounds_sessions_and_closes_them(self):
+        sys.path.insert(0, str(ROOT / "mcp"))
+        from blooddb_mcp import Engine
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        engine = Engine("native", CLI, LIB)
+        self.addCleanup(engine.close)
+        engine.MAX_SESSIONS = 2
+        paths = [root / f"db{i}.bdb" for i in range(3)]
+        for path in paths:
+            engine.execute(path, ["init"], b"")
+            engine.execute(path, ["put", "k", '{"n":1}'], b"")
+        self.assertEqual(len(engine.sessions), 2)
+        self.assertNotIn(str(paths[0]), engine.sessions)
+        self.assertEqual(json.loads(engine.execute(paths[0], ["get", "k", "--raw"], b"")), {"n": 1})
+        engine.close()
+        self.assertEqual(engine.sessions, {})
+
+
+@unittest.skipUnless(LIB.is_file(), "make bindings first")
 class NativeWorkflows(Workflows):
     def setUp(self):
         StdioCase.setUp(self)

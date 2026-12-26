@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from collections import deque
+import atexit
+from collections import OrderedDict, deque
 import json
 import math
 from pathlib import Path
@@ -86,11 +87,13 @@ def database_path(root, filename, pinned):
 class Engine:
     """Choose a backend before execution. Never replay a failed or oversized write."""
 
+    MAX_SESSIONS = 32
+
     def __init__(self, mode, cli, library):
         self.cli = cli.resolve()
         self.library = library
         self.native = mode != "cli"
-        self.sessions = {}
+        self.sessions = OrderedDict()
         if self.native:
             try:
                 # The constructor binds symbols only. No database is opened.
@@ -101,16 +104,47 @@ class Engine:
                 self.native = False
         if not self.native and not self.cli.is_file():
             raise InvalidInput("Cannot find BloodDB CLI. Run make build or make bindings.")
+        atexit.register(self.close)
+
+    def close(self):
+        while self.sessions:
+            _, session = self.sessions.popitem(last=False)
+            try:
+                session.close()
+            except (BloodDBError, OSError, RuntimeError):
+                pass
+
+    def _session(self, path):
+        key = str(path)
+        session = self.sessions.get(key)
+        if session is not None:
+            self.sessions.move_to_end(key)
+            return session
+        if len(self.sessions) >= self.MAX_SESSIONS:
+            _, stale = self.sessions.popitem(last=False)
+            stale.close()
+        session = Session(path, library=self.library)
+        self.sessions[key] = session
+        return session
+
+    def _drop(self, path):
+        session = self.sessions.pop(str(path), None)
+        if session is not None:
+            try:
+                session.close()
+            except (BloodDBError, OSError, RuntimeError):
+                pass
 
     def execute(self, path, argv, data):
         op, *args = argv
         if self.native:
-            key = str(path)
-            session = self.sessions.get(key)
-            if session is None:
-                session = Session(path, library=self.library)
-                self.sessions[key] = session
-            return session.execute(op, *args, data=data, capacity=MAX_OUTPUT)
+            session = self._session(path)
+            try:
+                return session.execute(op, *args, data=data, capacity=MAX_OUTPUT)
+            except BloodDBError as exc:
+                if exc.code == "ERR_IO":
+                    self._drop(path)
+                raise
         # Bound Python memory even for a long history. TemporaryFile is private
         # and unlinked on POSIX. Keep diagnostics separate from partial results.
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as diagnostic:

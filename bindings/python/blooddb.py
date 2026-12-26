@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes as c
 import json
 import sys
+import threading
 from pathlib import Path
 
 
@@ -193,6 +194,8 @@ class Session(Database):
         super().__init__(path, library=library, buffered=buffered)
         if not hasattr(self.lib, "blooddb_open"):
             raise RuntimeError("This BloodDB library does not export session handles")
+        self.handle = 0
+        self._lock = threading.Lock()
         out = c.create_string_buffer(4096)
         encoded = self.path.encode()
         rc = _invoke(self.lib, lambda: self.lib.blooddb_open(
@@ -204,23 +207,25 @@ class Session(Database):
 
     def execute(self, command, *args, data=b"", capacity=65536):
         """Return bytes. Arguments are trusted and may name local files."""
-        if not self.handle:
-            raise BloodDBError(2, {"code": "ERR_INVALID_ARG", "message": "Session is closed"})
-        argv = json.dumps([command, self.path, *map(str, args)], ensure_ascii=False).encode()
-        out = c.create_string_buffer(capacity)
-        rc = _invoke(self.lib, lambda: self.lib.blooddb_handle_exec(
-            self.handle, argv, len(argv), data, len(data), out, capacity))
-        return _decode(rc, out, capacity)
+        with self._lock:
+            if not self.handle:
+                raise BloodDBError(2, {"code": "ERR_INVALID_ARG", "message": "Session is closed"})
+            argv = json.dumps([command, self.path, *map(str, args)], ensure_ascii=False).encode()
+            out = c.create_string_buffer(capacity)
+            rc = _invoke(self.lib, lambda: self.lib.blooddb_handle_exec(
+                self.handle, argv, len(argv), data, len(data), out, capacity))
+            return _decode(rc, out, capacity)
 
     def close(self):
-        handle, self.handle = getattr(self, "handle", 0), 0
-        if not handle:
-            return
-        out = c.create_string_buffer(4096)
-        rc = _invoke(self.lib, lambda: self.lib.blooddb_close(handle, out, 4096))
-        status, size = divmod(rc, 1 << 32)
-        if status:
-            raise BloodDBError(status, json.loads(out[:size])["error"])
+        with self._lock:
+            handle, self.handle = getattr(self, "handle", 0), 0
+            if not handle:
+                return
+            out = c.create_string_buffer(4096)
+            rc = _invoke(self.lib, lambda: self.lib.blooddb_close(handle, out, 4096))
+            status, size = divmod(rc, 1 << 32)
+            if status:
+                raise BloodDBError(status, json.loads(out[:size])["error"])
 
     def __enter__(self):
         return self

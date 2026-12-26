@@ -4,20 +4,40 @@ namespace blooddb
 /// cache so every command still opens, verifies and closes as before.
 priv struct SessionCache {
     live: bool = false
+    keep: bool = false
     format: u16 = 0
     file: Option<std.sys.FileId> = .None
     size: u64 = 0
+    uuid: std.bytes.Bytes
     store: Database
     idx: Index
 }
 
 priv fn empty_cache(durable: bool) -> SessionCache {
     let seed = std.crypto.SipKey.from_bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    SessionCache { store: empty_db(seed, durable, 0), idx: empty_index(seed, durable) }
+    SessionCache { uuid: std.bytes.Bytes.new(), store: empty_db(seed, durable, 0), idx: empty_index(seed, durable) }
+}
+
+priv fn session_cache(durable: bool) -> SessionCache {
+    let cache = empty_cache(durable)
+    cache.keep = true
+    cache
+}
+
+priv fn header_uuid(header: [u8]) -> std.bytes.Bytes {
+    let uuid = std.bytes.Bytes.new()
+    uuid.push_bytes(header[17..33])
+    uuid
+}
+
+priv fn same_uuid(header: [u8], cached: std.bytes.Bytes) -> bool {
+    cached.len() == 16 && header.len >= 33 && header[17..33].eq(cached.view_of())
 }
 
 priv fn drop_cache(mut cache: SessionCache, durable: bool) {
+    let keep = cache.keep
     cache = empty_cache(durable)
+    cache.keep = keep
 }
 
 priv fn command_write(a: [str]) -> bool {
@@ -68,7 +88,8 @@ priv fn reuse_v2(fd: std.os.Fd, size: u64, cache: SessionCache) -> bool
     let b = std.bytes.Bytes.new()
     exact(fd, 0, START, mut b)?
     let slot = choose_slot(b, .Open)?
-    slot.gen == cache.store.slot.gen && slot.end == cache.store.slot.end &&
+    same_uuid(b, cache.uuid) && slot.file_tag == cache.store.slot.file_tag &&
+        slot.gen == cache.store.slot.gen && slot.end == cache.store.slot.end &&
         slot.tag == cache.store.slot.tag && slot.end == size
 }
 
@@ -143,6 +164,7 @@ priv fn command_cached(a: [str], durable: bool, mut cache: SessionCache)
             cache.format = 2
             cache.file = held
             cache.size = size
+            cache.uuid = header_uuid(header)
             cache.live = true
         }
         if op == "compact" {
@@ -151,22 +173,31 @@ priv fn command_cached(a: [str], durable: bool, mut cache: SessionCache)
             return
         }
         execute2(fd, mut cache.store, a)?
-        reset_active(fd, mut cache.store)?
-        cache.size = cache.store.slot.end
-        cache.file = held
-        cache.live = !cache.store.poisoned
+        if cache.keep {
+            try { reset_active(fd, mut cache.store)? } catch {
+                Error { .. } | std.sys.IoError { .. } => drop_cache(mut cache, durable)
+            }
+        }
+        if cache.live {
+            cache.size = cache.store.slot.end
+            cache.file = held
+            cache.uuid = header_uuid(header)
+            cache.live = !cache.store.poisoned
+        }
         return
     }
     check_file(header)?
     if op != "verify" && op != "repair" { check_args(a)? }
     let reuse = cache.live && cache.format == 1 && same_file(held, cache.file) &&
         size == cache.size && size == cache.idx.end && !cache.idx.degraded &&
+        same_uuid(header, cache.uuid) &&
         op != "verify" && op != "repair" && op != "recover"
     if !reuse {
         cache.idx = scan(fd, size, seed, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
         cache.format = 1
         cache.file = held
         cache.size = size
+        cache.uuid = header_uuid(header)
         cache.live = true
     }
     if op == "verify" {
@@ -203,6 +234,7 @@ priv fn command_cached(a: [str], durable: bool, mut cache: SessionCache)
     else {
         cache.size = cache.idx.end
         cache.file = held
+        cache.uuid = header_uuid(header)
         cache.live = true
     }
 }

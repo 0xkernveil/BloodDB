@@ -2,10 +2,14 @@
 #include "blooddb.h"
 
 #include <assert.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+static void *hammer(void *raw);
 
 static uint8_t output[8192];
 
@@ -113,7 +117,41 @@ int main(int argc, char **argv) {
     expect(replaced, "[\"get\",\"replace.bdb\",\"k\",\"--raw\"]", 0, "{\"n\":2}");
     assert(blooddb_close(replaced, output, sizeof output) == 0);
 
+    uint64_t stale = open_handle("reuse.bdb");
+    expect(stale, "[\"init\",\"reuse.bdb\"]", 0, "\"latest_rev\":0");
+    expect(stale, "[\"put\",\"reuse.bdb\",\"k\",\"{\\\"n\\\":1}\"]", 0, "\"rev\":1");
+    assert(blooddb_close(stale, output, sizeof output) == 0);
+    uint64_t reused = open_handle("reuse.bdb");
+    assert(reused != stale);
+    assert(blooddb_handle_exec(stale, (const uint8_t *)"[\"get\",\"reuse.bdb\",\"k\"]", 24, NULL, 0,
+                               output, sizeof output) >> 32 == 2);
+    expect(reused, "[\"get\",\"reuse.bdb\",\"k\",\"--raw\"]", 0, "{\"n\":1}");
+
+    pthread_t threads[4];
+    for (int i = 0; i < 4; i++) {
+        assert(pthread_create(&threads[i], NULL, hammer, (void *)(uintptr_t)reused) == 0);
+    }
+    assert(blooddb_close(reused, output, sizeof output) == 0);
+    for (int i = 0; i < 4; i++) assert(pthread_join(threads[i], NULL) == 0);
+    assert(blooddb_handle_exec(reused, (const uint8_t *)"[\"get\",\"reuse.bdb\",\"k\"]", 24, NULL, 0,
+                               output, sizeof output) >> 32 == 2);
+
     blood_thread_leave();
     puts("PASS native session handle, refresh, replacement and lifecycle");
     return 0;
+}
+
+static void *hammer(void *raw) {
+    uint64_t handle = (uint64_t)(uintptr_t)raw;
+    uint8_t local[1024];
+    const char *args = "[\"get\",\"reuse.bdb\",\"k\",\"--raw\"]";
+    if (blood_thread_enter() != 0) return NULL;
+    for (int i = 0; i < 40; i++) {
+        uint64_t rc = blooddb_handle_exec(handle, (const uint8_t *)args, strlen(args), NULL, 0,
+                                          local, sizeof local);
+        unsigned status = (unsigned)(rc >> 32);
+        assert(status == 0 || status == 2);
+    }
+    blood_thread_leave();
+    return NULL;
 }

@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import statistics
 import sys
 import time
@@ -111,8 +112,12 @@ def main():
     if one_rows != many_rows:
         raise SystemExit("one-shot and session reads diverged")
 
-    one_mixed, one_mixed_rows = time_mixed(one, keys, args.rounds)
-    many_mixed, many_mixed_rows = time_mixed(many, keys, args.rounds)
+    one_mixed_path = work / "one-shot-mixed.bdb"
+    session_mixed_path = work / "session-mixed.bdb"
+    shutil.copyfile(path, one_mixed_path)
+    shutil.copyfile(path, session_mixed_path)
+    one_mixed, one_mixed_rows = time_mixed(lambda: Database(one_mixed_path, buffered=True), keys, args.rounds)
+    many_mixed, many_mixed_rows = time_mixed(lambda: Session(session_mixed_path, buffered=True), keys, args.rounds)
     if digest(one_mixed_rows) != digest(many_mixed_rows):
         raise SystemExit("one-shot and session mixed results diverged")
 
