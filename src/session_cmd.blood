@@ -1,0 +1,289 @@
+namespace blooddb
+
+/// In-memory view reused by a native session. One-shot callers keep an empty
+/// cache so every command still opens, verifies and closes as before.
+priv struct SessionCache {
+    live: bool = false
+    keep: bool = false
+    format: u16 = 0
+    file: Option<std.sys.FileId> = .None
+    size: u64 = 0
+    uuid: std.bytes.Bytes
+    store: Database
+    idx: Index
+}
+
+priv fn empty_cache(durable: bool) -> SessionCache {
+    let seed = std.crypto.SipKey.from_bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    SessionCache { uuid: std.bytes.Bytes.new(), store: empty_db(seed, durable, 0), idx: empty_index(seed, durable) }
+}
+
+priv fn session_cache(durable: bool) -> SessionCache {
+    let cache = empty_cache(durable)
+    cache.keep = true
+    cache
+}
+
+priv fn header_uuid(header: [u8]) -> std.bytes.Bytes {
+    let uuid = std.bytes.Bytes.new()
+    uuid.push_bytes(header[17..33])
+    uuid
+}
+
+priv fn same_uuid(header: [u8], cached: std.bytes.Bytes) -> bool {
+    cached.len() == 16 && header.len >= 33 && header[17..33].eq(cached.view_of())
+}
+
+priv fn drop_cache(mut cache: SessionCache, durable: bool) {
+    let keep = cache.keep
+    cache = empty_cache(durable)
+    cache.keep = keep
+}
+
+priv fn command_write(a: [str]) -> bool {
+    match a[0] {
+        "put" | "delete" | "restore" | "batch" | "import" | "use" | "merge" | "repair" | "index" => true
+        "vector" => a.len >= 3 && (a[2] == "put" || a[2] == "delete")
+        "edge" => a.len >= 3 && (a[2] == "add" || a[2] == "remove")
+        "snapshot" | "branch" => a.len != 3 || a[2] != "list"
+        _ => false
+    }
+}
+
+priv fn same_file(held: Option<std.sys.FileId>, cached: Option<std.sys.FileId>) -> bool {
+    held.is_some() && cached.is_some() && held == cached
+}
+
+priv fn reset_active(fd: std.os.Fd, mut db: Database)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    db.selected = ""
+    db.adopting = false
+    if db.slot.gen == 0 {
+        db.alternate = ""
+        db.view = empty_view(db.seed)
+        return
+    }
+    let last = Link { at: db.slot.end - FOOT, tag: db.slot.tag }
+    let s = state_at(fd, last, db.slot.end)?
+    if s.gen != db.slot.gen || s.latest < db.floor { fail err("ERR_CORRUPT") }
+    db.current = s.clone()
+    db.alternate = ""
+    if is_commit(s.op) && s.tip.at != 0 {
+        let b = std.bytes.Bytes.new()
+        exact(fd, s.start, s.rows - s.start, mut b)?
+        let cmd = parse_operation(b, tx_header(b)?)?
+        if !is_scoped_name(cmd.source) || cmd.source == "b/${s.active}" { fail err("ERR_CORRUPT") }
+        db.alternate = cmd.source.clone()
+    }
+    let point = active_point(db)
+    if db.view.point.at != point.at || db.view.point.tag != point.tag {
+        db.view = load_view(fd, point, db.slot.end, db.seed)?
+    }
+}
+
+priv fn reuse_v2(fd: std.os.Fd, size: u64, cache: SessionCache) -> bool
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if !cache.live || cache.format != 2 || cache.store.poisoned || size != cache.size { return false }
+    if size < START { return false }
+    let b = std.bytes.Bytes.new()
+    exact(fd, 0, START, mut b)?
+    let slot = choose_slot(b, .Open)?
+    same_uuid(b, cache.uuid) && slot.file_tag == cache.store.slot.file_tag &&
+        slot.gen == cache.store.slot.gen && slot.end == cache.store.slot.end &&
+        slot.tag == cache.store.slot.tag && slot.end == size
+}
+
+priv fn command_prepare(a: [str]) -> (bool, u64, str)
+    fails { Error } {
+    if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
+    let op = a[0]
+    let fallback = op == "recover" && a.len == 5 && (a[2] == "--fallback-slot" || a[4] == "--fallback-slot")
+    let output_opt: u64 = if fallback && a[2] == "--fallback-slot" { 3 } else { 2 }
+    if (op == "recover" || op == "dump") &&
+        ((!fallback && a.len != 4) || a[output_opt] != "--output" || a[output_opt + 1].is_empty() ||
+         (op == "recover" && a[output_opt + 1] == "--fallback-slot")) {
+        fail err("ERR_INVALID_ARG")
+    }
+    if op == "verify" && a.len != 2 { fail err("ERR_INVALID_ARG") }
+    if op == "repair" && a.len != 2 && (a.len != 4 || a[2] != "--backup" || a[3].is_empty()) {
+        fail err("ERR_INVALID_ARG")
+    }
+    let backup = if op == "repair" && a.len == 4 { a[3].clone() } else { "${a[1]}.bak" }
+    (fallback, output_opt, backup)
+}
+
+priv fn command_cached(a: [str], durable: bool, mut cache: SessionCache)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
+    let op = a[0]
+    let db = a[1]
+    if op == "init" {
+        drop_cache(mut cache, durable)
+        if a.len == 4 && a[2] == "--format" && a[3] == "v0" {
+            initialize(db, std.sys.Random.bytes(16)?, durable)?
+        } else if a.len == 2 || (a.len == 3 && a[2] == "--memory") ||
+            ((a.len == 4 || (a.len == 5 && a[4] == "--memory")) && a[2] == "--format" && a[3] == "v2") {
+            initialize2(db, std.sys.Random.bytes(16)?, durable, a.len == 3 || a.len == 5)?
+        } else { fail err("ERR_INVALID_ARG") }
+        out("{\"latest_rev\":0}")?
+        return
+    }
+    if op == "load" {
+        drop_cache(mut cache, durable)
+        if a.len != 3 || a[2].is_empty() { fail err("ERR_INVALID_ARG") }
+        load_file(db, a[2], std.crypto.SipKey.random()?, durable)?
+        return
+    }
+    let (fallback, output_opt, backup) = command_prepare(a)?
+    let write = command_write(a)
+    let fd = std.sys.Fs.open(db, if write { .ReadWriteNoFollow } else { .ReadNonBlockNoFollow })?
+    defer std.sys.Fs.close(move fd)?
+    let size = lock_file(fd, write)?
+    command_cached_body(a, durable, mut cache, fd, size, fallback, output_opt, backup)?
+}
+
+/// Session callers that already parsed a positive lock timeout.
+pub fn command_cached_ms(a: [str], durable: bool, mut cache: SessionCache, lock_timeout_ms: u64)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
+    let op = a[0]
+    let db = a[1]
+    if op == "init" {
+        drop_cache(mut cache, durable)
+        if a.len == 4 && a[2] == "--format" && a[3] == "v0" {
+            initialize(db, std.sys.Random.bytes(16)?, durable)?
+        } else if a.len == 2 || (a.len == 3 && a[2] == "--memory") ||
+            ((a.len == 4 || (a.len == 5 && a[4] == "--memory")) && a[2] == "--format" && a[3] == "v2") {
+            initialize2(db, std.sys.Random.bytes(16)?, durable, a.len == 3 || a.len == 5)?
+        } else { fail err("ERR_INVALID_ARG") }
+        out("{\"latest_rev\":0}")?
+        return
+    }
+    if op == "load" {
+        drop_cache(mut cache, durable)
+        if a.len != 3 || a[2].is_empty() { fail err("ERR_INVALID_ARG") }
+        load_file_ms(db, a[2], std.crypto.SipKey.random()?, durable, lock_timeout_ms)?
+        return
+    }
+    let (fallback, output_opt, backup) = command_prepare(a)?
+    let write = command_write(a)
+    let fd = std.sys.Fs.open(db, if write { .ReadWriteNoFollow } else { .ReadNonBlockNoFollow })?
+    defer std.sys.Fs.close(move fd)?
+    let size = lock_file_ms(fd, write, lock_timeout_ms)?
+    command_cached_body(a, durable, mut cache, fd, size, fallback, output_opt, backup)?
+}
+
+priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd: std.os.Fd,
+    size: u64, fallback: bool, output_opt: u64, backup: str)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let op = a[0]
+    let db = a[1]
+    // Repair can replace the pathname after open and before the lock.
+    let metadata = if command_write(a) { writable_metadata(fd)? } else { std.sys.Fs.stat_fd(fd)? }
+    let held = metadata.file_id()
+    if held.is_some() && held != std.sys.Fs.stat(db)?.file_id() { fail err("ERR_IO") }
+    if size < FILE_HEADER { fail err("ERR_CORRUPT") }
+    let header = std.bytes.Bytes.new()
+    exact(fd, 0, FILE_HEADER, mut header)?
+    let seed = std.crypto.SipKey.random()?
+    if op == "dump" {
+        drop_cache(mut cache, durable)
+        dump_file(fd, size, header, seed, durable, a[3])?
+        return
+    }
+    if std.bytes.load_u16_le(header, 8) == 2 {
+        let _ = header_tag(header)?
+        if op == "verify" { report_verify(fd, size, seed)?; return }
+        if op == "recover" {
+            drop_cache(mut cache, durable)
+            recover2(fd, size, seed, durable, a[output_opt + 1], "", fallback)?
+            return
+        }
+        if op == "repair" {
+            drop_cache(mut cache, durable)
+            recover2(fd, size, seed, true, db, backup, false)?
+            return
+        }
+        let hit = same_file(held, cache.file) && reuse_v2(fd, size, cache)?
+        if !hit {
+            cache.store = open2(fd, size, seed, durable, false)?
+            cache.format = 2
+            cache.file = held
+            cache.size = size
+            cache.uuid = header_uuid(header)
+            cache.live = true
+        }
+        if op == "compact" {
+            compact_file(fd, cache.store, a, std.sys.Random.bytes(16)?)?
+            drop_cache(mut cache, durable)
+            return
+        }
+        execute2(fd, mut cache.store, a)?
+        if cache.keep {
+            try { reset_active(fd, mut cache.store)? } catch {
+                Error { .. } | std.sys.IoError { .. } => drop_cache(mut cache, durable)
+            }
+        }
+        if cache.live {
+            cache.size = cache.store.slot.end
+            cache.file = held
+            cache.uuid = header_uuid(header)
+            cache.live = !cache.store.poisoned
+        }
+        return
+    }
+    check_file(header)?
+    if op != "verify" && op != "repair" { check_args(a)? }
+    let reuse = cache.live && cache.format == 1 && same_file(held, cache.file) &&
+        size == cache.size && size == cache.idx.end && !cache.idx.degraded &&
+        same_uuid(header, cache.uuid) &&
+        op != "verify" && op != "repair" && op != "recover"
+    if !reuse {
+        cache.idx = scan(fd, size, seed, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
+        cache.format = 1
+        cache.file = held
+        cache.size = size
+        cache.uuid = header_uuid(header)
+        cache.live = true
+    }
+    if op == "verify" {
+        out("{\"ok\":true,\"format\":1,\"latest_rev\":${cache.idx.latest},\"bytes\":$size}")?
+        return
+    }
+    if op == "repair" {
+        repair_legacy(fd, size, db, backup, cache.idx)?
+        drop_cache(mut cache, durable)
+        return
+    }
+    match op {
+        "batch" => batch_stream(fd, mut cache.idx)?
+        "import" => import_jsonl(fd, mut cache.idx, a[2], a[4])?
+        "export" => export_jsonl(fd, cache.idx, a.len == 5)?
+        "recover" => {
+            recover_to(fd, a[3], cache.idx)?
+            out("{\"source\":${std.json.encode(db)},\"output\":${std.json.encode(a[3])},\"recovered_rev\":${cache.idx.latest},\"valid_bytes\":${cache.idx.end},\"dropped_trailing_bytes\":${size - cache.idx.end}}")?
+            drop_cache(mut cache, durable)
+        }
+        "put" => {
+            let buf = std.bytes.Bytes.new()
+            let doc = put_input(a)?
+            let n = put(fd, mut cache.idx, mut buf, a[2], doc)?
+            report_put(a[2], n)?
+        }
+        _ => {
+            let buf = std.bytes.Bytes.new()
+            let rev: Option<u64> = if a.len == 5 { .Some(parse_rev(a[4])?) } else { .None }
+            perform_by_id(fd, mut cache.idx, mut buf, op, a[2], rev, false)?
+        }
+    }
+    if cache.idx.degraded { drop_cache(mut cache, durable) }
+    else {
+        cache.size = cache.idx.end
+        cache.file = held
+        cache.uuid = header_uuid(header)
+        cache.live = true
+    }
+}

@@ -18,7 +18,14 @@ done
 cp bindings/blood/bridge.blood "$pkg/src/"
 case "$target" in
     native)
-        ffi='Ffi { symbols: ["blooddb_exec"] }' ;;
+        cp bindings/blood/session.blood "$pkg/src/embedded_session.blood"
+        cp bindings/c/session.c "$pkg/session.c"
+        ffi='Ffi {
+        symbols: ["blooddb_exec", "blooddb_open", "blooddb_handle_exec", "blooddb_close",
+                  "blooddb_session_main", "bdb_host_open", "bdb_host_exec", "bdb_host_close",
+                  "bdb_host_send"]
+        common: Link { c_sources: ["session.c"] }
+    }' ;;
     memory)
         ffi='Ffi {
         symbols: ["blooddb_mem_exec", "bdb_size", "bdb_read", "bdb_write", "bdb_input", "bdb_output", "bdb_random"]
@@ -49,6 +56,11 @@ if [ "$target" = native ]; then
     esac
     "$compiler" --db store build blooddb --emit cdylib --emit-header blooddb.h -o "$shared"
     "$compiler" --db store build blooddb --emit staticlib -o libblooddb.a
+    # The static archive does not absorb the host session object. Keep the
+    # public C ABI complete for both link modes.
+    cc=${CC:-cc}
+    "$cc" -std=c11 -c session.c -o session.o
+    ar r libblooddb.a session.o
     mv "$shared" libblooddb.a blooddb.h "$out/"
 else
     llvm=${LLVM_PREFIX:-}

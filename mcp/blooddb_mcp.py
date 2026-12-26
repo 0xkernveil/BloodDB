@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from collections import deque
+import atexit
+from collections import OrderedDict, deque
 import json
 import math
 from pathlib import Path
@@ -17,7 +18,7 @@ from blooddb_tools import InvalidInput, NegativeZero, NumberToken, catalog, comm
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from blooddb import BloodDBError, Database, ResponseTooLarge  # noqa: E402
+from blooddb import BloodDBError, Database, ResponseTooLarge, Session  # noqa: E402
 
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2024-11-05")
@@ -86,6 +87,8 @@ def database_path(root, filename, pinned):
 class Engine:
     """Choose a backend before execution. Never replay a failed or oversized write."""
 
+    MAX_SESSIONS = 32
+
     def __init__(self, mode, cli, library, lock_timeout_ms=0):
         if type(lock_timeout_ms) is not int or not 0 <= lock_timeout_ms <= 60000:
             raise InvalidInput("lock timeout must be an integer from 0 to 60000")
@@ -93,6 +96,7 @@ class Engine:
         self.library = library
         self.lock_timeout_ms = lock_timeout_ms
         self.native = mode != "cli"
+        self.sessions = OrderedDict()
         if self.native:
             try:
                 # The constructor binds symbols only. No database is opened.
@@ -103,12 +107,47 @@ class Engine:
                 self.native = False
         if not self.native and not self.cli.is_file():
             raise InvalidInput("Cannot find BloodDB CLI. Run make build or make bindings.")
+        atexit.register(self.close)
+
+    def close(self):
+        while self.sessions:
+            _, session = self.sessions.popitem(last=False)
+            try:
+                session.close()
+            except (BloodDBError, OSError, RuntimeError):
+                pass
+
+    def _session(self, path):
+        key = str(path)
+        session = self.sessions.get(key)
+        if session is not None:
+            self.sessions.move_to_end(key)
+            return session
+        if len(self.sessions) >= self.MAX_SESSIONS:
+            _, stale = self.sessions.popitem(last=False)
+            stale.close()
+        session = Session(path, library=self.library, lock_timeout_ms=self.lock_timeout_ms)
+        self.sessions[key] = session
+        return session
+
+    def _drop(self, path):
+        session = self.sessions.pop(str(path), None)
+        if session is not None:
+            try:
+                session.close()
+            except (BloodDBError, OSError, RuntimeError):
+                pass
 
     def execute(self, path, argv, data):
         op, *args = argv
         if self.native:
-            db = Database(path, library=self.library, lock_timeout_ms=self.lock_timeout_ms)
-            return db.execute(op, *args, data=data, capacity=MAX_OUTPUT)
+            session = self._session(path)
+            try:
+                return session.execute(op, *args, data=data, capacity=MAX_OUTPUT)
+            except BloodDBError as exc:
+                if exc.code == "ERR_IO":
+                    self._drop(path)
+                raise
         # Bound Python memory even for a long history. TemporaryFile is private
         # and unlinked on POSIX. Keep diagnostics separate from partial results.
         cli = [self.cli]
