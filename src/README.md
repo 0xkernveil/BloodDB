@@ -1,6 +1,6 @@
 # BloodDB source map
 
-Run `make build` from the project root using Blood 0.0.22. The executable is `build/blooddb`. Product code is Blood. The [bindings](../bindings/blood/) adapt the same command implementation to native C callers and WebAssembly. Python and JavaScript provide host adapters and tests.
+Run `make build` from the project root using Blood 0.0.23. The executable is `build/blooddb`. Product code is Blood. The [bindings](../bindings/blood/) adapt the same command implementation to native C callers and WebAssembly. Python and JavaScript provide host adapters and tests.
 
 ## Storage
 
