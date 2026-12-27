@@ -84,29 +84,47 @@ def profile(binary, tmp, mode, group, legacy=False):
     return result
 
 
-def full_overlay(tmp):
+def full_overlay(tmp, binary=BINARY):
     """Measure a worst-count pending window with a large total payload."""
     path = tmp/"overlay"
-    checked([BINARY, "init", path])
+    checked([binary, "init", path])
     edits = [dict(op="put", id="x"+str(i), text="a"*920) for i in range(512)]
     data = b"\n".join(json.dumps(r).encode() for r in edits)
-    checked([BINARY, "--durability", "buffered", "batch", path], input=data)
-    status = json.loads(checked([BINARY, "status", path]))
+    checked([binary, "--durability", "buffered", "batch", path], input=data)
+    status = json.loads(checked([binary, "status", path]))
     assert status["tail_rows"] == 512
     expected = dict(id="x0", type="text", text=edits[0]["text"], rev=1)
-    result = warm([BINARY, "get", path, "x0"], expected, 31)
+    command = [binary, "get", path, "x0"]
+    answer = checked(command)
+    assert json.loads(answer) == expected
+    # Compare every raw reply outside its timer, including the resource sample.
+    result = warm(command, answer, 31, decode=lambda raw: raw)
+    result["sha256"] = sha256(answer).hexdigest()
     assert result["p95_ms"] <= 25 and result["peak_bytes"] <= 16*MIB
-    return dict(status=status, get=result)
+    verified = json.loads(checked([binary, "verify", path]))
+    assert verified["ok"] and verified["latest_rev"] == len(edits)
+    return dict(status=status, input_sha256=sha256(data).hexdigest(), get=result)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=BUILD / "history-measurements.json")
-    parser.add_argument("--legacy", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--legacy", type=Path)
+    mode.add_argument("--overlay-only", type=Path, metavar="CLI",
+                      help="Measure the full 512-edit tail with this trusted CLI and skip the 100k dataset")
     parser.add_argument("--compiler", default="blood")
     args = parser.parse_args()
     if not __debug__ or not shutil.which(args.compiler):
         sys.exit("Use normal Python with assertions and provide the Blood compiler")
+    if args.overlay_only:
+        binary = args.overlay_only.resolve(strict=True)
+        with tempfile.TemporaryDirectory(dir=BUILD) as d:
+            overlay = full_overlay(Path(d), binary)
+        report = dict(host=metadata(shutil.which(args.compiler), binary), full_overlay=overlay)
+        args.out.write_text(json.dumps(report, indent=2) + "\n")
+        print(f"PASS 512 pending rows, p50 {overlay['get']['p50_ms']:.3f} ms, SHA-256 {overlay['get']['sha256']}")
+        return
     manifest = INPUT.with_name("manifest.json")
     if not manifest.exists():
         checked([sys.executable, HERE / "generate.py", "--profile", "history_10k_x10"])

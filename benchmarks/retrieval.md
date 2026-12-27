@@ -35,6 +35,18 @@ python3 tests/compat_retrieval.py --previous build/before/libblooddb.dylib
 
 The last two commands expect v0.7.0 artifacts. Use `libblooddb.so` for the session check on Linux. The CLI test exchanges writes on four format 2 layouts. The [native comparison](../tests/compat_retrieval.py) uses the current Python session adapter for both engines and compares raw replies. It also checks filtered rankings against a v0.7.0 database populated with only the eligible documents and their vectors. The latter comparison excludes revision numbers because the subset has a different write history. On other supported native hosts, omit `--controls` on both sides to run just the portable native workload. For targeted runs use `--only lexical hybrid eval_32` and compare against a baseline containing those metrics.
 
+## Small Apple Silicon controls
+
+Use the history runner to measure a point lookup on the oldest row of a full 512-edit tail. It checks every answer byte for byte, verifies the database and saves the input and answer digests. The isolated SIMD probe compiles the current checkout’s kernel. Record it on each revision before switching sources, or use the same runner with the corresponding kernel source in place.
+
+```sh
+python3 benchmarks/run_history.py --compiler ./build/toolchain/bin/blood --overlay-only build/before/blooddb --out build/before/overlay.json
+python3 benchmarks/run_history.py --compiler ./build/toolchain/bin/blood --overlay-only build/blooddb --out build/after/overlay.json
+python3 benchmarks/run_v4.py --compiler ./build/toolchain/bin/blood --probe-only --out build/after/probe.json
+```
+
+For the history comparison, require equal `full_overlay.input_sha256`, `status` and `get.sha256` on both sides. For the probe, compare all 31 checksums and the reported SHA-256. A changed cosine kernel source hash is expected.
+
 ## What the timer includes
 
 - Default retrieval uses 2,048 documents and 2,048 shuffled 128-dimensional embeddings with 64 edits on a separate branch. The mixed 32-query suite has four hybrid queries sharing an embedding. The distinct suite uses 32 different embeddings. The supplement includes dense lexical and hybrid suites, hybrid bisect, contiguous and shuffled key lists, 64 histories and four MCP searches. It also reruns the distinct suite after replacing the embeddings of the 64 edited documents. This forces a fresh vector ranking on the second view. Each suite is checked against 64 separate searches and independently computed Recall, MRR and NDCG.
