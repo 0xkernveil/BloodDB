@@ -190,5 +190,5 @@ priv fn select_read_view(fd: std.os.Fd, mut db: Database, flag: str, name: str, 
         "--commit" => by_generation(fd, db, commit_number(name)?)?
         _ => fail err("ERR_INVALID_ARG")
     }
-    if !same_link(db.view.point, point) { db.view = load_view(fd, point, db.slot.end, db.seed)? }
+    read_point(fd, mut db, point)?
 }

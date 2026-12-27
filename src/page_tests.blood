@@ -110,3 +110,35 @@ test "named views and diff endpoints share one checked catalog page" {
         assert std.sys.Stdio.Capture.stdout_text()?.contains("\"changes\":[],\"count\":0")
     }
 }
+
+test "one additional full view can be swapped back without replay or stale selection" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/read-view", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/read-view", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        test_change(fd, mut db, "doc", 1, "{}")?
+        let first = db.view.point
+        test_change(fd, mut db, "second", 1, "{}")?
+        let second = db.view.point
+        test_change(fd, mut db, "third", 1, "{}")?
+        let active = db.view.point
+        db.keep_view = true
+        read_point(fd, mut db, first)?
+        Cut.reset(0)
+        provide { FaultFs } {
+            read_point(fd, mut db, active)?
+            assert db.view.delta.len() == 3
+            read_point(fd, mut db, first)?
+            assert db.view.delta.len() == 1
+            read_point(fd, mut db, active)?
+            assert Cut.count() == 0
+            read_point(fd, mut db, second)?
+            assert db.view.delta.len() == 2 && Cut.count() > 0
+            read_point(fd, mut db, active)?
+            Cut.reset(0)
+            read_point(fd, mut db, first)?
+            assert db.view.delta.len() == 1 && Cut.count() > 0
+        }
+    }
+}

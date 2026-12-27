@@ -68,7 +68,7 @@ In the high-level Python API, pass string IDs, branch names and prefixes. An emp
 
 Use `db.blame("guide", snapshot="base")` to inspect [field origins](branches.md#field-provenance). The same command works as `["blame","notes.bdb","guide","--snapshot","base"]` on the C ABI.
 
-Each native session caches up to 64 verified 4 KiB CoW pages, keyed by file tag, offset and page tag. Calls recheck file identity, metadata and publication slots under the command lock. A page hit still checks its expected depth and parent bounds. A session can also retain up to 2 MiB of Python response storage under the per-handle lock. Smaller requested capacities still apply. Larger responses use temporary storage. The cache and file checks assume cooperating writers and reliable filesystem metadata.
+Each native session caches up to 64 verified 4 KiB CoW pages, keyed by file tag, offset and page tag. Calls recheck file identity, metadata and publication slots under the command lock. A page hit still checks its expected depth and parent bounds. Alongside the active view, a session can keep one other verified read view with at most 512 pending rows. It resolves every name again before comparing the commit link. A write clears the extra view. Changed file metadata or publication slots invalidate the session's cached state. A session can also retain up to 2 MiB of Python response storage under the per-handle lock. Smaller requested capacities still apply. Larger responses use temporary storage. The cache and file checks assume cooperating writers and reliable filesystem metadata.
 
 ## WebAssembly
 

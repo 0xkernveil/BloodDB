@@ -214,6 +214,7 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
         let hit = candidate && reuse_v2(header, size, cache)?
         if !hit {
             cache.store = open2(fd, size, std.crypto.SipKey.random()?, durable, false)?
+            cache.store.keep_view = cache.keep
             cache.pages = PageCache { file_tag: cache.store.slot.file_tag, capacity: if cache.keep { SESSION_PAGES } else { 8 } }
             cache.format = 2
             cache.file = held
@@ -230,15 +231,14 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
         if cache.keep {
             try {
                 if command_write(a) {
+                    cache.store.spare = .None
                     reset_active(fd, mut cache.store)?
                     cache.metadata = .Some(std.sys.Fs.stat_fd(fd)?)
                 } else {
                     // Reads only select a view. The locked publication was
                     // already checked on entry, including its file identity.
                     let active = active_point(cache.store)
-                    if !same_link(cache.store.view.point, active) {
-                        cache.store.view = load_view(fd, active, cache.store.slot.end, cache.store.seed)?
-                    }
+                    read_point(fd, mut cache.store, active)?
                     cache.metadata = .Some(metadata)
                 }
             } catch {

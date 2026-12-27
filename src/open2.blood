@@ -12,6 +12,8 @@ priv struct Database {
     slot: Slot
     current: State
     view: View
+    keep_view: bool = false
+    spare: Option<View> = .None
     poisoned: bool = false
     // selected is this handle's write target. Alternate names the latest
     // scoped commit, whose self-pointer is implicit until the next publication.
@@ -292,6 +294,27 @@ priv fn branch_refs(fd: std.os.Fd, db: Database, prefix: str, max: u64, mut cach
     let rows = overlay(stored, current)
     if rows.len() > max { fail err("ERR_LIMIT_EXCEEDED") }
     rows
+}
+
+// A session can keep one other immutable read view alongside the active
+// view. Resolve names against the current catalog before checking its link.
+// Swap the pending map together with its seal so a command cannot combine
+// rows from different branches. Only full views enter this slot.
+priv fn read_point(fd: std.os.Fd, mut db: Database, point: Link)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if same_link(db.view.point, point) { return }
+    if !db.keep_view {
+        db.view = load_view(fd, point, db.slot.end, db.seed)?
+        return
+    }
+    if db.spare.take() is .Some(saved) && same_link(saved.point, point) {
+        std.mem.swap(mut db.view, mut saved)
+        db.spare = .Some(move saved)
+        return
+    }
+    let next = load_view(fd, point, db.slot.end, db.seed)?
+    std.mem.swap(mut db.view, mut next)
+    db.spare = .Some(move next)
 }
 
 priv fn select_branch(fd: std.os.Fd, mut db: Database, source: str)

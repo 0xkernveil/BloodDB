@@ -100,6 +100,45 @@ def smoke(path):
         assert result["latest_rev"] == 2
         assert json.loads(db.get("k")) == {"n": 2}
 
+    # Repeated snapshot reads can retain one verified pending map. The
+    # active tree has since folded those rows, so the selected view must
+    # notice damage to an unrelated row of its own pending transaction.
+    pending = path.with_name("cached-view.bdb")
+    with Session(pending, buffered=True) as db:
+        db.result("init")
+        db.batch([dict(op="put", id="unrelated", text="tamper-unselected"),
+                  dict(op="put", id="key", text="snapshot")])
+        db.result("snapshot", "create", "pin")
+        db.batch([dict(op="put", id=f"z/{i}", doc={"n": i}) for i in range(512)])
+        db.put("key", "active")
+        for _ in range(3):
+            assert db.get("key", "--snapshot", "pin") == b"snapshot"
+            assert db.get("key") == b"active"
+        image = pending.read_bytes()
+        stamp = pending.stat().st_mtime_ns
+        at = image.index(b"tamper-unselected")
+        with pending.open("r+b") as f:
+            f.seek(at)
+            f.write(b"x")
+        os.utime(pending, ns=(stamp, stamp + 2_000_000_000))
+        try:
+            db.get("key", "--snapshot", "pin")
+        except BloodDBError as exc:
+            assert exc.code == "ERR_CORRUPT"
+        else:
+            raise AssertionError("cache hid modified snapshot transaction")
+        pending.write_bytes(image)
+        db.put("key", "after error")
+        assert db.get("key", "--snapshot", "pin") == b"snapshot"
+        other = Database(pending, buffered=True)
+        assert other.get("key") == b"after error"
+        other.result("snapshot", "drop", "pin")
+        other.result("snapshot", "create", "pin")
+        assert db.get("key", "--snapshot", "pin") == b"after error"
+        db.put("key", "after replacement")
+        assert other.get("key", "--snapshot", "pin") == b"after error"
+        assert other.get("key") == b"after replacement"
+
     indexed = path.with_name("page-cache.bdb")
     with Session(indexed, buffered=True) as db:
         db.result("init")
