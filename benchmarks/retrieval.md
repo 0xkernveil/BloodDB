@@ -40,3 +40,15 @@ The last command expects a v0.7.0 baseline. On other supported native hosts, omi
 - Each retrieval or grouped history metric uses one warmup, then nine samples by default. The native session includes the Python call and response decoding where requested. MCP uses real in-process server dispatch and encoding, excluding stdio and model latency. The server's request budget caps the number of MCP samples. History creates 4,096 buffered edits in four atomic groups. Verification and full export parity checks for each write or compact sample run outside its timer.
 - Imported controls retain their own settings. The CLI controls include process startup. The 10k-vector control verifies three exhaustive Python rankings. The multi-head runner normalizes the one-key envelope against independently checked branch heads. The session runner times groups of 64 operations, uses buffered writes and checks the answers of every round. The legacy mixed digest represents the final round. The newer runner also saves the digest of all mixed rounds.
 - Compare medians on the same corpus and inspect the raw samples and p95. Startup, cache warmth, power management and host load can dominate small deltas. A buffered-write result says nothing about durable sync latency. The synthetic review and merge cases represent sparse edits with unchanged embeddings.
+
+## Comparing a pinned graph workflow
+
+The graph case uses one snapshot of 1,024 JSON documents and 24 links. A later write changes the live head. The composed client already knows the snapshot revision and makes 41 calls through one warm Python session. It runs one BM25 search, lists links for eight seeds and fetches 32 documents. It uses the same fixed one-hop, outgoing relation and assembles the response in Python. The engine command resolves the same data in one shared lock. Both paths check the SHA-256 of the entire answer, including all scores, document revisions, edge properties and ordering.
+
+```sh
+python3 benchmarks/run_retrieval.py --artifacts build/before --context composed --rounds 21 --out build/graph-before.json
+python3 benchmarks/run_retrieval.py --context composed --rounds 21 --compare build/graph-before.json --out build/graph-composed.json
+python3 benchmarks/run_retrieval.py --context native --rounds 21 --compare build/graph-before.json --out build/graph-native.json
+```
+
+The earlier release has no native context command. Report the client and single-command results separately. The composed baseline requires a stable snapshot and excludes concurrent writers, network requests and model latency.

@@ -211,6 +211,53 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
         assert before == sha(path)
 
 
+def context_case(tmp, report, args, sdk, lib):
+    """Compare equivalent answers at an immutable snapshot, with explicit dispatch counts."""
+    path = tmp / "graph.bdb"
+    db = sdk.Database(path, library=lib, buffered=True)
+    db.result("init", "--memory")
+    docs = [dict(op="put", id=key(i), doc={"topic": "launch" if i < 8 else "reference", "index": i})
+            for i in range(1024)]
+    links = [{"op": "edge", "from": key(i), "relation": "cites", "to": key(8 + i * 3 + j), "doc": {"order": j}}
+             for i in range(8) for j in range(3)]
+    report.update(docs=len(docs), queries=1, dimensions=0, history=0)
+    report["inputs"]["graph"] = digest(canonical([docs, links]))
+    writes = db.batch(docs + links, capacity=CAPACITY)
+    assert len(writes) == len(docs) + len(links)
+    revision = writes[-1]["rev"]
+    db.result("snapshot", "create", "base")
+    db.put(key(0), {"topic": "changed"})
+    assert db.result("verify")["latest_rev"] == revision + 1
+    before = sha(path)
+    with sdk.Session(path, library=lib, buffered=True) as s:
+        def compose():
+            result = s.search(text="launch", snapshot="base", limit=8)
+            hops = {hit["id"]: 0 for hit in result["hits"]}
+            edges = []
+            for hit in result["hits"]:
+                for edge in s.edges(hit["id"], "--snapshot", "base", "--relation", "cites"):
+                    edges.append(edge)
+                    hops.setdefault(edge["to"], 1)
+            nodes = []
+            for name, hop in hops.items():
+                row = s.result("get", name, "--snapshot", "base")
+                nodes.append(dict(id=name, hop=hop, found=True, type="json", rev=row["rev"], doc=row["doc"]))
+            return dict(commit=result["commit"], rev=revision, seeds=result["hits"], nodes=nodes,
+                        edges=edges, truncated=False)
+
+        def native():
+            return s.context(text="launch", snapshot="base", limit=8, relation="cites", hops=1)
+
+        expected = compose()
+        assert (len(expected["seeds"]), len(expected["nodes"]), len(expected["edges"])) == (8, 32, 24)
+        call = native if args.context == "native" else compose
+        report["context"] = dict(mode=args.context, calls=1 if args.context == "native" else 41,
+                                 seeds=8, nodes=32, edges=24, hops=1)
+        measure(report, "context_one_hop", args.rounds, call)
+        assert report["metrics"]["context_one_hop"]["sha256"] == digest(canonical(expected))
+    assert before == sha(path)
+
+
 def history(tmp, report, args, sdk, lib):
     path = tmp / "history.bdb"
     packed = tmp / "packed.bdb"
@@ -288,6 +335,7 @@ def main():
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--only", nargs="+", help="Run selected metric names")
     scope.add_argument("--supplement", action="store_true", help="Only dense, shuffled and hybrid controls")
+    scope.add_argument("--context", choices=("composed", "native"), help="Pinned graph workflow only")
     args = parser.parse_args()
     if args.supplement:
         args.only = SUPPLEMENT
@@ -306,10 +354,13 @@ def main():
                   checkout=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   durability="buffered writes", warmups=1, inputs={}, metrics={})
     with tempfile.TemporaryDirectory(dir=BUILD) as folder:
-        if not args.only or any(not name.startswith("history_") for name in args.only):
-            retrieval(Path(folder), report, args, sdk, mcp, lib)
-        if not args.only or any(name.startswith("history_") for name in args.only):
-            history(Path(folder), report, args, sdk, lib)
+        if args.context:
+            context_case(Path(folder), report, args, sdk, lib)
+        else:
+            if not args.only or any(not name.startswith("history_") for name in args.only):
+                retrieval(Path(folder), report, args, sdk, mcp, lib)
+            if not args.only or any(name.startswith("history_") for name in args.only):
+                history(Path(folder), report, args, sdk, lib)
     if args.only and set(args.only) != set(report["metrics"]):
         parser.error(f"Unknown metrics {set(args.only) - set(report['metrics'])}")
     if args.controls:
