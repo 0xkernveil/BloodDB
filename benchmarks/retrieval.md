@@ -30,9 +30,10 @@ Rebuild, then repeat the three control commands using `build/after/`. A newer se
 python3 benchmarks/run_retrieval.py --controls build/after --compare build/before.json --out build/after.json
 python3 benchmarks/run_retrieval.py --supplement --compare build/before-extra.json --out build/after-extra.json
 python3 tests/compat_v070.py --previous build/before/blooddb
+python3 tests/compat_retrieval.py --previous build/before/libblooddb.dylib
 ```
 
-The last command expects a v0.7.0 baseline. On other supported native hosts, omit `--controls` on both sides to run just the portable native workload. For targeted runs use `--only lexical hybrid eval_32` and compare against a baseline containing those metrics.
+The last two commands expect v0.7.0 artifacts. Use `libblooddb.so` for the session check on Linux. The CLI test exchanges writes on four format 2 layouts. The [native comparison](../tests/compat_retrieval.py) uses the current Python session adapter for both engines and compares raw replies. It also checks filtered rankings against a v0.7.0 database populated with only the eligible documents and their vectors. The latter comparison excludes revision numbers because the subset has a different write history. On other supported native hosts, omit `--controls` on both sides to run just the portable native workload. For targeted runs use `--only lexical hybrid eval_32` and compare against a baseline containing those metrics.
 
 ## What the timer includes
 
