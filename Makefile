@@ -89,6 +89,11 @@ test-node-types:
 test-mcp: build bindings
 	$(PYTHON) -m unittest tests/test_mcp.py
 
+# Optional Linux client check. See mcp/README.md for prerequisites.
+.PHONY: test-mcp-codex
+test-mcp-codex: bindings
+	$(PYTHON) tests/codex_mcp.py
+
 # Build the native and WASM adapters before Python discovery so a clean
 # checkout runs both the MCP ABI and cross-backend search tests.
 test-all: test-bindings test-wasm test test-node

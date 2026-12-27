@@ -11,6 +11,12 @@ Local execution on macOS 26.6.2 arm64 used the SHA-256-verified Blood `0.0.23 (#
 - Additional synthetic session checks compared 100 search diffs (50 lexical, 50 hybrid, seed 709) to ordinary searches. Independently computed binary relevance metrics matched within `1e-14`. A second check (seed 710) verified transitions across 311 first-parent commits with 45 unrelated writes at seven step caps and checked 200 filtered previews on 120 keys.
 - A CLI compiled from the v0.6.0 tag (`020815c`) using Blood 0.0.23 created a format 2 database with JSON, a vector, a directed edge, a snapshot and a divergent branch. Running `review`, `search-diff`, `bisect` and `eval` left the file byte-identical. After v0.7.0 applied a guarded selective merge, v0.6.0 read the merged value. Both CLIs verified revision 5, seven transactions, three pages and 28,022 bytes.
 
+### Codex MCP preview
+
+On 2026-12-28, [the optional Codex test](../mcp/README.md#test-codex-without-signing-in) passed against v0.7.0 (`809feab`). `make test-mcp-codex` built the native bindings and ran scripted tool calls through Codex CLI 0.180.0 and the BloodDB stdio server. The host was Arch Linux x86-64 (7.3.10-arch1-1) with Blood 0.0.23 (`304e45c1`), Clang 23.1.7, Python 3.14.10 and Bubblewrap 0.13.1.
+
+The diff showed one change on `agent-1` (commit 4). The task owner changed from Sam to Alex and the status stayed `open`. Both `main` and snapshot `base` retained Sam at commit 1. The JSON field preview reported one change and no conflicts. The database bytes did not change. This check did not exercise model selection of tools, interactive approvals or merge application.
+
 ## v0.6.0 · 2026-12-24
 
 Local integration on macOS 26.6.2 arm64 used Blood `0.0.22 (#609f4152, store vintage #97d9c993)`, Python 3.14.5 and Node 22.22.3. An earlier run on the same toolchain passed a clean bootstrap with an empty download cache. See [platforms](platforms.md) for all three archive checks.
