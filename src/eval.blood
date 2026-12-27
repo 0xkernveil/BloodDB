@@ -29,7 +29,7 @@ priv fn read_suite(o: AnalysisOptions) -> std.bytes.Bytes
 }
 
 priv fn parse_query(raw: [u8], seed: std.crypto.SipKey, k: u64) -> EvalQuery fails { Error, std.json.Bad } {
-    let _ = validate(raw, seed, "")?
+    let _ = validate_object(raw, seed, "", true)?
     let p = std.json.Pull.with_surrogates(raw, .Reject)
     let q = EvalQuery { vector: std.bytes.Bytes.new(), relevant: std.SecureMap.with_key(seed), k }
     p.enter_object()?
@@ -100,8 +100,11 @@ priv fn average_metrics(rows: Vec<Metrics>) -> Metrics {
     Metrics { recall: mean(mut recall), mrr: mean(mut mrr), ndcg: mean(mut ndcg) }
 }
 
+// Absolute tolerance on metrics in [0, 1]. Keep raw deltas in the report.
+priv const METRIC_EPSILON: f64 = 0.000000000001
+
 priv fn regressed(a: Metrics, b: Metrics) -> bool {
-    b.recall < a.recall || b.mrr < a.mrr || b.ndcg < a.ndcg
+    a.recall - b.recall > METRIC_EPSILON || a.mrr - b.mrr > METRIC_EPSILON || a.ndcg - b.ndcg > METRIC_EPSILON
 }
 
 priv fn metrics_json(m: Metrics) -> str {

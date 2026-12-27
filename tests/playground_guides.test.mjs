@@ -319,6 +319,63 @@ test("Studio drives the walkthrough, hybrid search, bisect jump, timeline, graph
   assert.ok(ui.notice.hidden);
 });
 
+test("Inspect culprit opens merge #5 even when index #6 shares revision 4", async t => {
+  const {controls: ui, root} = await mount(t);
+  const volume = await createBloodDB(engine);
+  volume.json(["init", "--memory"]);
+  volume.json(["put", "a", "hit", "--type", "text"]);
+  volume.json(["branch", "create", "test"]);
+  volume.json(["put", "a", "miss", "--type", "text", "--branch", "test"]);
+  volume.json(["put", "k", "{}"]);
+  volume.json(["merge", "test"]);
+  volume.json(["index", "create", "--field", "n"]);
+  const file = new File([volume.image()], "repeated.bdb");
+  const loading = root.listeners.drop({preventDefault() {}, dataTransfer: {files: [file]}});
+  ui.dialog.close("ok");
+  await loading;
+  assert.equal(ui.position.textContent, "main · rev 4 · commit #6");
+  ui.track.value = "main";
+  ui.terms.value = "hit";
+  ui.expected.value = "a";
+  ui.top.value = "1";
+  ui.vector.value = "";
+  await ui.bisect.click();
+  await ui.transitions.querySelector("button").click();
+  assert.equal(ui.position.textContent, "main · rev 4 · commit #5");
+  assert.ok(ui.content.readOnly);
+});
+
+test("pinned console recognizes merge previews only at option boundaries", async t => {
+  const {controls: ui} = await mount(t);
+  const run = async line => {
+    ui.query.value = line;
+    await ui.command.listeners.submit({preventDefault() {}});
+  };
+  await run("branch create test");
+  await run("put --preview {} --branch test");
+  await run("put k {} --branch test");
+  await ui["review-tab"].click();
+  assert.match(ui.preview.textContent, /2 writes/);
+  ui.timeline.value = "1";
+  await ui.timeline.listeners.input();
+  const pin = ui.position.textContent;
+  assert.ok(ui.content.readOnly);
+  for (const [options, count] of [["--dry-run", 2], ["--preview", 2], ["--only k --dry-run", 1],
+                                 ["--branch main --exclude=--preview --preview", 1],
+                                 ["--only=--preview --preview --json-fields", 1]]) {
+    await run("merge test " + options);
+    assert.ok(ui.notice.hidden, options);
+    const plan = JSON.parse(renderText(ui.result));
+    assert.equal(plan.dry_run, true);
+    assert.equal(plan.changes, count);
+    assert.equal(ui.position.textContent, pin);
+  }
+  for (const options of ["--only=--preview", "--exclude --dry-run", "--branch --preview", "--resolve --preview ours"]) {
+    await run("merge test " + options);
+    assert.match(ui.notice.textContent, /Return to the branch/);
+  }
+});
+
 test("drop validates size before reading and preserves the editor on failed verification", async t => {
   const {controls: ui, root} = await mount(t);
   const drop = file => root.listeners.drop({preventDefault() {}, dataTransfer: {files: [file]}});

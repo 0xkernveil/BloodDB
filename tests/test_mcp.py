@@ -435,6 +435,8 @@ class Workflows(StdioCase):
             self.call("eval", error="ERR_INVALID_ARG", **{"queries": [query], "compare": views, **extra})
         self.call("bisect", text="found", top=1, expect="a", max_steps=1025, error="ERR_INVALID_ARG")
         self.call("merge", source="agent", only=["a"], exclude=["b"], dry_run=True, error="ERR_INVALID_ARG")
+        self.assertEqual(self.call("merge", source="agent", exclude=["--preview"], dry_run=True)["changes"], 1)
+        self.assertEqual(self.call("merge", source="agent", only=["--dry-run"], dry_run=True)["changes"], 0)
         self.assertEqual(self.db.read_bytes(), before)
         self.call("merge", source="agent", only=["a"], if_head=review["ours"], if_source=review["theirs"])
         self.assertEqual(self.call("get", id="a")["text"], "gone")

@@ -40,6 +40,9 @@ for (const backend of ["cli", "wasm"]) {
     assert.equal(db.bisect({text: "hit"}, {top: 1, expect: "d", branch: "agent"}).culprit_rev, 2);
     const queries = [{id: "q", text: "hit", relevant: ["d"]}];
     assert.equal(db.eval(queries, {compare}).aggregate.delta_recall, -1);
+    assert.equal(db.eval([{...queries[0], vector: [1e19]}], {compare}).aggregate.delta_recall, -1);
+    assert.equal(db.previewMerge("agent", {only: ["--preview"]}).changes, 0);
+    assert.equal(db.previewMerge("agent", {exclude: ["--dry-run"]}).changes, 1);
     assert.throws(() => db.eval(queries, {compare, failOnRegression: true}), error("ERR_REGRESSION", 1));
     if (backend === "wasm") {
       assert.throws(() => db.execute(["eval", "--suite", "file", "--compare", ...compare]), error("ERR_INVALID_ARG", 2));

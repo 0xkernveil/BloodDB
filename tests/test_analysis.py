@@ -77,6 +77,55 @@ class Analysis(StoreCase):
             self.fail_with("ERR_INVALID_ARG", *args, "--max-steps", n)
             self.fail_with("ERR_INVALID_ARG", *args[:-1], n)
 
+    def test_bisect_identifies_merge_before_same_revision_index(self):
+        self.raw("put", "a", "hit", "--type", "text")
+        self.raw("branch", "create", "test")
+        self.raw("put", "a", "miss", "--type", "text", "--branch", "test")
+        self.raw("put", "k", "{}")
+        self.assertEqual(self.result("merge", "test")["commit"], 5)
+        index = self.result("index", "create", "--field", "n")
+        self.assertEqual((index["commit"], index["rev"]), (6, 4))
+        args = ("bisect", "--text", "hit", "--expect", "a", "--top", "1")
+        report = self.result(*args)
+        self.assertEqual((report["culprit_commit"], report["culprit_rev"]), (5, 4))
+        step, = report["transitions"]
+        self.assertEqual((step["from_commit"], step["to_commit"]), (4, 5))
+        self.assertIsNone(self.result(*args, "--to", "3")["culprit_commit"])
+
+    def test_eval_equal_mean_recall_does_not_trip_gate(self):
+        # Move the first query from rank 2 to ranks 1-3 while removing
+        # the second query's hits at ranks 3 and 4. MRR and NDCG improve.
+        self.atomic(*(dict(op="put", id=key, text=word) for key, word in
+                      [("2", "cat"), ("a", "cat"), ("b", "dog"), ("c", "dog"), ("0", "dog"), ("1", "dog")]))
+        self.raw("snapshot", "create", "before")
+        self.raw("delete", "2")
+        self.atomic(*(dict(op="put", id=key, text="cat") for key in ("b", "c")))
+        queries = [dict(id=word, text=word, relevant=list("abcdefghij")) for word in ("cat", "dog")]
+        report = self.result("eval", "--compare", "snapshot:before", "branch:main",
+                             "--suite-stdin", "--fail-on-regression", data=lines(queries))
+        self.assertEqual([(q["from"]["recall"], q["to"]["recall"]) for q in report["queries"]],
+                         [(0.1, 0.3), (0.2, 0)])
+        self.assertEqual(report["aggregate"]["delta_recall"], 0.15 - (0.1 + 0.2) / 2)
+        self.assertGreater(report["aggregate"]["delta_mrr"], 0)
+        self.assertGreater(report["aggregate"]["delta_ndcg"], 0)
+        self.assertFalse(report["regressed"])
+        self.assertTrue(report["queries"][1]["regressed"])
+
+    def test_eval_f32_coordinates_and_validation_bounds(self):
+        self.raw("vector", "put", "a", "[1]")
+        args = ("eval", "--compare", "branch:main", "branch:main", "--suite-stdin")
+        query = b'{"id":"q","text":"tag","relevant":["a"],"vector":'
+        large = b"[10000000000000000000]"
+        self.assertEqual(self.result("search", "--text", "tag", "--vector", large.decode())["hits"][0]["id"], "a")
+        report = self.result(*args, data=query + large + b"}")
+        self.assertEqual(report["aggregate"]["to"]["recall"], 1)
+        for vector, code in [(b"[" + b"1" * 129 + b"]", "ERR_LIMIT_EXCEEDED"),
+                             (b"[" * 64 + b"1" + b"]" * 64, "ERR_LIMIT_EXCEEDED"),
+                             (b"[1,1e-99]", "ERR_INVALID_VECTOR"), (b"[1e39]", "ERR_INVALID_VECTOR"),
+                             (large + b',"vec\\u0074or":[1]', "ERR_DUPLICATE_KEY")]:
+            self.fail_with(code, *args, data=query + vector + b"}")
+        self.fail_with("ERR_INVALID_JSON", "put", "doc", '{"vector":[10000000000000000000]}')
+
     def test_eval_scores_file_stdin_and_gate(self):
         self.atomic(dict(op="put", id="a", text="tag"), dict(op="put", id="b", text="tag"))
         self.raw("snapshot", "create", "start")
@@ -126,6 +175,46 @@ class Analysis(StoreCase):
         if b'"vector"' in data:
             return "ERR_INVALID_VECTOR"
         return "ERR_INVALID_ARG"
+
+    def test_merge_filter_literals_and_preview_byte_identity(self):
+        self.raw("branch", "create", "test")
+        for key in ("--preview", "k"):
+            self.raw("put", key, "{}", "--branch", "test")
+        before = self.db.read_bytes()
+        for mode in ("--exclude", "--only"):
+            for flag in ("--preview", "--dry-run", "--branch", "--other"):
+                self.fail_with("ERR_INVALID_ARG", "merge", "test", mode, flag)
+                self.assertEqual(self.db.read_bytes(), before)
+            self.fail_with("ERR_INVALID_ARG", "merge", "test", mode + "=")
+            plan = self.result("merge", "test", mode + "=--preview", "--preview")
+            self.assertTrue(plan["dry_run"])
+            self.assertEqual(plan["changes"], 1)
+            self.assertEqual(self.db.read_bytes(), before)
+        self.fail_with("ERR_INVALID_ARG", "merge", "test", "--only=k", "--exclude", "k")
+        self.assertEqual(self.db.read_bytes(), before)
+        self.raw("merge", "test", "--only=--preview")
+        self.assertEqual(self.result("get", "--preview")["doc"], {})
+        self.fail_with("ERR_NOT_FOUND", "get", "k", rc=3)
+
+    def test_review_continues_after_field_limit(self):
+        self.raw("put", "big", "{}")
+        self.raw("branch", "create", "work")
+        for branch in ("main", "work"):
+            data = json.dumps({branch + str(i): 1 for i in range(32769)}).encode()
+            self.raw("put", "big", "--stdin", "--branch", branch, data=data)
+        self.raw("put", "small", "{}", "--branch", "work")
+        before = self.db.read_bytes()
+        report = self.result("review", "work")
+        self.assertEqual(report["verdict"], "BLOCKED")
+        self.assertEqual(report["documents"]["added"], ["small"])
+        self.assertEqual(report["documents"]["updated"], ["big"])
+        conflict, = report["documents"]["conflicts"]
+        self.assertEqual(conflict["id"], "big")
+        self.assertFalse(conflict["auto_mergeable"])
+        self.assertEqual(conflict["reason"], "field_limit_exceeded")
+        self.fail_with("ERR_LIMIT_EXCEEDED", "merge", "work", "--json-fields", "--preview")
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertEqual(self.result("merge", "work", "--json-fields", "--only=small")["changes"], 1)
 
     def test_review_and_selective_merge(self):
         self.atomic(dict(op="put", id="c", doc={"p": 0, "q": 0}), dict(op="put", id="a", text="old"),
@@ -190,5 +279,7 @@ class Analysis(StoreCase):
                 db.eval([dict(id="q", text="hit", relevant=["d"])], compare=views, fail_on_regression=True)
             self.assertTrue(err.exception.error["report"]["regressed"])
             self.assertEqual(db.get("d"), b"hit")
+            self.assertEqual(db.merge(source, exclude=["--preview"], preview=True)["changes"], 1)
+            self.assertEqual(db.merge(source, only=["--dry-run"], preview=True)["changes"], 0)
             db.merge(source, only=["d"], if_head=report["ours"], if_source_head=report["theirs"])
             self.assertEqual(db.get("d"), b"miss")

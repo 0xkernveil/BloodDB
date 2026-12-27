@@ -129,7 +129,7 @@ function reviewBranches() {
     if (box.disabled) label.append(badge("Protected", "bad"));
     if (stale) label.append(badge("Stale embedding", "warn"));
     if (conflict) label.append(badge(conflict.auto_mergeable ? "Auto-mergeable" :
-      "Conflict " + conflict.fields.join(", "), "bad"));
+      conflict.reason === "field_limit_exceeded" ? "Field merge limit exceeded" : "Conflict " + conflict.fields.join(", "), "bad"));
     entries.push({box, id, effective});
     el("changes").append(label, table(["Field", target, source], fields(before, after)));
   }
@@ -163,7 +163,7 @@ function previewMerge() {
   if (!entries.some(e => e.box.checked)) return show("preview", "Select at least one change.");
   const args = ["merge", report.source, "--branch", report.target, "--json-fields",
     "--if-head", String(report.ours), "--if-source-head", String(report.theirs),
-    ...[...ids].flatMap(id => [only ? "--only" : "--exclude", id])];
+    ...[...ids].map(id => (only ? "--only=" : "--exclude=") + id)];
   try {
     const plan = db.json([...args, "--preview"]);
     show("preview", plan.changes + (plan.changes === 1 ? " write · " : " writes · ") + plan.resolved + " resolved · " + plan.conflicts.length + " conflicts");
@@ -220,12 +220,12 @@ function bisectSearch() {
       " · " + shift(step.from_rank, step.to_rank), "transition"));
   }
   const rev = result.culprit_rev;
-  if (!rev) return output.append(element("p", "No final regression located in this window."));
+  if (result.culprit_commit === null) return output.append(element("p", "No final regression located in this window."));
   const changes = result.culprit_changes;
-  output.append(control("Inspect culprit · rev " + rev + " →", async () => {
+  output.append(control("Inspect culprit · rev " + rev + " · commit #" + result.culprit_commit + " →", async () => {
     if (!await canLeave()) return;
-    const commit = db.rows(["log", "--branch", branch]).find(c => c.rev === rev);
-    if (!commit) throw new Error("Revision missing from the branch log.");
+    const commit = db.rows(["log", "--branch", branch]).find(c => c.commit === result.culprit_commit);
+    if (!commit) throw new Error("Commit missing from the branch log.");
     if (branch !== selected) db.json(["use", branch]);
     snapshot = null;
     historical = commit;

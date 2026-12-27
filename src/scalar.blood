@@ -9,7 +9,7 @@ priv fn scalar_token(mut p: std.json.Pull) -> str fails { Error, std.json.Bad } 
         .Bool => if p.read_bool()? { "true" } else { "false" }
         .Number => {
             let raw = p.read_raw()?
-            number(raw)?
+            number(raw, false)?
             checked_utf8(raw)?
         }
         _ => { p.skip_value()?; "" }

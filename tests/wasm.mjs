@@ -70,6 +70,9 @@ try {
   assert.deepEqual(JSON.parse(native("vector", ...search)), hits);
   const hybrid = ["search", "--text", "BLOODDB_EXEC", "--vector", "[1,2,3,4,5]", "--snapshot", "vectors"];
   const ranked = mem.json(hybrid);
+  const suite = JSON.stringify({id: "q", text: "missing", vector: [1e19, 0, 0, 0, 0], relevant: ["a"], k: 1});
+  const metrics = mem.json(["eval", "--suite-stdin", "--compare", "snapshot:vectors", "branch:main"], suite);
+  assert.equal(metrics.aggregate.to.recall, 1);
   assert.equal(ranked.hits[0].score, 2 / 61);
   assert.deepEqual(JSON.parse(native(...hybrid)), ranked);
   assert.equal(JSON.parse(native("edge", "list", "b", "--incoming")).from, "a");

@@ -266,6 +266,18 @@ function parseCommand(line) {
   return args;
 }
 
+// Skip the source and option operands, which can themselves be named
+// "--preview". Inline filters always occupy a single argument.
+function mergePreview(args) {
+  for (let i = 2; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === "--preview" || flag === "--dry-run") return true;
+    if (flag === "--resolve") i += 2;
+    else if (["--branch", "--if-head", "--if-source", "--if-source-head", "--base", "--only", "--exclude"].includes(flag)) i++;
+  }
+  return false;
+}
+
 async function run(e) {
   e.preventDefault();
   const args = parseCommand(el("query").value.trim());
@@ -273,7 +285,7 @@ async function run(e) {
   const readMemory = op === "search" || op === "vector" && ["get", "search"].includes(args[1]) || op === "edge" && args[1] === "list";
   const readonly = ["get", "get-many", "status", "history", "scan", "export", "log", "find", "diff", "verify", "review", "search-diff", "bisect", "eval"].includes(op)
     || (["snapshot", "branch"].includes(op) && args[1] === "list") || readMemory
-    || op === "merge" && args[2] === "--dry-run";
+    || op === "merge" && mergePreview(args);
   if (pinned() && !readonly) throw new Error("Return to the branch before editing");
   if (pinned() && !(historical && op === "log") && (readMemory || ["get", "history", "scan", "export", "find", "log"].includes(op)) &&
       !(op === "search" ? args.filter((_, i) => i % 2 === 1) : args)

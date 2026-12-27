@@ -20,6 +20,7 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
   merge SOURCE [--branch TARGET] [--only ID | --exclude ID]... [--preview | --dry-run]
         [--json-fields] [--ours | --theirs] [--resolve ID ours|theirs] [--base N]
         [--if-head N] [--if-source-head N | --if-source N]
+        Use --only=ID or --exclude=ID for IDs starting with --.
   compact --output NEW_DB [--keep-last N | --memory]
   search-diff --from VIEW --to VIEW --text QUERY [--vector ARRAY | --vector-f32le-stdin] [--limit K] [--prefix P]
   bisect --text QUERY --expect ID --top K [--vector ARRAY | --vector-f32le-stdin] [--branch NAME] [--from REV] [--to REV] [--prefix P] [--max-steps N]

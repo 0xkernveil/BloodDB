@@ -90,9 +90,18 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str])
         if protected_key(key, db.memory, prefixes)? { protected.push(key.clone()) }
         if !equal_cell(ours, y, old, x) {
             let fields: Vec<str> = []
-            let automatic = reconcile_json(old, x, ours, y, theirs, z, db.seed, mut fields)?.is_some()
+            let reason = ""
+            let merged = reconcile_json(old, x, ours, y, theirs, z, db.seed, mut fields) catch {
+                Error { code, .. } if code == "ERR_LIMIT_EXCEEDED" => {
+                    fields = []
+                    reason = ",\"reason\":\"field_limit_exceeded\""
+                    .None
+                }
+                _ => ?
+            }
+            let automatic = merged.is_some()
             if !conflicts.is_empty() { conflicts.push(",") }
-            conflicts.push("{\"id\":${std.json.encode(key)},\"base\":${cell_summary(old)},\"ours\":${cell_summary(ours)},\"theirs\":${cell_summary(theirs)},\"fields\":${std.json.encode(fields)},\"auto_mergeable\":$automatic}")
+            conflicts.push("{\"id\":${std.json.encode(key)},\"base\":${cell_summary(old)},\"ours\":${cell_summary(ours)},\"theirs\":${cell_summary(theirs)},\"fields\":${std.json.encode(fields)},\"auto_mergeable\":$automatic$reason}")
         }
         if db.memory && theirs.row.is_some() && !std.text.starts_with(key, VECTOR_PREFIX) &&
             !std.text.starts_with(key, EDGE_PREFIX) && key.len() + VECTOR_PREFIX.len() <= MAX_ID {

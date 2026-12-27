@@ -36,7 +36,11 @@ function exercise(db: Database) {
   db.search({text: "first"}, {at: 1, snapshot: "before"});
   db.review("agent", {protect: ["a"]}).documents.conflicts[0]?.fields.join(",");
   db.searchDiff("rev:1", "branch:agent", {text: "first"}).results[0]?.rank_delta?.toFixed();
-  db.bisect({text: "a"}, {top: 1, expect: "a"}).culprit_changes?.edges.deleted.join(",");
+  const trace = db.bisect({text: "a"}, {top: 1, expect: "a"});
+  trace.culprit_changes?.edges.deleted.join(",");
+  trace.culprit_commit?.toFixed();
+  trace.transitions[0]?.from_commit.toFixed();
+  trace.transitions[0]?.to_commit.toFixed();
   db.eval([{text: "a", id: "q", relevant: ["a"]}], {compare: ["rev:1", "rev:2"]}).aggregate.delta_ndcg.toFixed();
   db.previewMerge("agent", {only: ["guide"]});
   // @ts-expect-error Selection modes are mutually exclusive.

@@ -130,7 +130,7 @@ priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool, memory: bool) 
             }
             "doc" if kind == 0 => {
                 let start = p.offset()
-                let _ = object(mut p, 1, seed, "")?
+                let _ = object(mut p, 1, seed, "", false)?
                 if p.offset() - start > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
                 body.push_bytes(data[start..p.offset()])
                 kind = 1

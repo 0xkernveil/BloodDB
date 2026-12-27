@@ -287,7 +287,7 @@ def command(name, args):
         argv = ["merge", args["source"]]
         for key in ("only", "exclude"):
             for item in args.get(key, []):
-                argv += ["--" + key, item]
+                argv.append(f"--{key}={item}")
     elif op == "vector_put":
         argv = ["vector", "put", args["id"], "--stdin"]
         data = encode(args["vector"]).encode()

@@ -1,6 +1,6 @@
 # BloodDB Normative Semantics Specification
 
-## v0.6.0 command contract
+## v0.7.0 command contract
 
 The native CLI accepts `blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB ...`. The [command list](../src/main.blood) is available through `--help`. New files use [format 2](format-v2.md) unless `init DB --format v0` is requested. Legacy JSON IDs, object validation and numeric limits below apply to both formats. These additions govern format 2.
 
@@ -39,13 +39,14 @@ Success is exit 0. Standalone errors are JSON on stderr. A streaming consumer mu
 
 | Exit | Meaning |
 | ---: | --- |
+| 1 | `ERR_REGRESSION` when `eval --fail-on-regression` detects an aggregate decrease beyond the [scoring tolerance](query-engine.md#retrieval-regression). The diagnostic includes `error.report`. |
 | 1 | I/O or internal failure. An interrupted write may have committed. Inspect the file before retrying. |
 | 2 | Invalid input, limits, existing destination, disabled memory module, invalid vector, edge or reserved key |
 | 3 | Missing data, out-of-range or pruned history, unavailable index |
 | 4 | Corruption, torn tail or unsupported format |
 | 5 | `ERR_CONFLICT`, `ERR_AMBIGUOUS_BASE`, `ERR_HEAD_CHANGED` or `ERR_PINNED` |
 
-`merge --dry-run` reports proposed changes and unresolved keys as data. A real merge with unresolved keys aborts. See [publication and recovery](durability.md) for failure semantics.
+`merge --dry-run` (alias `--preview`) reports proposed changes and unresolved keys as data. A real merge with unresolved keys aborts. See [publication and recovery](durability.md) for failure semantics.
 
 ---
 

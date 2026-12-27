@@ -34,6 +34,13 @@ priv struct MergeOptions {
     choices: std.SecureMap<str, str>
 }
 
+priv fn merge_filter(mut opts: MergeOptions, mode: str, id: str) fails { Error } {
+    if id.is_empty() || (!opts.filter.is_empty() && opts.filter != mode) { fail err("ERR_INVALID_ARG") }
+    check_id(id)?
+    opts.filter = mode.clone()
+    opts.ids.insert(id.clone(), true)
+}
+
 priv fn merge_options(a: [str], seed: std.crypto.SipKey) -> MergeOptions fails { Error } {
     if a.len < 3 || !valid_name(a[2]) { fail err("ERR_INVALID_ARG") }
     let opts = MergeOptions { source: a[2].clone(), choices: std.SecureMap.with_key(seed), ids: std.SecureMap.with_key(seed) }
@@ -41,12 +48,15 @@ priv fn merge_options(a: [str], seed: std.crypto.SipKey) -> MergeOptions fails {
     while i < a.len {
         match a[i] {
             "--only" | "--exclude" if i + 1 < a.len => {
-                if !opts.filter.is_empty() && opts.filter != a[i] { fail err("ERR_INVALID_ARG") }
-                opts.filter = a[i].clone()
+                if std.text.starts_with(a[i + 1], "--") { fail err("ERR_INVALID_ARG") }
+                merge_filter(mut opts, a[i], a[i + 1])?
                 i += 1
-                if a[i].is_empty() { fail err("ERR_INVALID_ARG") }
-                check_id(a[i])?
-                opts.ids.insert(a[i].clone(), true)
+            }
+            _ if std.text.starts_with(a[i], "--only=") => {
+                merge_filter(mut opts, "--only", std.text.strip_prefix(a[i], "--only=") ?? "")?
+            }
+            _ if std.text.starts_with(a[i], "--exclude=") => {
+                merge_filter(mut opts, "--exclude", std.text.strip_prefix(a[i], "--exclude=") ?? "")?
             }
             "--preview" | "--dry-run" if !opts.dry => opts.dry = true
             "--json-fields" if !opts.fields => opts.fields = true

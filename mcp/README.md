@@ -102,7 +102,7 @@ All names below have the `blooddb_` prefix. The default view is the file's activ
 | `search_diff` | Read-only ranked comparison. Supply `from` and `to` selectors, `text` and optional `vector`, `limit` and `prefix`. |
 | `bisect` | Read-only first-parent scan. Supply `text`, `expect` and `top`, optional `branch`, `vector`, `prefix`, numeric `from` and `to` revisions and `max_steps` (1-1024, default 256). |
 | `eval` | Read-only retrieval evaluation. Supply two selectors in `compare` and inline `queries`. Optional `k`, `prefix` and `fail_on_regression`. |
-| `merge` | `source`, optional target `branch`, `dry_run`, `json_fields` and either `only` or `exclude` as an array of IDs. Applying requires both `if_head` and `if_source`. |
+| `merge` | `source`, optional target `branch`, `dry_run`, `json_fields` and either `only` or `exclude` as an array of literal IDs, including names such as `"--preview"`. Applying requires both `if_head` and `if_source`. |
 | `search` | Read-only BM25 over JSON strings and text. Required `text` without NUL, optional `vector` for hybrid RRF, `prefix`, `limit` and one of `at`, `branch`, `snapshot`, `commit`. |
 | `vector_put` / `vector_search` | `id` and `vector` for put. Search with `query` (stored ID or numeric array), optional `limit` and `prefix`. Supply your own embeddings. |
 | `edge_put` / `edge_list` | `from`, `relation`, `to`, optional `doc`. List by `id`, optional `incoming` and `relation`. Returns `edges`. |

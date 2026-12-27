@@ -35,7 +35,7 @@ export interface SearchDiff {
 export interface ChangeSet { added: string[]; updated: string[]; deleted: string[] }
 export interface Review {
   source: string; target: string; base: number; ours: number; theirs: number;
-  documents: ChangeSet & { conflicts: Array<Conflict & { fields: string[]; auto_mergeable: boolean }> };
+  documents: ChangeSet & { conflicts: Array<Conflict & { fields: string[]; auto_mergeable: boolean; reason?: "field_limit_exceeded" }> };
   vectors: ChangeSet & { stale_embeddings: string[] };
   edges: Omit<ChangeSet, "deleted"> & { removed: string[] };
   protected_modifications: string[]; verdict: "BLOCKED" | "REVIEW_REQUIRED" | "CLEAN";
@@ -44,8 +44,8 @@ export interface BisectResult {
   branch: string; from_rev: number; to_rev: number; steps: number; truncated: boolean;
   passing: boolean; rank: number | null; monotonic: boolean;
   transitions: Array<{ type: "regressed" | "recovered"; from_rev: number; to_rev: number;
-    from_rank: number | null; to_rank: number | null }>;
-  culprit_rev: number | null;
+    from_commit: number; to_commit: number; from_rank: number | null; to_rank: number | null }>;
+  culprit_rev: number | null; culprit_commit: number | null;
   culprit_changes: { documents: ChangeSet; vectors: ChangeSet; edges: ChangeSet } | null;
 }
 export interface EvalQuery { id: string; text: string; relevant: readonly string[]; k?: number; vector?: readonly number[] }

@@ -79,7 +79,8 @@ function flags(options, allowed) {
       if (!Array.isArray(value) || !value.length) throw new TypeError("Expected a non-empty array");
       for (const id of value) {
         if (!string(id)) throw new TypeError("Empty ID");
-        result.push(flag, id);
+        if (key === "protect") result.push(flag, id);
+        else result.push(flag + "=" + id);
       }
     } else if (["k", "top", "maxSteps"].includes(key)) {
       result.push(flag, integer(value, 1));

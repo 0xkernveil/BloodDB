@@ -48,8 +48,10 @@ priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vecto
     if chain.is_empty() { fail err("ERR_INVALID_ARG") }
     let previous: u64 = 0
     let previous_rev: u64 = 0
+    let previous_commit: u64 = 0
     let first: u64 = 0
     let culprit = Link {}
+    let culprit_commit: u64 = 0
     let rev: u64 = 0
     let transitions = ""
     let monotonic = true
@@ -57,22 +59,24 @@ priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vecto
         let link = chain[chain.len() - 1 - i]
         db.view = load_view(fd, link, db.slot.end, db.seed)?
         let current = db.view.state.latest
+        let generation = db.view.state.gen
         let hits = ranked_search(fd, db, current, o.prefix, o.text, vector)?
         let rank = find_rank(hits, o.k, o.expect)
         if i == 0 { first = current }
         else if (rank == 0) != (previous == 0) {
             if !transitions.is_empty() { transitions.push(","); monotonic = false }
             let kind = if rank == 0 { "regressed" } else { "recovered" }
-            transitions.push("{\"type\":\"$kind\",\"from_rev\":$previous_rev,\"to_rev\":$current,\"from_rank\":${rank_json(previous)},\"to_rank\":${rank_json(rank)}}")
-            if rank == 0 { culprit = link; rev = current }
-            else { culprit = Link {}; rev = 0 }
+            transitions.push("{\"type\":\"$kind\",\"from_rev\":$previous_rev,\"to_rev\":$current,\"from_commit\":$previous_commit,\"to_commit\":$generation,\"from_rank\":${rank_json(previous)},\"to_rank\":${rank_json(rank)}}")
+            if rank == 0 { culprit = link; rev = current; culprit_commit = generation }
+            else { culprit = Link {}; rev = 0; culprit_commit = 0 }
         }
         previous = rank
         previous_rev = current
+        previous_commit = generation
     }
     let changes = culprit_changes(fd, db, culprit)?
     let report = "{\"branch\":${std.json.encode(branch)},\"from_rev\":$first,\"to_rev\":$previous_rev,\"steps\":${chain.len()},\"truncated\":$truncated,"
     report.push("\"passing\":${previous != 0},\"rank\":${rank_json(previous)},\"monotonic\":$monotonic,\"transitions\":[$transitions],")
-    report.push("\"culprit_rev\":${rank_json(rev)},\"culprit_changes\":$changes}")
+    report.push("\"culprit_rev\":${rank_json(rev)},\"culprit_commit\":${rank_json(culprit_commit)},\"culprit_changes\":$changes}")
     out(report)?
 }

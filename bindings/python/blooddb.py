@@ -225,6 +225,8 @@ class Database:
             return []
         if not isinstance(values, (tuple, list)) or not values or not all(isinstance(v, str) and v for v in values):
             raise ValueError(f"{flag} requires a nonempty list of strings")
+        if flag in ("--only", "--exclude"):
+            return [f"{flag}={value}" for value in values]
         return [arg for value in values for arg in (flag, value)]
 
     def review(self, source, *, into=None, protect=None, capacity=2097152):
