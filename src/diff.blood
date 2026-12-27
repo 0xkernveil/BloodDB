@@ -50,9 +50,29 @@ priv fn diff_views(fd: std.os.Fd, db: Database, a: [str], mut pc: PageCache)
     if names.len() < 1 || names.len() > 2 { fail err("ERR_INVALID_ARG") }
     let from = if names.len() == 1 { db.view.point } else { endpoint(fd, db, names[0])? }
     let to = endpoint(fd, db, names[names.len() - 1])?
-    let left = load_view(fd, from, db.slot.end, db.seed)?
-    let right = load_view(fd, to, db.slot.end, db.seed)?
-    let keys = candidate_keys(fd, db, from, to, starts)?
+    if same_link(from, db.view.point) {
+        diff_from(fd, db, db.view, to, starts, values, mut pc)?
+    } else {
+        let left = load_view(fd, from, db.slot.end, db.seed)?
+        diff_from(fd, db, left, to, starts, values, mut pc)?
+    }
+}
+
+priv fn diff_from(fd: std.os.Fd, db: Database, left: View, to: Link, starts: str, values: bool, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if same_link(left.point, to) {
+        out("{\"from\":${left.state.gen},\"to\":${left.state.gen},\"changes\":[],\"count\":0}")?
+    } else if same_link(to, db.view.point) {
+        diff_rows(fd, db, left, db.view, starts, values, mut pc)?
+    } else {
+        let right = load_view(fd, to, db.slot.end, db.seed)?
+        diff_rows(fd, db, left, right, starts, values, mut pc)?
+    }
+}
+
+priv fn diff_rows(fd: std.os.Fd, db: Database, left: View, right: View, starts: str, values: bool, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let keys = candidate_keys(fd, db, left.point, right.point, starts)?
     let x = window()
     let y = window()
     let b = std.bytes.Bytes.new()
