@@ -17,13 +17,36 @@ priv fn vector_key(id: str) -> str fails { Error } {
 priv fn check_vector(raw: [u8]) fails { Error } {
     if raw.len > MAX_DIM * 4 { fail err("ERR_LIMIT_EXCEEDED") }
     if raw.len == 0 || raw.len % 4 != 0 { fail err("ERR_INVALID_VECTOR") }
-    let nonzero = false
-    for i in 0..raw.len / 4 {
-        let bits = std.bytes.load_u32_le(raw, i * 4)
-        if (bits & 0x7f800000) == 0x7f800000 { fail err("ERR_INVALID_VECTOR") }
-        if (bits & 0x7fffffff) != 0 { nonzero = true }
+    // Clearing the sign bit orders IEEE-754 magnitudes as unsigned
+    // integers. A zero maximum covers both signed zeros. Infinity and
+    // every NaN exceed the largest finite value, including in the tail.
+    let mask = std.simd.u32x4.splat(0x7fffffff)
+    let maxima = std.simd.u32x4.splat(0)
+    let at: u64 = 0
+    if raw.len >= 64 {
+        let a = maxima
+        let b = maxima
+        let c = maxima
+        while at + 64 <= raw.len {
+            maxima = std.simd.u32x4.max(maxima, std.simd.u32x4.load(raw, at) & mask)
+            a = std.simd.u32x4.max(a, std.simd.u32x4.load(raw, at + 16) & mask)
+            b = std.simd.u32x4.max(b, std.simd.u32x4.load(raw, at + 32) & mask)
+            c = std.simd.u32x4.max(c, std.simd.u32x4.load(raw, at + 48) & mask)
+            at += 64
+        }
+        maxima = std.simd.u32x4.max(std.simd.u32x4.max(maxima, a), std.simd.u32x4.max(b, c))
     }
-    if !nonzero { fail err("ERR_INVALID_VECTOR") }
+    while at + 16 <= raw.len {
+        let v = std.simd.u32x4.load(raw, at) & mask
+        maxima = std.simd.u32x4.max(maxima, v)
+        at += 16
+    }
+    let top = std.simd.u32x4.reduce_max(maxima)
+    while at < raw.len {
+        top = std.num.max(top, std.bytes.load_u32_le(raw, at) & 0x7fffffff)
+        at += 4
+    }
+    if top == 0 || top >= 0x7f800000 { fail err("ERR_INVALID_VECTOR") }
 }
 
 priv fn vector_array(raw: [u8]) -> std.bytes.Bytes fails { Error, std.json.Bad } {

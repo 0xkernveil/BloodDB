@@ -87,3 +87,25 @@ test "scoring rejects corrupt matching and skipped vectors, including SIMD lanes
         assert rejected
     }
 }
+
+test "vector validation compares magnitude bits in unaligned lanes and scalar tails" {
+    for n in [1u64, 3u64, 4u64, 5u64, 15u64, 16u64, 17u64, 31u64, 34u64] {
+        let b = std.bytes.Bytes.new()
+        b.push_byte(0xff)
+        for i in 0..n { b.push_u32_le(if i % 2 == 0 { 0x80000000 } else { 0 }) }
+        let zeros = try { check_vector(b.view_range(1, b.len()))?; false }
+            catch { Error { code, .. } => code == "ERR_INVALID_VECTOR" }
+        assert zeros
+        for pos in 0..n {
+            for bits in [1u32, 0x80000001u32, 0x7f7fffffu32, 0xff7fffffu32, 0x7f800000u32,
+                         0xff800000u32, 0x7f800001u32, 0xff800001u32, 0xffffffffu32] {
+                let v = std.bytes.Bytes.new()
+                v.push_byte(0xff)
+                for i in 0..n { v.push_u32_le(if i == pos { bits } else { 0x80000000 }) }
+                let accepted = try { check_vector(v.view_range(1, v.len()))?; true }
+                    catch { Error { code, .. } if code == "ERR_INVALID_VECTOR" => false, _ => ? }
+                assert accepted == ((bits & 0x7fffffff) < 0x7f800000)
+            }
+        }
+    }
+}

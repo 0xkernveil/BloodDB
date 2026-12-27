@@ -51,6 +51,30 @@ try {
   assert.equal(second.json(["get", "native"]).text, "Hello from arm64");
   assert.throws(() => db.json(["get", "native"]), {code: "ERR_NOT_FOUND"});
   for (let i = 0; i < 500; i++) assert.equal(second.json(["get", "entry-" + i]).doc.i, i);
+  // Cover two full SIMD groups and a three-component tail. Rejected
+  // packed inputs must leave the image unchanged even when a prior lane
+  // holds a valid subnormal component.
+  const bits = await createBloodDB(module);
+  bits.json(["init", "--memory"]);
+  const untouched = bits.image();
+  const packed = new Uint8Array(35 * 4);
+  const words = new DataView(packed.buffer);
+  for (let i = 0; i < packed.length; i += 4) words.setUint32(i, 0x80000000, true);
+  const writeVector = () => bits.json(["vector", "put", "probe", "--f32le"], packed);
+  assert.throws(writeVector, {code: "ERR_INVALID_VECTOR"});
+  words.setUint32(0, 1, true);
+  for (const pos of [1, 4, 9, 15, 16, 29, 31, 32, 34]) {
+    for (const bad of [0x7f800000, 0xff800000, 0x7f800001, 0xffc00001]) {
+      words.setUint32(4 * pos, bad, true);
+      assert.throws(writeVector, {code: "ERR_INVALID_VECTOR"});
+    }
+    words.setUint32(4 * pos, 0, true);
+  }
+  assert.deepEqual(bits.image(), untouched);
+  writeVector();
+  assert.equal(bits.json(["vector", "search", "--f32le"], packed).hits[0].score, 1);
+  assert.equal(bits.json(["verify"]).latest_rev, 1);
+
   const mem = await createBloodDB(module);
   mem.json(["init", "--memory"]);
   const rows = [
