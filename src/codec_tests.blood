@@ -39,3 +39,22 @@ test "all cut points vs all single-byte corruptions" {
     assert classification("X") == "ERR_CORRUPT"
     assert classification("\x00\x00") == "ERR_TORN_TAIL"
 }
+
+test "padding validation checks every byte across scalar and bulk boundaries" {
+    let buf = std.bytes.Bytes.new()
+    buf.resize(PAGE + 2, 0)
+    let bytes = std.bytes.Bytes.into_vec(move buf)
+    bytes[0] = 9
+    let sizes: [u64; 17] = [0, 1, 7, 8, 15, 16, 31, 32, 33, 63, 64, 65, 212, 511, 512, 513, PAGE]
+    for size in sizes {
+        // Unaligned input and nonzero sentinels outside both ends.
+        bytes[size + 1] = 9
+        assert zero(bytes[1..size + 1])
+        for i in 1..size + 1 {
+            bytes[i] = 0x80
+            assert !zero(bytes[1..size + 1])
+            bytes[i] = 0
+        }
+        bytes[size + 1] = 0
+    }
+}
