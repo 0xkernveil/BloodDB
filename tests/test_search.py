@@ -162,6 +162,36 @@ class Hybrid(StoreCase):
                 else:
                     self.assertEqual(actual[key], value)
 
+    def test_shared_id_join_matches_unpruned_rational_fusion_and_per_query_ranks(self):
+        # Independent text/vector membership, ties, dimension misses, and
+        # differently ordered writes. A match for one term must not leak
+        # into another query using the same vector channel.
+        docs = {f"x/{i:03}": "hit " * (i % 5) + "other " * (5 - i % 5)
+                for i in reversed(range(193)) if i % 7}
+        vectors = {f"x/{i:03}": ([1, 0], [0, 1], [-1, 0], [1])[i % 4]
+                   for i in range(231) if i % 11}
+        self.atomic(*(dict(op="vector", id=key, vector=v) for key, v in vectors.items()),
+                    *(dict(op="put", id=key, text=v) for key, v in docs.items()))
+        query = [1, 0]
+        suite = []
+        for term in ("hit", "other", "absent"):
+            expected = reference(docs, vectors, term, query)
+            for k in (1, 7, 37, 256):
+                hits = self.result("search", "--text", term, "--vector", "[1,0]", "--prefix", "x/",
+                                   "--limit", str(k))["hits"]
+                self.compare(hits, expected[:k])
+                suite.append(dict(id=f"{term}-{k}", text=term, vector=query, k=k,
+                                  relevant=[expected[min(k, len(expected)) - 1]["id"]]))
+        data = "\n".join(map(json.dumps, suite)).encode()
+        report = self.result("eval", "--suite-stdin", "--compare", "snapshot:base", "branch:main",
+                             "--prefix", "x/", data=data)
+        for actual, q in zip(report["queries"], suite, strict=True):
+            rank = min(q["k"], len(reference(docs, vectors, q["text"], query)))
+            self.assertEqual(actual["from"]["recall"], 0)
+            self.assertEqual(actual["to"]["recall"], 1)
+            self.assertAlmostEqual(actual["to"]["mrr"], 1 / rank)
+            self.assertAlmostEqual(actual["to"]["ndcg"], 1 / math.log2(rank + 1))
+
     def test_two_deep_ranks_can_tie_or_beat_the_leading_single_channel_hit(self):
         # 2 / (60 + 62) == 1 / (60 + 1). The tie goes to "a".
         for position in (61, 62, 63):
