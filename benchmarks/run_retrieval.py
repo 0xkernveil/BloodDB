@@ -29,8 +29,8 @@ DIMS = 128
 QUERIES = 32
 HISTORY = 4096
 CAPACITY = 2 * 1024 * 1024
-SUPPLEMENT = ("eval_dense_32", "hybrid_bisect", "session_get_many_dense", "session_get_many_random",
-              "session_history_64", "mcp_hybrid_4")
+SUPPLEMENT = ("eval_dense_32", "eval_dense_lexical_32", "eval_refreshed_32", "hybrid_bisect",
+              "session_get_many_dense", "session_get_many_random", "session_history_64", "mcp_hybrid_4")
 
 
 def canonical(obj):
@@ -163,6 +163,11 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
             bench("eval_dense_32", lambda: s.eval(dense, compare=views))
             if "eval_dense_32" in args.only:
                 report["dense_ranking_sha256"] = check_suite(s, views, dense)
+            if "eval_dense_lexical_32" in args.only:
+                lexical = [{k: v for k, v in q.items() if k != "vector"} for q in dense]
+                report["inputs"]["dense_lexical"] = digest(canonical(lexical))
+                bench("eval_dense_lexical_32", lambda: s.eval(lexical, compare=views))
+                report["dense_lexical_ranking_sha256"] = check_suite(s, views, lexical)
             bench("hybrid_bisect", lambda: s.bisect(text=query, vector=embedding, expect=key(0),
                                                      top=3, branch="draft", max_steps=6))
             bench("session_get_many_dense", lambda: s.get_many(contiguous, branches=["main", "draft"], capacity=CAPACITY))
@@ -192,6 +197,18 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
             finally:
                 engine.close()
     assert before == sha(path)
+    if args.only and "eval_refreshed_32" in args.only:
+        # Force recomputation of the second view's vector ranks. Keep the
+        # original corpus and its measured results independent of this edit.
+        edits = [dict(op="vector", id=key(i), vector=distinct[(i + 1) % QUERIES]["vector"]) for i in range(64)]
+        report["inputs"]["refreshed"] = digest(canonical([edits, distinct]))
+        assert len(db.batch(edits, "--branch", "draft", capacity=CAPACITY)) == 64
+        assert db.result("verify")["latest_rev"] == DOCS * 2 + 128
+        before = sha(path)
+        with sdk.Session(path, library=lib, buffered=True) as updated:
+            measure(report, "eval_refreshed_32", args.rounds, lambda: updated.eval(distinct, compare=views))
+            report["refreshed_ranking_sha256"] = check_suite(updated, views, distinct)
+        assert before == sha(path)
 
 
 def history(tmp, report, args, sdk, lib):
@@ -246,7 +263,8 @@ def compare(report, baseline):
     for key in ("seed", "docs", "dimensions", "queries", "history", "platform", "python", "durability", "warmups"):
         if report[key] != baseline[key]:
             raise RuntimeError(f"Different benchmark setting {key}")
-    for key in ("ranking_sha256", "distinct_ranking_sha256", "dense_ranking_sha256"):
+    for key in ("ranking_sha256", "distinct_ranking_sha256", "dense_ranking_sha256",
+                "dense_lexical_ranking_sha256", "refreshed_ranking_sha256"):
         if key in report and report[key] != baseline[key]:
             raise RuntimeError("Single-query rankings changed")
     for group, value in report["inputs"].items():
