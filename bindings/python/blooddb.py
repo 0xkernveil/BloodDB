@@ -162,13 +162,36 @@ class Database:
         mode, data = self._embedding(values)
         return self.result("vector", "put", key, mode, *options, data=data)
 
-    def search(self, query=None, *options, text=None, vector=None, limit=10, prefix="",
-               branch=None, snapshot=None, at=None, commit=None, capacity=65536):
-        """Use text= for BM25, optionally with vector=. Positional queries keep vector search."""
+    @staticmethod
+    def _where(where):
+        if where is None:
+            return []
+        values = [where] if isinstance(where, str) else where
+        if not isinstance(values, (tuple, list)) or not 1 <= len(values) <= 16:
+            raise ValueError("where requires 1 to 16 predicates")
+        if not all(isinstance(v, str) and v and "\x00" not in v and len(v.encode()) <= 4096 for v in values):
+            raise ValueError("Expected nonempty predicates of at most 4096 UTF-8 bytes")
+        return [arg for value in values for arg in ("--where", value)]
+
+    @classmethod
+    def _retrieval(cls, branch, snapshot, at, rev, commit, where, explain):
+        if type(explain) is not bool:
+            raise TypeError("explain must be a boolean")
+        args = []
         for flag, name in (("--branch", branch), ("--snapshot", snapshot),
-                           ("--at", at), ("--commit", commit)):
+                           ("--at", at), ("--rev", rev), ("--commit", commit)):
             if name is not None:
-                options += (flag, name)
+                if args:
+                    raise ValueError("Select one read view")
+                args.extend([flag, name])
+        if explain:
+            args.append("--explain")
+        return args + cls._where(where)
+
+    def search(self, query=None, *options, text=None, vector=None, limit=10, prefix="", where=None,
+               branch=None, snapshot=None, at=None, rev=None, commit=None, explain=False, capacity=65536):
+        """Use text= for BM25, optionally with vector=. Positional queries keep vector search."""
+        options += tuple(self._retrieval(branch, snapshot, at, rev, commit, where, explain))
         if text is not None:
             if query is not None or not isinstance(text, str):
                 raise TypeError("Pass text as a string without a positional query")
@@ -178,7 +201,7 @@ class Database:
                 mode, data = self._embedding(vector)
                 args.extend(["--vector", mode])
             return self.result("search", *args, *options, data=data, capacity=capacity)
-        if query is None or vector is not None or at is not None:
+        if query is None or vector is not None:
             raise TypeError("Pass a vector query or use text= for lexical or hybrid search")
         if isinstance(query, str):
             selection, data = ("--id", query), b""
@@ -188,32 +211,61 @@ class Database:
         return self.result("vector", "search", *selection, "--limit", limit, "--prefix", prefix,
                            *options, data=data, capacity=capacity)
 
-    def _ranking(self, op, args, text, vector, prefix, capacity):
+    def context(self, *, text=None, vector=None, vector_id=None, limit=10, prefix="", where=None,
+                branch=None, snapshot=None, at=None, rev=None, commit=None, explain=False,
+                hops=1, direction="out", relation=None, max_nodes=64, max_edges=128, capacity=2097152):
+        """Rank seeds and expand a bounded graph at one locked view. Filters apply to all nodes."""
+        if text is None and vector is None and vector_id is None:
+            raise ValueError("Supply text, vector or vector_id")
+        if vector is not None and vector_id is not None:
+            raise ValueError("Choose vector or vector_id")
+        for value in (text, prefix, vector_id, relation):
+            if value is not None and not isinstance(value, str):
+                raise TypeError("Expected string text, prefix, vector_id and relation")
+        if direction not in ("out", "in", "both"):
+            raise ValueError("Unknown direction")
+        for n, bound in ((limit, 1024), (hops, 8), (max_nodes, 1024), (max_edges, 4096)):
+            if type(n) is not int or not 1 <= n <= bound:
+                raise ValueError(f"Expected an integer between 1 and {bound}")
+        args = self._retrieval(branch, snapshot, at, rev, commit, where, explain)
+        args.extend(["--limit", limit, "--prefix", prefix, "--hops", hops, "--direction", direction,
+                     "--max-nodes", max_nodes, "--max-edges", max_edges])
+        for flag, value in (("--text", text), ("--id", vector_id), ("--relation", relation)):
+            if value is not None:
+                args.extend([flag, value])
+        data = b""
+        if vector is not None:
+            mode, data = self._embedding(vector)
+            args.extend(["--vector", mode])
+        return self.result("context", *args, data=data, capacity=capacity)
+
+    def _ranking(self, op, args, text, vector, prefix, where, capacity):
         if not isinstance(text, str) or not isinstance(prefix, str):
             raise TypeError("Expected text and prefix strings")
-        args.extend(["--text", text, "--prefix", prefix])
+        args.extend(["--text", text, "--prefix", prefix, *self._where(where)])
         data = b""
         if vector is not None:
             mode, data = self._embedding(vector)
             args.extend(["--vector", mode])
         return self.result(op, *args, data=data, capacity=capacity)
 
-    def search_diff(self, from_view, to_view, *, text, vector=None, limit=10, prefix="", capacity=2097152):
+    def search_diff(self, from_view, to_view, *, text, vector=None, limit=10, prefix="", where=None,
+                    capacity=2097152):
         args = ["--from", from_view, "--to", to_view, "--limit", limit]
-        return self._ranking("search-diff", args, text, vector, prefix, capacity)
+        return self._ranking("search-diff", args, text, vector, prefix, where, capacity)
 
     def bisect(self, *, text, expect, top, vector=None, branch=None, from_rev=None, to_rev=None,
-               prefix="", max_steps=256, capacity=2097152):
+               prefix="", where=None, max_steps=256, capacity=2097152):
         args = ["--expect", expect, "--top", top, "--max-steps", max_steps]
         for key, value in (("--from", from_rev), ("--to", to_rev), ("--branch", branch)):
             if value is not None:
                 args.extend([key, value])
-        return self._ranking("bisect", args, text, vector, prefix, capacity)
+        return self._ranking("bisect", args, text, vector, prefix, where, capacity)
 
-    def eval(self, queries, *, compare, k=10, prefix="", fail_on_regression=False, capacity=2097152):
+    def eval(self, queries, *, compare, k=10, prefix="", where=None, fail_on_regression=False, capacity=2097152):
         if not isinstance(compare, (list, tuple)) or len(compare) != 2:
             raise ValueError("Expected two view selectors")
-        args = ["--suite-stdin", "--compare", *compare, "--k", k, "--prefix", prefix]
+        args = ["--suite-stdin", "--compare", *compare, "--k", k, "--prefix", prefix, *self._where(where)]
         if fail_on_regression:
             args.append("--fail-on-regression")
         data = "\n".join(json.dumps(q, allow_nan=False, ensure_ascii=False) for q in queries).encode()

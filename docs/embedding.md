@@ -50,6 +50,22 @@ For [multi-branch reads](branches.md#reading-keys-across-branches), pass `["get-
 
 Check `row["found"]` before reading `rev`, `kind` or the value. Supply enough `capacity` up front (default 65,536 bytes). `get_many` raises `ResponseTooLarge` without retrying, so a call always observes one set of heads. Use `db.execute("get-many", "--branches", "main", "--keys", "meta")` for the original NDJSON number spellings.
 
+### Versioned retrieval
+
+The v0.8.0-dev commands use the same JSON argv and status contract for `blooddb_exec` and `blooddb_handle_exec`. For example, `["context","notes.bdb","--text","setup","--snapshot","base","--where","team=red","--explain","--hops","2"]` performs retrieval and expansion in one call. The handle still requires its bound database path. No new C symbols or disk feature bits are needed.
+
+```python
+with Session("notes.bdb") as db:
+    scope = ["team=red", "meta.priority>=2"]
+    ranked = db.search(text="setup", vector=[1, 0], where=scope, explain=True)
+    context = db.context(text="setup", vector_id="guide", snapshot="base", where=scope,
+                         hops=2, direction="both", relation="ref", max_nodes=24, max_edges=64)
+```
+
+`Database` and `Session` accept a single predicate string or a list or tuple of 1–16 predicates in `search`, `context`, `search_diff`, `bisect` and `eval`. `rev=` and `at=` select a revision ceiling for all search modes and context. Use one view at a time. See [predicates and explanations](query-engine.md#filtering-by-metadata) and [graph budgets](memory.md#graph-context-in-one-call). A call to `context` defaults to a 2 MiB response buffer. Python does not retry it.
+
+Each native session caches up to 64 verified 4 KiB CoW pages, keyed by file tag, offset and page tag. Calls recheck file identity, metadata and publication slots under the command lock. A page hit still checks its expected depth and parent bounds. A session can also retain up to 2 MiB of Python response storage under the per-handle lock. Smaller requested capacities still apply. Larger responses use temporary storage. The cache and file checks assume cooperating writers and reliable filesystem metadata.
+
 ## WebAssembly
 
 `make wasm` uses Blood 0.0.23 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. Set `LLVM_PREFIX` and `BLOOD_WASM_LD` for other installations. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).

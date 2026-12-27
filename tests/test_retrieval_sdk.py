@@ -1,0 +1,78 @@
+"""The high-level native adapters must preserve the CLI result at each view."""
+import struct
+import sys
+import unittest
+
+from native import ROOT, StoreCase, lines
+
+sys.path.insert(0, str(ROOT / "bindings/python"))
+from blooddb import BloodDBError, Database, ResponseTooLarge, Session
+
+LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/libblooddb.so")
+
+
+@unittest.skipUnless(LIB.is_file(), "make bindings first")
+class RetrievalSDK(StoreCase):
+    def setUp(self):
+        super().setUp()
+        self.db = self.dir / "native.bdb"
+        self.raw("init", "--memory")
+        self.atomic(dict(op="put", id="a", doc={"name": "hit", "n": 2}),
+                    dict(op="put", id="b", doc={"name": "other", "n": 3}),
+                    dict(op="vector", id="a", vector=[1, 0]),
+                    dict(op="vector", id="b", vector=[0, 1]),
+                    {"op": "edge", "from": "a", "relation": "link", "to": "b"})
+        self.raw("snapshot", "create", "base")
+        self.raw("put", "a", '{"name":"hit","n":0}')
+        self.reader = Session(self.db)
+        self.addCleanup(self.reader.close)
+        self.adapters = [Database(self.db), self.reader]
+
+    def test_native_search_and_context_parity(self):
+        before = self.db.read_bytes()
+        where = ["n>=2", "n<4"]
+        args = ["--where", "n>=2", "--where", "n<4", "--limit", "1", "--snapshot", "base", "--explain"]
+        for db in self.adapters:
+            opts = dict(where=where, limit=1, snapshot="base", explain=True)
+            self.assertEqual(db.search(text="hit", **opts), self.result("search", "--text", "hit", *args))
+            self.assertEqual(db.search("a", **opts), self.result("vector", "search", "--id", "a", *args))
+            self.assertEqual(db.search([1, 0], rev=5, where="n>1"),
+                             self.result("vector", "search", "[1,0]", "--rev", "5", "--where", "n>1"))
+            expected = self.result("context", "--text", "hit", "--id", "a", "--hops", "2", "--relation", "link",
+                                   "--direction", "both", *args)
+            self.assertEqual(db.context(text="hit", vector_id="a", relation="link", direction="both", hops=2, **opts),
+                             expected)
+            self.assertEqual(db.context(text="hit", vector=struct.pack("<ff", 1, 0), direction="both", hops=2, **opts),
+                             expected)
+            self.assertEqual(db.context(vector=[1, 0], **opts)["seeds"], db.search([1, 0], **opts)["hits"])
+            self.assertEqual(db.search(text="hit", where=where)["hits"], [])
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_filters_reach_all_analysis_calls(self):
+        selectors = ("snapshot:base", "branch:main")
+        where = ["n>=2", "name?"]
+        args = ["--where", where[0], "--where", where[1]]
+        suite = [dict(id="baseline", text="hit", relevant=["a"])]
+        for db in self.adapters:
+            self.assertEqual(db.search_diff(*selectors, text="hit", where=where),
+                             self.result("search-diff", "--text", "hit", "--from", selectors[0],
+                                         "--to", selectors[1], *args))
+            self.assertEqual(db.bisect(text="hit", top=1, expect="a", where=where),
+                             self.result("bisect", "--text", "hit", "--expect", "a", "--top", "1", *args))
+            self.assertEqual(db.eval(suite, compare=selectors, where=where),
+                             self.result("eval", "--suite-stdin", "--compare", *selectors, *args, data=lines(suite)))
+
+    def test_small_response_and_failures_leave_the_next_view_clean(self):
+        db = self.reader
+        with self.assertRaises(ResponseTooLarge):
+            db.context(text="hit", snapshot="base", capacity=8)
+        with self.assertRaises(BloodDBError):
+            db.context(text="hit", snapshot="base", where="n==2")
+        self.assertEqual(db.context(text="hit")["nodes"][0]["doc"]["n"], 0)
+        for kwargs in ({"where": []}, {"where": ["n?"] * 17}, {"where": [42]}, {"where": "n?\x00"},
+                       {"snapshot": "base", "rev": 5}, {"explain": 1}, {"hops": True}, {"max_edges": 0},
+                       {"direction": "bad"}, {"vector": [1], "vector_id": "a"}):
+            with self.assertRaises((ValueError, TypeError)):
+                db.context(text="hit", **kwargs)
+        db.put("sentinel", "AFTER")
+        self.assertEqual(Database(self.db).get("sentinel"), b"AFTER")

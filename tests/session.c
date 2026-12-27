@@ -109,6 +109,15 @@ int main(int argc, char **argv) {
     expect(mem, "[\"edge\",\"memory.bdb\",\"add\",\"v\",\"ref\",\"w\"]", 0, "\"rev\":2");
     expect(mem, "[\"edge\",\"memory.bdb\",\"list\",\"w\",\"--incoming\"]", 0, "\"from\":\"v\"");
     expect(mem, "[\"verify\",\"memory.bdb\"]", 0, "\"ok\":true");
+    expect(mem, "[\"put\",\"memory.bdb\",\"v\",\"{\\\"s\\\":\\\"seed\\\",\\\"n\\\":3}\"]", 0, "\"rev\":3");
+    expect(mem, "[\"put\",\"memory.bdb\",\"w\",\"{\\\"n\\\":4}\"]", 0, "\"rev\":4");
+    expect(mem, "[\"context\",\"memory.bdb\",\"--text\",\"seed\",\"--where\",\"n?\",\"--explain\"]",
+           0, "\"hop\":1");
+    expect(mem, "[\"context\",\"memory.bdb\",\"--text\",\"seed\",\"--where\",\"n==3\"]",
+           2, "ERR_INVALID_ARG");
+    expect(mem, "[\"vector\",\"memory.bdb\",\"search\",\"--id\",\"v\",\"--where\",\"n=3\","
+           "\"--rev\",\"3\",\"--explain\"]", 0, "\"cosine\":1");
+    expect(mem, "[\"verify\",\"memory.bdb\"]", 0, "\"latest_rev\":4");
     assert(blooddb_close(mem, output, sizeof output) == 0);
 
     assert(unlink("session.bdb") == 0);
