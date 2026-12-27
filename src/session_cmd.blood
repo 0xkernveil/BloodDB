@@ -84,12 +84,7 @@ priv fn reset_active(fd: std.os.Fd, mut db: Database)
     }
 }
 
-priv fn reuse_v2(fd: std.os.Fd, size: u64, cache: SessionCache) -> bool
-    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    if !cache.live || cache.format != 2 || cache.store.poisoned || size != cache.size { return false }
-    if size < START { return false }
-    let b = std.bytes.Bytes.new()
-    exact(fd, 0, START, mut b)?
+priv fn reuse_v2(b: [u8], size: u64, cache: SessionCache) -> bool fails { Error } {
     let slot = choose_slot(b, .Open)?
     same_uuid(b, cache.uuid) && slot.file_tag == cache.store.slot.file_tag &&
         slot.gen == cache.store.slot.gen && slot.end == cache.store.slot.end &&
@@ -189,32 +184,36 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
     let held = metadata.file_id()
     if held.is_some() && held != std.sys.Fs.stat(db)?.file_id() { fail err("ERR_IO") }
     if size < FILE_HEADER { fail err("ERR_CORRUPT") }
+    // On a possible hit, read the header and both publications together.
+    // File identity and timestamps alone never authorize a cached view.
+    let candidate = cache.live && cache.format == 2 && !cache.store.poisoned &&
+        size >= START && size == cache.size && same_file(held, cache.file) &&
+        cache.metadata == .Some(metadata)
     let header = std.bytes.Bytes.new()
-    exact(fd, 0, FILE_HEADER, mut header)?
-    let seed = std.crypto.SipKey.random()?
+    exact(fd, 0, if candidate { START } else { FILE_HEADER }, mut header)?
     if op == "dump" {
         drop_cache(mut cache, durable)
-        dump_file(fd, size, header, seed, durable, a[3])?
+        dump_file(fd, size, header.view_range(0, FILE_HEADER), std.crypto.SipKey.random()?, durable, a[3])?
         return
     }
     if std.bytes.load_u16_le(header, 8) == 2 {
         let _ = header_tag(header)?
-        if op == "verify" { report_verify(fd, size, seed)?; return }
+        if op == "verify" { report_verify(fd, size, std.crypto.SipKey.random()?)?; return }
         if op == "recover" {
             drop_cache(mut cache, durable)
-            recover2(fd, size, seed, durable, a[output_opt + 1], "", fallback)?
+            recover2(fd, size, std.crypto.SipKey.random()?, durable, a[output_opt + 1], "", fallback)?
             return
         }
         if op == "repair" {
             drop_cache(mut cache, durable)
-            recover2(fd, size, seed, true, db, backup, false)?
+            recover2(fd, size, std.crypto.SipKey.random()?, true, db, backup, false)?
             return
         }
         // Even an external, same-size rewrite can change page contents while
         // preserving the publication slots. Invalidate on mtime or ctime.
-        let hit = same_file(held, cache.file) && cache.metadata == .Some(metadata) && reuse_v2(fd, size, cache)?
+        let hit = candidate && reuse_v2(header, size, cache)?
         if !hit {
-            cache.store = open2(fd, size, seed, durable, false)?
+            cache.store = open2(fd, size, std.crypto.SipKey.random()?, durable, false)?
             cache.pages = PageCache { file_tag: cache.store.slot.file_tag, capacity: if cache.keep { SESSION_PAGES } else { 8 } }
             cache.format = 2
             cache.file = held
@@ -248,8 +247,6 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
         }
         if cache.live {
             cache.size = cache.store.slot.end
-            cache.file = held
-            cache.uuid = header_uuid(header)
             cache.live = !cache.store.poisoned
         }
         return
@@ -261,7 +258,7 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
         same_uuid(header, cache.uuid) &&
         op != "verify" && op != "repair" && op != "recover"
     if !reuse {
-        cache.idx = scan(fd, size, seed, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
+        cache.idx = scan(fd, size, std.crypto.SipKey.random()?, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
         cache.format = 1
         cache.file = held
         cache.size = size

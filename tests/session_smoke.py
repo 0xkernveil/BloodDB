@@ -138,6 +138,15 @@ def smoke(path):
         peer.result("compact", "--output", dest)
         os.replace(dest, indexed)
         assert json.loads(db.get("k/0001", "--branch", "peer")) == {"n": 77}
+        # A warm session reads both publications in its header buffer.
+        # Only the 64-byte file header belongs in the archive.
+        archive = path.with_name("cached.dump")
+        db.result("dump", "--output", archive)
+        restored = Database(path.with_name("cached-restored.bdb"), buffered=True)
+        restored.result("load", archive)
+        assert json.loads(restored.get("k/0001", "--branch", "peer")) == {"n": 77}
+        assert json.loads(restored.get("k/0001", "--snapshot", "base")) == {"n": 1}
+        assert restored.result("verify")["ok"]
         assert db.result("verify")["ok"]
 
     sized = path.with_name("capacity.bdb")
