@@ -72,12 +72,27 @@ priv fn choose_slot(b: [u8], mode: SlotMode) -> Slot fails { Error } {
     fail err("ERR_CORRUPT")
 }
 
+priv fn check_seal_range(addr: Link, upper: u64) fails { Error } {
+    if addr.at < START || addr.at >= upper || upper - addr.at < FOOT { fail err("ERR_CORRUPT") }
+}
+
 priv fn state_at(fd: std.os.Fd, addr: Link, upper: u64) -> State
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    if addr.at < START || addr.at >= upper || upper - addr.at < FOOT { fail err("ERR_CORRUPT") }
+    check_seal_range(addr, upper)?
     let b = std.bytes.Bytes.new()
     exact(fd, addr.at, FOOT, mut b)?
     decode_state(b, addr)?
+}
+
+priv fn seal_window(fd: std.os.Fd, point: Link, upper: u64, mut w: Window) -> State
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    check_seal_range(point, upper)?
+    // One bounded read often covers the commit seal and its last edit.
+    // The seal must authenticate before any preceding bytes are parsed.
+    let before = std.num.min(point.at - START, 1024 - FOOT)
+    exact(fd, point.at - before, before + FOOT, mut w.bytes)?
+    w.start = point.at - before
+    decode_state(w.bytes.view_range(before, before + FOOT), point)?
 }
 
 priv fn commit_at(fd: std.os.Fd, addr: Link, upper: u64) -> State
@@ -134,7 +149,9 @@ priv fn load_view(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKe
 // lookup. Keep the bounded tail or the most recent logical block in w.
 priv fn load_view_window(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKey, mut w: Window) -> View
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let state = commit_at(fd, point, upper)?
+    if point.at == 0 && point.tag == 0 { return empty_view(seed) }
+    let state = seal_window(fd, point, upper, mut w)?
+    if !is_commit(state.op) { fail err("ERR_CORRUPT") }
     view_from_commit(fd, point, move state, seed, mut w)?
 }
 
@@ -159,6 +176,8 @@ priv fn view_from_commit(fd: std.os.Fd, point: Link, move state: State, seed: st
         base -= span
         exact(fd, base, span, mut w.bytes)?
         w.start = base
+    } else if tx != 0 && step.start >= w.start && point.at - w.start <= w.bytes.len() {
+        base = w.start
     }
     while tx > 0 {
         if step.op != EDIT || step.count == 0 || step.pending != n || step.pending_bytes != size ||
@@ -227,7 +246,8 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
         return db
     }
     let last = Link { at: slot.end - FOOT, tag: slot.tag }
-    let s = state_at(fd, last, slot.end)?
+    let w = window()
+    let s = seal_window(fd, last, slot.end, mut w)?
     if s.gen != slot.gen || s.latest < db.floor { fail err("ERR_CORRUPT") }
     let side = 1 - slot.gen % 2
     let pos = (1 + side) * PAGE
@@ -235,8 +255,13 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
         if old.end != s.start || old.tag != s.prev_tag { fail err("ERR_CORRUPT") }
     }
     if is_commit(s.op) && s.tip.at != 0 {
-        exact(fd, s.start, s.rows - s.start, mut b)?
-        let cmd = parse_operation(b, tx_header(b)?)?
+        let cmd = if s.start >= w.start {
+            let tx = w.bytes.view_range(s.start - w.start, s.rows - w.start)
+            parse_operation(tx, tx_header(tx)?)?
+        } else {
+            exact(fd, s.start, s.rows - s.start, mut b)?
+            parse_operation(b, tx_header(b)?)?
+        }
         if !is_scoped_name(cmd.source) || cmd.source == "b/${s.active}" { fail err("ERR_CORRUPT") }
         db.alternate = cmd.source.clone()
     }
@@ -245,7 +270,6 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
     let point = active_point(db)
     if is_commit(db.current.op) && same_link(point, last) {
         // The active data commit is exactly the seal checked above.
-        let w = window()
         db.view = view_from_commit(fd, point, db.current.clone(), seed, mut w)?
     } else { db.view = load_view(fd, point, slot.end, seed)? }
     db

@@ -70,8 +70,9 @@ test "open reads an active commit seal once and follows a distinct metadata tip"
             let reopened = provide { FaultFs } {
                 open2(fd, size, test_seed(), false, false)?
             }
-            // Superblock, publication seal, optional tip seal, pending rows.
-            assert Cut.count() == 3 + offset
+            // Superblock and publication. A metadata tip needs one more
+            // read for the selected commit. Its short edit fits beside it.
+            assert Cut.count() == 2 + offset
             assert same_link(reopened.view.point, tip)
             assert reopened.view.delta.get_cloned_str("pending").is_some()
         }
@@ -145,5 +146,41 @@ test "cold replay keeps the last repeated ID without letting an older block repl
         assert a.h.rev == 5 && payload(w, a).eq("latest")
         let b = read_link(fd, mut w, y, reopened.slot.end, "y", 5, false)?
         assert b.h.rev == 3 && payload(w, b).eq("second")
+    }
+}
+
+test "the seal probe includes small edits and authenticates the seal before using their bytes" {
+    provide { std.sys.MemFs, Counting } {
+        for size in [1023u64, 1024u64, 1025u64, 16384u64] {
+            let path = "/p$size"
+            initialize2(path, [0u8; 16], false, false)?
+            let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+            defer std.sys.Fs.close(move fd)?
+            let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+            let data = std.bytes.Bytes.new()
+            data.resize(size - FOOT - TX_HEADER - RECORD_HEADER - 5, 'x')
+            test_change(fd, mut db, "k", 3, data)?
+            assert db.slot.end == START + size
+            let tip = db.view.point
+            let w = window()
+            Cut.reset(0)
+            let v = provide { FaultFs } {
+                load_view_window(fd, tip, db.slot.end, db.seed, mut w)?
+            }
+            assert Cut.count() == (if size <= 1024 { 1u64 } else { 2u64 })
+            let .Some(link) = v.delta.get_cloned_str("k") else { fail err("ERR_INTERNAL") }
+            let row = read_link(fd, mut w, link, db.slot.end, "k", 1, true)?
+            assert payload(w, row).eq(data)
+            let invalid = Link { at: tip.at, tag: tip.tag ^ 1 }
+            let bad_seal = try {
+                let _ = load_view_window(fd, invalid, db.slot.end, db.seed, mut w)?
+                false
+            } catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            let past_end = try {
+                let _ = load_view_window(fd, tip, db.slot.end - 1, db.seed, mut w)?
+                false
+            } catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            assert bad_seal && past_end
+        }
     }
 }
