@@ -33,10 +33,22 @@ priv fn stored_vector(row: Row, w: Window) fails { Error } {
     check_vector(payload(w, row)) catch { Error { .. } => fail err("ERR_CORRUPT") }
 }
 
+// Matching rows are validated by their squared norm in the scoring pass.
+// A dimension mismatch still requires a complete payload check.
+priv fn stored_score(row: Row, w: Window, query: [u8], bb: f64) -> Option<f64> fails { Error } {
+    let raw = payload(w, row)
+    if raw.len != query.len { stored_vector(row, w)?; return .None }
+    if row.h.kind != 4 || row.id == VECTOR_PREFIX { fail err("ERR_CORRUPT") }
+    let score = cosine(raw, query, bb)
+    if !score.is_finite() { fail err("ERR_CORRUPT") }
+    .Some(score)
+}
+
 priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     check_vector(query)?
     if limit == 0 || limit > MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
+    let bb = query_energy(query)
     let view = db.view
     let entries = tree_entries(fd, view, "$VECTOR_PREFIX$prefix")?
     // Scan in physical order. Interleaved updates would otherwise cause a
@@ -50,11 +62,7 @@ priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: st
         let e = entries[where.rank]
         let row = read_link(fd, mut w, e.link, view.point.at, e.key, view.state.latest, true)?
         if row.h.deleted { continue }
-        stored_vector(row, w)?
-        let raw = payload(w, row)
-        if raw.len != query.len { skipped += 1; continue }
-        let score = cosine(raw, query)
-        if !score.is_finite() { fail err("ERR_CORRUPT") }
+        let .Some(score) = stored_score(row, w, query, bb)? else { skipped += 1; continue }
         scanned += 1
         let hit = Hit { score, rank: where.rank, rev: row.h.rev }
         if best.len() == limit {

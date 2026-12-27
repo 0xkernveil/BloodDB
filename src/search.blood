@@ -143,6 +143,7 @@ priv fn lexical(fd: std.os.Fd, db: Database, target: u64, prefix: str, query: st
 // fabricate a lexical score for them or a cosine for missing dimensions.
 priv fn add_vectors(fd: std.os.Fd, db: Database, target: u64, prefix: str, query: [u8], mut hits: Vec<Candidate>)
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let bb = query_energy(query)
     let ids: std.SecureMap<str, u64> = std.SecureMap.with_key(db.seed)
     for i in 0..hits.len() { ids.insert(hits[i].id.clone(), i) }
     let entries = tree_entries(fd, db.view, "$VECTOR_PREFIX$prefix")?
@@ -151,11 +152,7 @@ priv fn add_vectors(fd: std.os.Fd, db: Database, target: u64, prefix: str, query
     for loc in order {
         let e = entries[loc.rank]
         let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, target, true)? else { continue }
-        stored_vector(row, w)?
-        let raw = payload(w, row)
-        if raw.len != query.len { continue }
-        let score = cosine(raw, query)
-        if !score.is_finite() { fail err("ERR_CORRUPT") }
+        let .Some(score) = stored_score(row, w, query, bb)? else { continue }
         let id = std.text.strip_prefix(e.key, VECTOR_PREFIX) ?? ""
         if ids.get_cloned_str(id) is .Some(i) {
             hits[i].vector = score
