@@ -67,8 +67,11 @@ priv struct Corpus {
 priv const MAX_REUSED_ROWS: u64 = 8192
 
 // Full-view comparisons hold one read lock and use a fixed query plan.
-// Retain at most 8192 verified rows with up to 16 term counts each. A new
-// row offset, tag or key forces normal checksum and token validation.
+// Distribute the term budget across the view. A strong match for many
+// suite queries can use otherwise idle slots from short documents.
+// A new row offset, tag or key forces normal checksum and token validation.
+priv const MAX_REUSED_FREQUENCIES: u64 = 131072
+
 priv struct PreviousDoc { link: Link, doc: MatchDoc }
 
 // Preserve single-channel scores from previously validated vector rows
@@ -203,6 +206,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
     std.mem.swap(mut prior, mut plan.previous)
     let saved: Vec<PreviousVector> = []
     std.mem.swap(mut saved, mut plan.previous_vectors)
+    let remaining = MAX_REUSED_FREQUENCIES
     let cursor: u64 = 0
     let vector_cursor: u64 = 0
     let remember_vectors = plan.remember && plan.hybrids.len() == 1
@@ -220,7 +224,11 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             if cursor < prior.len() && same_link(prior[cursor].link, e.link) && prior[cursor].doc.id == e.key {
                 if filtered && hybrid { eligible.insert(e.key.clone(), true) }
                 reuse_doc(mut c, prior[cursor].doc, loc.rank)
-                if plan.remember && plan.previous.len() < MAX_REUSED_ROWS { plan.previous.push(prior[cursor].clone()) }
+                let size = prior[cursor].doc.matches.len()
+                if plan.remember && plan.previous.len() < MAX_REUSED_ROWS && size <= remaining {
+                    remaining -= size
+                    plan.previous.push(prior[cursor].clone())
+                }
                 continue
             }
         }
@@ -269,7 +277,8 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
                 if c.docs.len() == before {
                     let doc = MatchDoc { id: e.key.clone(), order: loc.rank, length: plan.terms.length, matches: [] }
                     plan.previous.push(PreviousDoc { link: e.link, doc: move doc })
-                } else if c.docs[before].matches.len() <= 16 {
+                } else if c.docs[before].matches.len() <= remaining {
+                    remaining -= c.docs[before].matches.len()
                     plan.previous.push(PreviousDoc { link: e.link, doc: c.docs[before].clone() })
                 }
             }

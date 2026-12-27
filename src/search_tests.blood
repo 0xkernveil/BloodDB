@@ -154,3 +154,27 @@ test "the multi-channel comparison cache drops an oversized vector range in full
     assert plan.channels.heads.is_empty()
     assert entries.len() == 513
 }
+
+test "the term memo limits total stored frequencies without losing dense matches" {
+    provide { std.sys.MemFs } {
+        initialize2("/dense", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/dense", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        let tx = edit_tx(db)?
+        let text = ""
+        for i in 0..256u64 { text.push(" word$i") }
+        for i in 0..513u64 { let _ = stage(fd, db, mut tx, "d/$i", 3, text)? }
+        commit_tx(fd, mut db, tx)?
+        let plan = rank_plan(db.seed)
+        let pc = PageCache {}
+        plan_query(mut plan, text, [])?
+        plan.remember = true
+        let first = read_corpus(fd, db, db.current.latest, "", mut plan, mut pc)?
+        assert plan.previous.len() == 512 && plan.previous[0].doc.matches.len() == 256
+        plan.remember = false
+        let second = read_corpus(fd, db, db.current.latest, "", mut plan, mut pc)?
+        assert first.docs.len() == 513 && second.docs.len() == 513
+        assert first.df[255] == 513 && second.df[255] == 513 && first.total == second.total
+    }
+}
