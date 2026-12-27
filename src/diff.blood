@@ -53,8 +53,8 @@ priv fn diff_views(fd: std.os.Fd, db: Database, a: [str], mut pc: PageCache)
         else { fail err("ERR_INVALID_ARG") }
     }
     if names.len() < 1 || names.len() > 2 { fail err("ERR_INVALID_ARG") }
-    let from = if names.len() == 1 { db.view.point } else { endpoint(fd, db, names[0])? }
-    let to = endpoint(fd, db, names[names.len() - 1])?
+    let from = if names.len() == 1 { db.view.point } else { endpoint(fd, db, names[0], mut pc)? }
+    let to = endpoint(fd, db, names[names.len() - 1], mut pc)?
     if same_link(from, db.view.point) {
         diff_from(fd, db, db.view, to, starts, values, mut pc)?
     } else {

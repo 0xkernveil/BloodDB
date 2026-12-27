@@ -1,10 +1,9 @@
 namespace blooddb
 
-priv fn show_refs(fd: std.os.Fd, db: Database, snapshots: bool)
+priv fn show_refs(fd: std.os.Fd, db: Database, snapshots: bool, mut cache: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let starts = if snapshots { "s/" } else { "b/" }
-    let cache = PageCache {}
-    let rows = if snapshots { tree_scan(fd, db.current.refs, db.slot.end, starts)? }
+    let rows = if snapshots { scan_tree_cached(fd, db.current.refs, db.slot.end, starts, mut cache)? }
         else { branch_refs(fd, db, "", std.u64.MAX, mut cache)? }
     let label = if snapshots { "snapshots" } else { "branches" }
     let output = "{\"$label\":["
@@ -21,11 +20,11 @@ priv fn show_refs(fd: std.os.Fd, db: Database, snapshots: bool)
     out(output)?
 }
 
-priv fn command_ref(fd: std.os.Fd, mut db: Database, a: [str])
+priv fn command_ref(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let snap = a[0] == "snapshot"
     let names = snap || a[0] == "branch"
-    if names && a.len == 3 && a[2] == "list" { show_refs(fd, db, snap)?; return }
+    if names && a.len == 3 && a[2] == "list" { show_refs(fd, db, snap, mut pc)?; return }
     let cmd = if a[0] == "use" && a.len == 3 {
         Operation { op: SWITCH, name: a[2].clone() }
     } else if names && a.len == 4 && a[2] == "drop" {
@@ -99,7 +98,7 @@ priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCach
         }
         i += 2
     }
-    if !selector.is_empty() { select_read_view(fd, mut db, selector, argument)? }
+    if !selector.is_empty() { select_read_view(fd, mut db, selector, argument, mut pc)? }
     if op == "get" { query_one(fd, db, mut pc, a[2], rev, raw, false)? }
     else if op == "blame" { blame_key(fd, db, a[2], rev, mut pc)? }
     else if op == "history" { query_history(fd, db, a[2], false, mut pc)? }
@@ -128,9 +127,9 @@ priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
         }
         "batch" if a.len == 2 || (a.len == 3 && a[2] == "--atomic") => batch2(fd, mut db, a.len == 3)?
         "import" => { check_args(a)?; import2(fd, mut db, a[2], a[4])? }
-        "snapshot" | "branch" | "index" | "use" => command_ref(fd, mut db, a)?
+        "snapshot" | "branch" | "index" | "use" => command_ref(fd, mut db, a, mut pc)?
         "find" if (a.len == 6 || a.len == 8) && a[2] == "--field" && a[4] == "--eq" => {
-            if a.len == 8 { select_read_view(fd, mut db, a[6], a[7])? }
+            if a.len == 8 { select_read_view(fd, mut db, a[6], a[7], mut pc)? }
             find_field(fd, db, a[3], a[5], mut pc)?
         }
         "status" if a.len == 2 => {
@@ -183,11 +182,11 @@ priv fn execute2(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     dispatch2(fd, mut db, args, mut pc)?
 }
 
-priv fn select_read_view(fd: std.os.Fd, mut db: Database, flag: str, name: str)
+priv fn select_read_view(fd: std.os.Fd, mut db: Database, flag: str, name: str, mut pc: PageCache)
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let point = match flag {
-        "--snapshot" => lookup_ref(fd, db, "s/$name")?
-        "--branch" => lookup_ref(fd, db, "b/$name")?
+        "--snapshot" => lookup_ref_cached(fd, db, "s/$name", mut pc)?
+        "--branch" => lookup_ref_cached(fd, db, "b/$name", mut pc)?
         "--commit" => by_generation(fd, db, commit_number(name)?)?
         _ => fail err("ERR_INVALID_ARG")
     }

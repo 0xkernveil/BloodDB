@@ -67,7 +67,7 @@ priv fn memory_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
         let arg = a[i + 1]
         match a[i] {
             "--snapshot" | "--branch" | "--commit" if !selected => {
-                select_read_view(fd, mut db, a[i], arg)?
+                select_read_view(fd, mut db, a[i], arg, mut pc)?
                 selected = true
             }
             "--where" if search => add_predicate(mut filters, arg)?

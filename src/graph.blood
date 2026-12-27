@@ -29,19 +29,19 @@ priv fn by_generation(fd: std.os.Fd, db: Database, id: u64) -> Link
     fail err("ERR_NOT_FOUND")
 }
 
-priv fn endpoint(fd: std.os.Fd, db: Database, label: str) -> Link
+priv fn endpoint(fd: std.os.Fd, db: Database, label: str, mut pc: PageCache) -> Link
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if label == "@" { return db.view.point }
     if std.text.starts_with(label, "snapshot:") {
         let name = std.text.strip_prefix(label, "snapshot:") ?? ""
-        return lookup_ref(fd, db, "s/$name")?
+        return lookup_ref_cached(fd, db, "s/$name", mut pc)?
     }
     if std.text.starts_with(label, "commit:") {
         let id = std.text.strip_prefix(label, "commit:") ?? ""
         return by_generation(fd, db, commit_number(id)?)?
     }
     let name = std.text.strip_prefix(label, "branch:") ?? label.clone()
-    lookup_ref(fd, db, "b/$name")?
+    lookup_ref_cached(fd, db, "b/$name", mut pc)?
 }
 
 @derive(Copy)

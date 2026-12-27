@@ -88,3 +88,25 @@ test "verified page slots check the file, tag, level and bound even on a hit" {
         }
     }
 }
+
+test "named views and diff endpoints share one checked catalog page" {
+    provide { std.sys.MemFs, Counting, std.sys.Stdio.Capture } {
+        initialize2("/names", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/names", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        test_change(fd, mut db, "doc", 1, "{}")?
+        action(fd, mut db, SNAP, "saved")?
+        action(fd, mut db, FORK, "draft")?
+        let pc = PageCache { file_tag: db.slot.file_tag, capacity: SESSION_PAGES }
+        Cut.reset(0)
+        provide { FaultFs } {
+            select_read_view(fd, mut db, "--snapshot", "saved", mut pc)?
+            assert Cut.count() == 1
+            select_read_view(fd, mut db, "--branch", "draft", mut pc)?
+            diff_views(fd, db, ["diff", "/names", "snapshot:saved", "branch:draft"], mut pc)?
+            assert Cut.count() == 1
+        }
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"changes\":[],\"count\":0")
+    }
+}

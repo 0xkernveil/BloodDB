@@ -32,7 +32,7 @@ priv struct BisectStep { point: Link, state: State }
 priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vector: [u8], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let branch = if o.branch.is_empty() { db.current.active.clone() } else { o.branch.clone() }
-    select_read_view(fd, mut db, "--branch", branch)?
+    select_read_view(fd, mut db, "--branch", branch, mut pc)?
     let lo = if o.left.is_empty() { db.floor } else { parse_rev(o.left)? }
     let hi = if o.right.is_empty() { db.view.state.latest } else { parse_rev(o.right)? }
     if lo < db.floor { fail err("ERR_HISTORY_PRUNED") }

@@ -77,7 +77,7 @@ priv fn analysis_options(a: [str]) -> AnalysisOptions fails { Error } {
 
 priv struct SearchView { view: View, rev: u64, description: str }
 
-priv fn search_view(fd: std.os.Fd, db: Database, selector: str) -> SearchView
+priv fn search_view(fd: std.os.Fd, db: Database, selector: str, mut pc: PageCache) -> SearchView
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let parts = std.text.split(selector, ":")
     if parts.len() != 2 || !valid_name(parts[1]) { fail err("ERR_INVALID_ARG") }
@@ -89,7 +89,7 @@ priv fn search_view(fd: std.os.Fd, db: Database, selector: str) -> SearchView
         if rev > db.current.latest { fail err("ERR_INVALID_ARG") }
     } else {
         if parts[0] != "branch" && parts[0] != "snapshot" { fail err("ERR_INVALID_ARG") }
-        point = endpoint(fd, db, selector) catch {
+        point = endpoint(fd, db, selector, mut pc) catch {
             Error { code, .. } if code == "ERR_NOT_FOUND" => fail err("ERR_INVALID_ARG")
             _ => ?
         }
@@ -112,8 +112,8 @@ priv fn analysis_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: Page
     let vec = std.bytes.Bytes.new()
     if !o.vector.is_empty() { vec = read_embedding(o.vector)? }
     if a[0] == "bisect" { bisect_search(fd, mut db, o, vec, mut pc)?; return }
-    let left = search_view(fd, db, o.left)?
-    let right = search_view(fd, db, o.right)?
+    let left = search_view(fd, db, o.left, mut pc)?
+    let right = search_view(fd, db, o.right, mut pc)?
     let views = "\"from\":${left.description},\"to\":${right.description}"
     std.mem.swap(mut db.view, mut left.view)
     if a[0] == "eval" {

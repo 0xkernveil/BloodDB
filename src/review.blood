@@ -64,8 +64,8 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     }
     if target.is_empty() { target = db.current.active.clone() }
     if target == source { fail err("ERR_INVALID_ARG") }
-    select_read_view(fd, mut db, "--branch", target)?
-    let point = lookup_ref(fd, db, "b/$source")?
+    select_read_view(fd, mut db, "--branch", target, mut pc)?
+    let point = lookup_ref_cached(fd, db, "b/$source", mut pc)?
     let common = choose_base(fd, db, db.view.point, point, .None)?
     let base = load_view(fd, common, db.slot.end, db.seed)?
     let other = load_view(fd, point, db.slot.end, db.seed)?

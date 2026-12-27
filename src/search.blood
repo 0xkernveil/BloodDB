@@ -231,7 +231,7 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
                 selected = true
             }
             "--snapshot" | "--branch" | "--commit" if !selected => {
-                select_read_view(fd, mut db, a[i], arg)?
+                select_read_view(fd, mut db, a[i], arg, mut pc)?
                 target = db.view.state.latest
                 selected = true
             }
