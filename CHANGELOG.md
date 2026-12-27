@@ -6,7 +6,7 @@
 - Added [`context`](docs/memory.md#graph-context-in-one-call) for bounded graph expansion under one read lock and [`blame`](docs/branches.md#field-provenance) for the first-parent origins of current JSON fields. Both work through the CLI, native ABI, Python, Node.js, WASM, Studio and MCP.
 - Reused query norms and scored validated vectors in one pass. Batch evaluation shares the corpus scan across queries. Full-view comparisons can reuse verified rows and unchanged embedding rankings.
 - Added bounded native session page reuse and streamlined grouped writes, history, review and point reads. MCP discards failed handles without retrying commands.
-- Kept the format 2 feature masks and the C ABI unchanged. See [compatibility checks](docs/format-v2.md) and [benchmark reproduction](benchmarks/retrieval.md).
+- Kept the format 2 feature masks and the C ABI unchanged. See [compatibility checks](docs/validation.md), [Apple M4 results](benchmarks/results/v080-dev.md) and [benchmark reproduction](benchmarks/retrieval.md).
 
 ## [0.7.0] - 2026-12-27
 

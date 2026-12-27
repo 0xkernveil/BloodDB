@@ -59,7 +59,13 @@ Use [`review`](docs/branches.md#review-and-selective-merge) to flag protected ch
 
 ## Verified Performance (Apple M4)
 
-Every number below is measured on an Apple M4 (16 GiB RAM, macOS arm64, APFS) with SHA-256 parity checks against independent baselines. No cherry-picked warm-cache-only benchmarks — full raw JSON and unfavorable cases are published in [`benchmarks/results/v041.md`](benchmarks/results/v041.md) and [`benchmarks/results/native_summary.md`](benchmarks/results/native_summary.md).
+The [v0.8.0-dev measurements](benchmarks/results/v080-dev.md) compare `d50df7f` with v0.7.0 on one 16 GiB Apple M4. With 2,048 documents and 2,048 embeddings, median time for a two-view `eval` with 32 distinct hybrid queries fell from 181.40 to 6.84 ms. When the second view also replaced 64 embeddings, median time fell from 185.12 to 10.91 ms. The 10,000 × 768 CLI vector search went from 13.30 to 11.34 ms. All five ranking digests matched.
+
+Eight of the 45 direct comparisons took 0.91–4.84% longer. All eight include fresh CLI launches for multi-head reads. The [raw samples](benchmarks/results/v080-dev.json) include every measured case. See [reproduction steps](benchmarks/retrieval.md) for corpus, timing and parity checks.
+
+### Historical v0.4.1 results
+
+The table below uses the [v0.4.1 storage and memory runs](benchmarks/results/v041.md) and [native comparisons](benchmarks/results/native_summary.md).
 
 <p align="center">
   <img src="docs/assets/blooddb-benchmarks.jpg" alt="BloodDB v0.4.1 Apple M4 benchmark highlights" width="100%" />
@@ -229,6 +235,7 @@ make test-all         # adds C ABI, Python bindings, WASM, Node SDK and indexed 
 make test-mcp         # real stdio client/server tests with the C ABI and CLI
 make test-wasm        # native interchange and three guided demos in Node
 make test-node        # shared CLI and WASM SDK tests
+make test-node-types  # strict NodeNext checks with TypeScript 6.0.3
 make test-playground  # Chrome + Playwright offline playground suite
 make sanitize         # AddressSanitizer (LLVM 22) + UBSan verification
 make benchmark-retrieval  # measured search, regression, session and grouped history workloads
@@ -242,7 +249,7 @@ make benchmark        # reproduces M4 storage, history, compaction & SIMD search
 - [**Why BloodDB (`docs/why-blooddb.md`)**](docs/why-blooddb.md) — plain-language comparison vs SQLite, Dolt, DuckDB, TerminusDB & vector DBs
 - [**Branches, Merge & Retention**](docs/branches.md) · [**Versioned Agent Memory**](docs/memory.md) · [**Embedding (C / Python / WASM)**](docs/embedding.md)
 - [**Format 2 Specification**](docs/format-v2.md) · [**Architecture**](docs/architecture.md) · [**Path C Decision (ADR-006)**](docs/decisions/ADR-006-embedded-versioned-evolution-path-c.md)
-- [**Validation Record**](docs/validation.md) · [**M4 Benchmarks (`v0.4.1`)**](benchmarks/results/v041.md) · [**Security Model**](SECURITY.md)
+- [**Validation Record**](docs/validation.md) · [**v0.8.0-dev measurements**](benchmarks/results/v080-dev.md) · [**v0.4.1 measurements**](benchmarks/results/v041.md) · [**Security Model**](SECURITY.md)
 
 ## License
 

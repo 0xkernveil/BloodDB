@@ -1,5 +1,17 @@
 # BloodDB verification record
 
+## v0.8.0-dev · 2026-12-28
+
+Local execution of `d50df7f` used Blood `0.0.23 (#d1b78d0b, store vintage #ce5d0f30)`, macOS 26.6.2 arm64 on Apple M4, Python 3.14.5 and Node 22.22.3. The comparison build was v0.7.0 `809feab` on the same host.
+
+- `make -j1 test-all` passed with zero lint findings, 52 native Blood tests, 202 Python tests, 17 Studio guide tests and 24 Node SDK tests. The 40 MCP tests are included in the Python count and passed separately with CLI and native backends.
+- Three golden scenarios (35 steps) passed once against the oracle and three times against the CLI. All three 1,000-step differential runs passed with seeds 13, 42 and 129.
+- Static and dynamic C clients passed for one-shot and session calls. The session checks cover stale reads, file replacement, changes without a size increase, failed input followed by a successful write and short response buffers. The ctypes tests used eight independent files and 20 guarded rounds of eight writers. Indexed history passed at 25,583 revisions, 3,327 merged changes and 5,935 live keys. Compaction reduced the page count from 12,847 to 2,906.
+- `make -j1 sanitize` passed all 202 Python tests against each diagnostic CLI, ASan and UBSan. Separately, `blood test --engine native` passed 52 tests under each of `--asan`, `--ubsan` and `--release`. The independently built C libraries and WASM module were outside this instrumentation.
+- `make test-node-types` passed under TypeScript 6.0.3 in strict NodeNext mode with the ES2022 library. The WASM image interchange test included 500 lookups. The three generated Studio pages matched byte for byte (1,709,795 bytes each, SHA-256 `c59fbf82f2123322b3d0bc1a5da83221e09f35ba9e9a700d2b3ead34a96e930c`). WASM and simulated UI tests ran in Node. Browser rendering and other operating systems were outside this run.
+- [CLI compatibility](../tests/compat_v070.py) checked 77 byte-identical replies and writes in both directions for format 2 masks 39, 47, 55 and 63. [Native compatibility](../tests/compat_retrieval.py) matched 469 replies byte for byte with seed 800213. For 216 filtered scenarios, rankings matched the v0.7.0 engine on eligible subsets. The explanation checks covered 2,376 hits and 10,299 term entries.
+- [A/B measurements](../benchmarks/results/v080-dev.md) include all 45 direct controls, two graph workflow comparisons and an isolated SIMD check. All answer digests and five independent ranking digests matched. [Reproduction steps](../benchmarks/retrieval.md) describe the comparisons and their limits.
+
 ## v0.7.0 Core · 2026-12-27
 
 Local execution on macOS 26.6.2 arm64 used the SHA-256-verified Blood `0.0.23 (#d1b78d0b, store vintage #ce5d0f30)`, Python 3.14.5 and Node 22.22.3. The base was `827c4d1`.

@@ -10,6 +10,8 @@ The [Blood 0.0.23 release](https://github.com/anomalyco/blood/releases/tag/v0.0.
 
 Use a trusted checkout on a local filesystem. Install Make, curl, tar, gzip, SHA-256 tools and Python 3 (3.13 in CI). On Linux, native CLI builds require Clang 16+. WASM builds require Clang and LLD 19+ with `wasm-ld`. Clang 18 cannot parse the `getelementptr nuw` instruction emitted by Blood 0.0.19. Use Node 22 for the JS tests.
 
+The [v0.8.0-dev verification record](validation.md) covers macOS arm64. The Linux results in the table apply to their listed revisions.
+
 ## Inspect the compiler before installing
 
 From the checkout root, read [bootstrap.sh](../scripts/bootstrap.sh) and the [pinned installer](https://raw.githubusercontent.com/anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.sh). These commands print digests and locations without downloading or installing anything.

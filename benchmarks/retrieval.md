@@ -2,6 +2,8 @@
 
 Use two trusted builds on the same host, with the same compiler, filesystem and Python environment. Run the jobs sequentially. `make benchmark-retrieval` builds the CLI and native library, then runs the default suite. The manual steps below include additional controls. The memory and multi-head CLI controls require Apple Silicon and macOS resource accounting.
 
+The [v0.8.0-dev record](results/v080-dev.md) includes timings and SHA-256 comparisons against `809feab` on Apple M4.
+
 ## Capture a baseline
 
 Build the earlier revision with `make -j1 build bindings`. Use a new directory under `build/` for each revision. The following example retains the Apple Silicon artifacts needed to exercise a previous build after switching revisions. Use `libblooddb.so` on Linux for the native-only suite.
