@@ -230,8 +230,18 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
         execute2(fd, mut cache.store, a, mut cache.pages)?
         if cache.keep {
             try {
-                reset_active(fd, mut cache.store)?
-                cache.metadata = .Some(if command_write(a) { std.sys.Fs.stat_fd(fd)? } else { metadata })
+                if command_write(a) {
+                    reset_active(fd, mut cache.store)?
+                    cache.metadata = .Some(std.sys.Fs.stat_fd(fd)?)
+                } else {
+                    // Reads only select a view. The locked publication was
+                    // already checked on entry, including its file identity.
+                    let active = active_point(cache.store)
+                    if !same_link(cache.store.view.point, active) {
+                        cache.store.view = load_view(fd, active, cache.store.slot.end, cache.store.seed)?
+                    }
+                    cache.metadata = .Some(metadata)
+                }
             } catch {
                 Error { .. } | std.sys.IoError { .. } => drop_cache(mut cache, durable)
             }
