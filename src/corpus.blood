@@ -65,13 +65,13 @@ priv struct Corpus {
 
 priv const MAX_REUSED_ROWS: u64 = 8192
 
-// Only bisect visits full, increasing first-parent views under one lock.
+// Full-view comparisons hold one read lock and use a fixed query plan.
 // Retain at most 8192 verified rows with up to 16 term counts each. A new
 // row offset, tag or key forces normal checksum and token validation.
 priv struct PreviousDoc { link: Link, doc: MatchDoc }
 
-// Bisect fixes the query for a chain of full views. Preserve validated
-// scores before metadata filtering, since a document can change independently.
+// Preserve single-channel scores from previously validated vector rows
+// before metadata filtering, since a document can change independently.
 priv struct PreviousVector { link: Link, key: str, score: f64 }
 
 priv fn reuse_doc(mut c: Corpus, doc: MatchDoc, order: u64) {

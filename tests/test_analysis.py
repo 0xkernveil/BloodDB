@@ -222,6 +222,25 @@ class Analysis(StoreCase):
         qs[0]["text"] += " q256"
         self.fail_with("ERR_LIMIT_EXCEEDED", *args, data=lines(qs))
 
+    def test_partial_revision_cannot_reuse_a_later_head_as_its_visible_row(self):
+        self.atomic(dict(op="put", id="a", doc={"name": "hit", "visible": True}),
+                    dict(op="put", id="b", doc={"name": "other", "visible": True}),
+                    dict(op="vector", id="a", vector=[1, 0]),
+                    dict(op="vector", id="b", vector=[0, 1]),
+                    dict(op="put", id="a", doc={"name": "other", "visible": False}),
+                    dict(op="vector", id="a", vector=[-1, 0]))
+        self.raw("snapshot", "create", "late")
+        self.raw("put", "unrelated", "{}")
+        q = dict(id="q", text="hit", vector=[1, 0], relevant=["a"], k=1)
+        for before, after in (("rev:4", "snapshot:late"), ("rev:4", "branch:main")):
+            for a, b, expected in ((before, after, (1, 0)), (after, before, (0, 1))):
+                row, = self.result("eval", "--suite-stdin", "--compare", a, b, "--where", "visible=true",
+                                   data=lines([q]))["queries"]
+                self.assertEqual((row["from"]["recall"], row["to"]["recall"]), expected)
+                diff = self.result("search-diff", "--text", "hit", "--vector", "[1,0]", "--where", "visible=true",
+                                   "--from", a, "--to", b, "--limit", "1")
+                self.assertEqual((diff["summary"]["entered"], diff["summary"]["exited"]), (1, 1))
+
     def test_invalid_suites(self):
         args = ("eval", "--compare", "branch:main", "branch:main", "--suite-stdin")
         q = b'{"id":"q","relevant":["a"],"text":"tag"}'
