@@ -30,7 +30,7 @@ QUERIES = 32
 HISTORY = 4096
 CAPACITY = 2 * 1024 * 1024
 SUPPLEMENT = ("eval_dense_32", "eval_dense_lexical_32", "eval_refreshed_32", "hybrid_bisect",
-              "session_get_many_dense", "session_get_many_random", "session_history_64", "mcp_hybrid_4")
+              "session_get_many_dense", "session_get_many_random", "session_history_64", "mcp_hybrid_4", "vector_mixed_dimensions")
 
 
 def canonical(obj):
@@ -197,18 +197,35 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
             finally:
                 engine.close()
     assert before == sha(path)
-    if args.only and "eval_refreshed_32" in args.only:
+    if args.only and {"eval_refreshed_32", "vector_mixed_dimensions"}.intersection(args.only):
         # Force recomputation of the second view's vector ranks. Keep the
         # original corpus and its measured results independent of this edit.
         edits = [dict(op="vector", id=key(i), vector=distinct[(i + 1) % QUERIES]["vector"]) for i in range(64)]
         report["inputs"]["refreshed"] = digest(canonical([edits, distinct]))
         assert len(db.batch(edits, "--branch", "draft", capacity=CAPACITY)) == 64
         assert db.result("verify")["latest_rev"] == DOCS * 2 + 128
-        before = sha(path)
-        with sdk.Session(path, library=lib, buffered=True) as updated:
-            measure(report, "eval_refreshed_32", args.rounds, lambda: updated.eval(distinct, compare=views))
-            report["refreshed_ranking_sha256"] = check_suite(updated, views, distinct)
-        assert before == sha(path)
+        if "eval_refreshed_32" in args.only:
+            before = sha(path)
+            with sdk.Session(path, library=lib, buffered=True) as updated:
+                measure(report, "eval_refreshed_32", args.rounds, lambda: updated.eval(distinct, compare=views))
+                report["refreshed_ranking_sha256"] = check_suite(updated, views, distinct)
+            assert before == sha(path)
+        if "vector_mixed_dimensions" in args.only:
+            # Exercise the skipped-vector validation path as well as a real
+            # top-K with exact ties, on a fresh tip without scoped reloads.
+            vector = [1, 0, 0]
+            replacements = [dict(op="vector", id=key(i), vector=[(-1) ** i, 0, 0]) for i in reversed(range(32))]
+            report["inputs"]["dimensions"] = digest(canonical([replacements, vector]))
+            assert len(db.batch(replacements)) == 32
+            assert db.result("verify")["latest_rev"] == DOCS * 2 + 160
+            before = sha(path)
+            with sdk.Session(path, library=lib, buffered=True) as mixed:
+                answer = mixed.search(vector)
+                assert (answer["scanned"], answer["skipped_dimensions"]) == (32, DOCS - 32)
+                assert [h["id"] for h in answer["hits"]] == [key(i) for i in range(0, 20, 2)]
+                assert all(h["score"] == 1 for h in answer["hits"])
+                measure(report, "vector_mixed_dimensions", args.rounds, lambda: mixed.search(vector))
+            assert before == sha(path)
 
 
 def context_case(tmp, report, args, sdk, lib):
@@ -334,7 +351,7 @@ def main():
     parser.add_argument("--controls", type=Path, help="Include memory.json, session.json and get-many.json from existing runners")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--only", nargs="+", help="Run selected metric names")
-    scope.add_argument("--supplement", action="store_true", help="Only dense, shuffled and hybrid controls")
+    scope.add_argument("--supplement", action="store_true", help="Only dense, shuffled, hybrid and mixed-dimension controls")
     scope.add_argument("--context", choices=("composed", "native"), help="Pinned graph workflow only")
     args = parser.parse_args()
     if args.supplement:
