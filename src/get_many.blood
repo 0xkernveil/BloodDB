@@ -62,6 +62,12 @@ priv fn get_many_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: Page
     let remaining = limit ?? MAX_MANY_ROWS
     if remaining > MAX_MANY_ROWS { fail err("ERR_LIMIT_EXCEEDED") }
     let heads = many_heads(fd, db, names, prefix, mut pc)?
+    // User-supplied key order is observable. Keep forward scan windows for
+    // sorted groups, but avoid 256 KiB of read-ahead per scattered key.
+    let prefetch = keys.len() > 1 && remaining > 1
+    for j in 1..keys.len() {
+        if std.bytes.cmp(keys[j - 1], keys[j]) is .Greater { prefetch = false; break }
+    }
     let w = window()
     let b = std.bytes.Bytes.new()
     let bytes: u64 = 0
@@ -74,7 +80,7 @@ priv fn get_many_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: Page
         let start = "{\"branch\":${std.json.encode(name)},\"commit\":${db.view.state.gen},\"key\":"
         for key in keys {
             if remaining == 0 { break }
-            let cell = read_cell(fd, db.view, key, mut pc, mut w)?
+            let cell = read_cell_mode(fd, db.view, key, prefetch, mut pc, mut w)?
             let before = b.len()
             b.push_str(start)
             b.push_str(std.json.encode(key))

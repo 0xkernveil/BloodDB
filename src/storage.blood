@@ -47,7 +47,10 @@ priv fn read_value(fd: std.os.Fd, mut w: Window, at: u64, end: u64, prefetch: bo
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if at < FILE_HEADER || at >= end { fail err("ERR_CORRUPT") }
     let remaining = end - at
-    ensure(fd, mut w, at, std.num.min(RECORD_HEADER, remaining), remaining, prefetch)?
+    // A Format 2 point lookup often fits in a single short read. Oversized
+    // frames still request their checked length after header validation.
+    let probe = if typed && !prefetch { 1024u64 } else { RECORD_HEADER }
+    ensure(fd, mut w, at, std.num.min(probe, remaining), remaining, prefetch)?
     let bytes = w.bytes.view_of()[at - w.start..w.bytes.len()]
     let h = if typed { frame_header(bytes, remaining, true)? } else { decode_header(bytes, remaining)? }
     ensure(fd, mut w, at, h.size, remaining, prefetch)?

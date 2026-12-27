@@ -55,3 +55,32 @@ test "get-many validates the full selection before emitting rows" {
         assert std.sys.Stdio.Capture.stdout_text()?.is_empty()
     }
 }
+
+test "typed cold probes read small rows once and verify length and tag across the cutoff" {
+    provide { std.sys.MemFs, Counting } {
+        let fd = create_new("/probe")?
+        defer std.sys.Fs.close(move fd)?
+        for n in [1023u64, 1024u64, 1025u64, 16000u64] {
+            let frame = std.bytes.Bytes.new()
+            let data = std.bytes.Bytes.new()
+            data.resize(n - RECORD_HEADER - 5, 'x')
+            encode_value(mut frame, 1, 0, "k", 3, data, true)
+            assert frame.len() == n
+            write_full(fd, START, frame)?
+            let link = record_link(frame, decode_record(frame, 0)?, START)
+            let w = window()
+            Cut.reset(0)
+            let row = provide { FaultFs } {
+                read_link(fd, mut w, link, START + n, "k", 1, false)?
+            }
+            assert payload(w, row).eq(data)
+            assert Cut.count() == (if n <= 1024 { 1u64 } else { 2u64 })
+            let too_long = try { let _ = read_link(fd, mut w, link, START + n - 1, "k", 1, false)?; false }
+                catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            let bad = Link { at: START, tag: link.tag ^ 1 }
+            let damaged = try { let _ = read_link(fd, mut w, bad, START + n, "k", 1, false)?; false }
+                catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            assert too_long && damaged
+        }
+    }
+}

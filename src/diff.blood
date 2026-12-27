@@ -6,9 +6,14 @@ priv struct Cell { row: Option<Row> = .None }
 
 priv fn read_cell(fd: std.os.Fd, v: View, key: str, mut cache: PageCache, mut w: Window)
     -> Cell needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    read_cell_mode(fd, v, key, true, mut cache, mut w)?
+}
+
+priv fn read_cell_mode(fd: std.os.Fd, v: View, key: str, prefetch: bool, mut cache: PageCache, mut w: Window)
+    -> Cell needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let point = find_link(fd, v, key, mut cache)?
     if point.at == 0 { return Cell {} }
-    let row = read_link(fd, mut w, point, v.point.at, key, v.state.latest, true)?
+    let row = read_link(fd, mut w, point, v.point.at, key, v.state.latest, prefetch)?
     if row.h.deleted { return Cell {} }
     Cell { row: .Some(move row) }
 }
