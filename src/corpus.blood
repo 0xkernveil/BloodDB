@@ -106,13 +106,13 @@ priv fn collect_vector(mut c: Corpus, plan: RankPlan, row: Row, w: Window) fails
     else { stored_vector(row, w)? }
 }
 
-priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut plan: RankPlan)
+priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut plan: RankPlan, mut pc: PageCache)
     -> Corpus needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let hybrid = !plan.hybrids.is_empty()
     if hybrid && !db.memory { fail err("ERR_MEMORY_DISABLED") }
     let c = Corpus { df: plan.terms.counts.clone() }
     for _ in plan.hybrids { c.scores.push([]) }
-    let entries = tree_entries(fd, db.view, prefix)?
+    let entries = entries_cached(fd, db.view, prefix, mut pc)?
     if db.memory {
         // The global scan already includes reserved rows. For a scoped
         // search use two disjoint key ranges and one physical ordering.
@@ -122,7 +122,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
                 (keep_vectors || !std.text.starts_with(e.key, VECTOR_PREFIX))
         })
         if hybrid && !prefix.is_empty() {
-            let more = tree_entries(fd, db.view, "$VECTOR_PREFIX$prefix")?
+            let more = entries_cached(fd, db.view, "$VECTOR_PREFIX$prefix", mut pc)?
             entries.append_move(move more)
         }
     }

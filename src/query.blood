@@ -13,7 +13,7 @@ priv fn historical_row(fd: std.os.Fd, mut w: Window, at: u64, upper: u64, key: s
     row
 }
 
-priv fn resolve2(fd: std.os.Fd, db: Database, mut cache: Window, mut w: Window, id: str, rev: Option<u64>)
+priv fn resolve2(fd: std.os.Fd, db: Database, mut cache: PageCache, mut w: Window, id: str, rev: Option<u64>)
     -> Row needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if db.poisoned { fail err("ERR_IO") }
     check_id(id)?
@@ -41,7 +41,7 @@ priv fn visible_row(fd: std.os.Fd, db: Database, mut w: Window, link: Link, id: 
     .Some(move row)
 }
 
-priv fn query_one(fd: std.os.Fd, db: Database, mut cache: Window, id: str, rev: Option<u64>, raw: bool, line: bool)
+priv fn query_one(fd: std.os.Fd, db: Database, mut cache: PageCache, id: str, rev: Option<u64>, raw: bool, line: bool)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let w = window()
     let row = resolve2(fd, db, mut cache, mut w, id, rev)?
@@ -52,11 +52,11 @@ priv fn query_one(fd: std.os.Fd, db: Database, mut cache: Window, id: str, rev: 
     std.sys.Stdio.write_out(b)?
 }
 
-priv fn revisions(fd: std.os.Fd, db: Database, id: str) -> Vec<Link>
+priv fn revisions(fd: std.os.Fd, db: Database, id: str, mut pc: PageCache) -> Vec<Link>
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     check_id(id)?
     let w = window()
-    let link = find_link(fd, db.view, id, mut w)?
+    let link = find_link(fd, db.view, id, mut pc)?
     if link.at == 0 { fail err("ERR_NOT_FOUND") }
     let result: Vec<Link> = []
     let row = read_link(fd, mut w, link, db.view.point.at, id, db.view.state.latest, false)?
@@ -71,9 +71,9 @@ priv fn revisions(fd: std.os.Fd, db: Database, id: str) -> Vec<Link>
     result
 }
 
-priv fn query_history(fd: std.os.Fd, db: Database, id: str, single_line: bool)
+priv fn query_history(fd: std.os.Fd, db: Database, id: str, single_line: bool, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
-    let rows = revisions(fd, db, id)?
+    let rows = revisions(fd, db, id, mut pc)?
     let w = window()
     let b = std.bytes.Bytes.new()
     b.push_str("{\"id\":${std.json.encode(id)},\"revisions\":[")
@@ -96,7 +96,7 @@ priv fn emit_entry(mut b: std.bytes.Bytes, w: Window, row: Row, all: bool)
     flush_chunk(mut b)?
 }
 
-priv fn export2(fd: std.os.Fd, db: Database, all: bool, starts: str, keys_only: bool)
+priv fn export2(fd: std.os.Fd, db: Database, all: bool, starts: str, keys_only: bool, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let w = window()
     let b = std.bytes.Bytes.with_capacity(65536)
@@ -120,7 +120,7 @@ priv fn export2(fd: std.os.Fd, db: Database, all: bool, starts: str, keys_only: 
             if at != s.limit { fail err("ERR_CORRUPT") }
         }
     } else {
-        let entries = tree_entries(fd, db.view, starts)?
+        let entries = entries_cached(fd, db.view, starts, mut pc)?
         for e in entries {
             let row = read_link(fd, mut w, e.link, db.view.point.at, e.key, db.view.state.latest, true)?
             if !keys_only { emit_entry(mut b, w, row, false)? }
@@ -133,14 +133,14 @@ priv fn export2(fd: std.os.Fd, db: Database, all: bool, starts: str, keys_only: 
     if !b.is_empty() { std.sys.Stdio.write_out(b)? }
 }
 
-priv fn find_field(fd: std.os.Fd, db: Database, field: str, query: str)
+priv fn find_field(fd: std.os.Fd, db: Database, field: str, query: str, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if field.is_empty() || field != db.view.state.field { fail err("ERR_NO_INDEX") }
     let p = std.json.Pull.with_surrogates(query, .Reject)
     let token = scalar_token(mut p) catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG"), _ => ? }
     if !p.at_end() || token.is_empty() { fail err("ERR_INVALID_ARG") }
     let starts = scalar_prefix(token)
-    let entries = tree_scan(fd, db.view.state.scalar, db.view.point.at, starts)?
+    let entries = scan_tree_cached(fd, db.view.state.scalar, db.view.point.at, starts, mut pc)?
     let w = window()
     let b = std.bytes.Bytes.new()
     for e in entries {

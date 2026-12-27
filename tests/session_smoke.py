@@ -100,6 +100,46 @@ def smoke(path):
         assert result["latest_rev"] == 2
         assert json.loads(db.get("k")) == {"n": 2}
 
+    indexed = path.with_name("page-cache.bdb")
+    with Session(indexed, buffered=True) as db:
+        db.result("init")
+        db.batch([dict(op="put", id=f"k/{i:04d}", doc={"n": i}) for i in range(1024)], capacity=131072)
+        db.result("snapshot", "create", "base")
+        db.result("branch", "create", "peer")
+        assert json.loads(db.get("k/0001")) == {"n": 1}
+        peer = Database(indexed, buffered=True)
+        peer.put("k/0001", {"n": 77}, "--branch", "peer")
+        rows = db.get_many(["k/0001"], branches=["peer", "main"])
+        assert [x["doc"]["n"] for x in rows] == [77, 1]
+        db.put("k/0001", {"n": 99})
+        assert json.loads(db.get("k/0001", "--snapshot", "base")) == {"n": 1}
+        assert json.loads(db.get("k/0001")) == {"n": 99}
+        # In-place corruption preserves the publication slots, UUID, file
+        # identity and size. An independently changed mtime must invalidate.
+        assert json.loads(db.get("k/0002")) == {"n": 2}
+        data = indexed.read_bytes()
+        first_page = data.index(b"PAG2")
+        at = first_page + 30
+        stamp = indexed.stat().st_mtime_ns
+        with indexed.open("r+b") as f:
+            f.seek(at)
+            f.write(bytes([data[at] ^ 1]))
+        os.utime(indexed, ns=(stamp, stamp + 2_000_000_000))
+        try:
+            db.get("k/0002")
+        except BloodDBError as exc:
+            assert exc.code == "ERR_CORRUPT"
+        else:
+            raise AssertionError("cache hid modified leaf")
+        indexed.write_bytes(data)
+        assert json.loads(db.get("k/0002")) == {"n": 2}
+        # A replacement with a new UUID can reuse physical offsets.
+        dest = path.with_name("page-cache-new.bdb")
+        peer.result("compact", "--output", dest)
+        os.replace(dest, indexed)
+        assert json.loads(db.get("k/0001", "--branch", "peer")) == {"n": 77}
+        assert db.result("verify")["ok"]
+
     leftover = path.with_name("stdin.bdb")
     with Session(leftover, buffered=True) as db:
         db.result("init")

@@ -108,7 +108,7 @@ priv fn copy_cell(fd: std.os.Fd, db: Database, mut tx: Tx, key: str, c: Cell, w:
     else { let _ = stage(fd, db, mut tx, key, 2, "")? }
 }
 
-priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
+priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let opts = merge_options(a, db.seed)?
     let name = std.text.strip_prefix(db.selected, "b/") ?? db.current.active.clone()
@@ -129,9 +129,6 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
     let tx = if partial { edit_tx(db)? } else {
         begin_tx(db, Operation { op: MERGE, name: opts.source.clone(), source: db.selected.clone() })?
     }
-    let ca = window()
-    let cb = window()
-    let cc = window()
     let x = window()
     let y = window()
     let z = window()
@@ -140,10 +137,10 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
     let resolved: u64 = 0
     for key in keys {
         if partial && selected_key(opts, key, db.memory)? != (opts.filter == "--only") { continue }
-        let old = read_cell(fd, base, key, mut ca, mut x)?
-        let theirs = read_cell(fd, other, key, mut cc, mut z)?
+        let old = read_cell(fd, base, key, mut pc, mut x)?
+        let theirs = read_cell(fd, other, key, mut pc, mut z)?
         if equal_cell(old, x, theirs, z) { continue }
-        let ours = read_cell(fd, db.view, key, mut cb, mut y)?
+        let ours = read_cell(fd, db.view, key, mut pc, mut y)?
         if equal_cell(ours, y, theirs, z) { continue }
         if equal_cell(ours, y, old, x) {
             copy_cell(fd, db, mut tx, key, theirs, z)?

@@ -45,7 +45,7 @@ priv fn scalar_index(fd: std.os.Fd, db: Database, tx: Tx, field: str, mut run: P
     -> Link needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let delta: std.SecureMap<str, Link> = std.SecureMap.with_key(db.seed)
     let w = window()
-    let cache = window()
+    let cache = PageCache {}
     if tx.cmd.op == DECLARE {
         let entries = tree_entries(fd, db.view, "")?
         for e in entries {

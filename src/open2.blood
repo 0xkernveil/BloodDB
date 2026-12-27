@@ -202,7 +202,7 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
     db
 }
 
-priv fn find_link(fd: std.os.Fd, v: View, key: str, mut cache: Window) -> Link
+priv fn find_link(fd: std.os.Fd, v: View, key: str, mut cache: PageCache) -> Link
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if v.delta.get_cloned_str(key) is .Some(link) { return link }
     tree_get(fd, v.state.root, v.point.at, key, mut cache)?
@@ -210,7 +210,13 @@ priv fn find_link(fd: std.os.Fd, v: View, key: str, mut cache: Window) -> Link
 
 priv fn tree_entries(fd: std.os.Fd, v: View, starts: str) -> Vec<Entry>
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let rows = tree_scan(fd, v.state.root, v.point.at, starts)?
+    let cache = PageCache {}
+    entries_cached(fd, v, starts, mut cache)?
+}
+
+priv fn entries_cached(fd: std.os.Fd, v: View, starts: str, mut cache: PageCache) -> Vec<Entry>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let rows = scan_tree_cached(fd, v.state.root, v.point.at, starts, mut cache)?
     if v.delta.len() == 0 { return rows }
     let pending = sorted_delta(v.delta, starts)
     overlay(rows, pending)
@@ -232,11 +238,11 @@ priv fn is_scoped_name(key: str) -> bool {
 
 /// The catalog may omit the active branch and lag the last scoped edit.
 /// Apply the same prefix to both implicit heads before merging in byte order.
-priv fn branch_refs(fd: std.os.Fd, db: Database, prefix: str, max: u64) -> Vec<Entry>
+priv fn branch_refs(fd: std.os.Fd, db: Database, prefix: str, max: u64, mut cache: PageCache) -> Vec<Entry>
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let starts = "b/$prefix"
     let stored: Vec<Entry> = []
-    scan_pages(fd, db.current.refs, db.slot.end, MAX_DEPTH, starts, max, mut stored)?
+    scan_pages(fd, db.current.refs, db.slot.end, MAX_DEPTH, starts, max, mut stored, mut cache)?
     let active: std.SecureMap<str, Link> = std.SecureMap.with_key(db.seed)
     active.insert("b/${db.current.active}", ref_value(active_point(db)))
     if !db.alternate.is_empty() { active.insert(db.alternate.clone(), last_point(db)) }
@@ -259,11 +265,11 @@ priv fn select_branch(fd: std.os.Fd, mut db: Database, source: str)
 
 priv fn lookup_ref(fd: std.os.Fd, db: Database, key: str) -> Link
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let w = window()
+    let w = PageCache {}
     lookup_ref_cached(fd, db, key, mut w)?
 }
 
-priv fn lookup_ref_cached(fd: std.os.Fd, db: Database, key: str, mut w: Window) -> Link
+priv fn lookup_ref_cached(fd: std.os.Fd, db: Database, key: str, mut w: PageCache) -> Link
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if key == "b/${db.current.active}" { return active_point(db) }
     if !db.alternate.is_empty() && key == db.alternate { return last_point(db) }

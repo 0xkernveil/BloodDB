@@ -47,7 +47,8 @@ test "v2 reopen tail, checkpoint, snapshot, fork and scalar index" {
         test_change(fd, mut branch, "a", 3, "new")?
         assert branch.current.latest == count + 5
         let w = window()
-        let link = find_link(fd, branch.view, "a", mut w)?
+        let cache = PageCache {}
+        let link = find_link(fd, branch.view, "a", mut cache)?
         let row = read_link(fd, mut w, link, branch.slot.end, "a", count + 5, false)?
         assert row.h.rev == count + 5
         assert payload(w, row).eq("new")

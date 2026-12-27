@@ -78,7 +78,8 @@ test "one physical corpus pass per view regardless of query count" {
             let plan = rank_plan(db.seed)
             for i in 0..n { plan_query(mut plan, "token$i", vector_input("[1,0]")?)? }
             Cut.reset(0)
-            let c = provide { FaultFs } { read_corpus(fd, db, db.current.latest, "d/", mut plan)? }
+            let pc = PageCache {}
+            let c = provide { FaultFs } { read_corpus(fd, db, db.current.latest, "d/", mut plan, mut pc)? }
             assert c.n == 600 && c.vector_ids.len() == 1 && c.scores.len() == 1
             if n == 1 { expected = Cut.count(); assert expected > 0 }
             else { assert Cut.count() == expected }

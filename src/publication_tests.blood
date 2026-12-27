@@ -48,7 +48,7 @@ priv fn check_cut(fd: std.os.Fd, old: Slot, cut: u64) needs { std.sys.Fs }
     let v = load_view(fd, saved, reopened.slot.end, test_seed())?
     assert v.state.latest == 1
     assert tree_entries(fd, v, "")?.len() == 1
-    let cache = window()
+    let cache = PageCache {}
     let w = window()
     if reopened.slot.gen == old.gen {
         assert cut != 0

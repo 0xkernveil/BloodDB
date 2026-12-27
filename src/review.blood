@@ -47,7 +47,7 @@ priv fn protected_key(key: str, memory: bool, prefixes: Vec<str>) -> bool fails 
     false
 }
 
-priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str])
+priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if a.len < 3 || !valid_name(a[2]) { fail err("ERR_INVALID_ARG") }
     let source = a[2]
@@ -74,17 +74,14 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str])
     let protected: Vec<str> = []
     let stale: Vec<str> = []
     let conflicts = ""
-    let ca = window()
-    let cb = window()
-    let cc = window()
     let x = window()
     let y = window()
     let z = window()
     for key in keys {
-        let old = read_cell(fd, base, key, mut ca, mut x)?
-        let theirs = read_cell(fd, other, key, mut cc, mut z)?
+        let old = read_cell(fd, base, key, mut pc, mut x)?
+        let theirs = read_cell(fd, other, key, mut pc, mut z)?
         if equal_cell(old, x, theirs, z) { continue }
-        let ours = read_cell(fd, db.view, key, mut cb, mut y)?
+        let ours = read_cell(fd, db.view, key, mut pc, mut y)?
         if equal_cell(ours, y, theirs, z) { continue }
         record_change(mut changes, key, db.memory, old.row.is_some(), theirs.row.is_none())
         if protected_key(key, db.memory, prefixes)? { protected.push(key.clone()) }
@@ -106,9 +103,9 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str])
         if db.memory && theirs.row.is_some() && !std.text.starts_with(key, VECTOR_PREFIX) &&
             !std.text.starts_with(key, EDGE_PREFIX) && key.len() + VECTOR_PREFIX.len() <= MAX_ID {
             let vector = "$VECTOR_PREFIX$key"
-            let prior = find_link(fd, base, vector, mut ca)?
-            let next = find_link(fd, other, vector, mut cc)?
-            if same_link(prior, next) && read_cell(fd, db.view, vector, mut cb, mut y)?.row.is_some() {
+            let prior = find_link(fd, base, vector, mut pc)?
+            let next = find_link(fd, other, vector, mut pc)?
+            if same_link(prior, next) && read_cell(fd, db.view, vector, mut pc, mut y)?.row.is_some() {
                 stale.push(key.clone())
             }
         }

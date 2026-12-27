@@ -44,13 +44,13 @@ priv fn stored_score(row: Row, w: Window, query: [u8], bb: f64) -> Option<f64> f
     .Some(score)
 }
 
-priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str)
+priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     check_vector(query)?
     if limit == 0 || limit > MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
     let bb = query_energy(query)
     let view = db.view
-    let entries = tree_entries(fd, view, "$VECTOR_PREFIX$prefix")?
+    let entries = entries_cached(fd, view, "$VECTOR_PREFIX$prefix", mut pc)?
     // Scan in physical order. Interleaved updates would otherwise cause a
     // fresh 256 KiB read per key. Hold just offsets, keys and a bounded heap.
     let order = physical_order(entries)
@@ -84,11 +84,10 @@ priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: st
     out(result)?
 }
 
-priv fn vector_get(fd: std.os.Fd, db: Database, id: str, rev: Option<u64>, raw: bool)
+priv fn vector_get(fd: std.os.Fd, db: Database, id: str, rev: Option<u64>, raw: bool, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
-    let cache = window()
     let w = window()
-    let row = resolve2(fd, db, mut cache, mut w, vector_key(id)?, rev)?
+    let row = resolve2(fd, db, mut pc, mut w, vector_key(id)?, rev)?
     stored_vector(row, w)?
     let data = payload(w, row)
     if raw { std.sys.Stdio.write_out(data)?; return }
@@ -97,7 +96,7 @@ priv fn vector_get(fd: std.os.Fd, db: Database, id: str, rev: Option<u64>, raw: 
     out("{\"id\":${std.json.encode(id)},\"rev\":${row.h.rev},\"dimensions\":${values.len()},\"vector\":${std.json.encode(values)}}")?
 }
 
-priv fn list_edges(fd: std.os.Fd, db: Database, id: str, relation: str, incoming: bool)
+priv fn list_edges(fd: std.os.Fd, db: Database, id: str, relation: str, incoming: bool, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     check_id(id)?
     let prefix = EDGE_PREFIX
@@ -105,7 +104,7 @@ priv fn list_edges(fd: std.os.Fd, db: Database, id: str, relation: str, incoming
         prefix.push("${escape_segment(id)}/")
         if !relation.is_empty() { prefix.push("${escape_segment(relation)}/") }
     }
-    let entries = tree_entries(fd, db.view, prefix)?
+    let entries = entries_cached(fd, db.view, prefix, mut pc)?
     let w = window()
     for e in entries {
         let edge = parse_edge(e.key) catch { Error { .. } => fail err("ERR_CORRUPT") }

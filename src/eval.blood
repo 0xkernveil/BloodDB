@@ -60,9 +60,9 @@ priv fn parse_query(raw: [u8], seed: std.crypto.SipKey, k: u64) -> EvalQuery fai
 @derive(Copy)
 priv struct Metrics { recall: f64 = 0.0, mrr: f64 = 0.0, ndcg: f64 = 0.0 }
 
-priv fn measure_suite(fd: std.os.Fd, db: Database, rev: u64, prefix: str, mut plan: RankPlan, queries: [EvalQuery])
+priv fn measure_suite(fd: std.os.Fd, db: Database, rev: u64, prefix: str, mut plan: RankPlan, queries: [EvalQuery], mut pc: PageCache)
     -> Vec<Metrics> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let corpus = read_corpus(fd, db, rev, prefix, mut plan)?
+    let corpus = read_corpus(fd, db, rev, prefix, mut plan, mut pc)?
     let metrics: Vec<Metrics> = Vec.with_capacity(queries.len)
     for i in 0..queries.len {
         let hits = score_query(corpus, mut plan, i, db.seed)
@@ -124,7 +124,7 @@ priv fn comparison(a: Metrics, b: Metrics) -> str {
     "\"from\":${metrics_json(a)},\"to\":${metrics_json(b)},\"delta_recall\":${b.recall - a.recall},\"delta_mrr\":${b.mrr - a.mrr},\"delta_ndcg\":${b.ndcg - a.ndcg}"
 }
 
-priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, mut right: SearchView, views: str)
+priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, mut right: SearchView, views: str, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let buf = read_suite(o)?
     let raw = buf.view_of()
@@ -150,12 +150,12 @@ priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, 
     }
     let n = ids.len()
     if n == 0 { fail err("ERR_INVALID_ARG") }
-    let total_a = measure_suite(fd, db, rev, o.prefix, mut plan, queries)?
+    let total_a = measure_suite(fd, db, rev, o.prefix, mut plan, queries, mut pc)?
     let total_b = if rev == right.rev && same_link(db.view.point, right.view.point) {
         total_a.clone()
     } else {
         std.mem.swap(mut db.view, mut right.view)
-        let metrics = measure_suite(fd, db, right.rev, o.prefix, mut plan, queries)?
+        let metrics = measure_suite(fd, db, right.rev, o.prefix, mut plan, queries, mut pc)?
         std.mem.swap(mut db.view, mut right.view)
         metrics
     }

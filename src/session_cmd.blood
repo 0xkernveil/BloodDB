@@ -9,6 +9,8 @@ priv struct SessionCache {
     file: Option<std.sys.FileId> = .None
     size: u64 = 0
     uuid: std.bytes.Bytes
+    metadata: Option<std.sys.Stat> = .None
+    pages: PageCache = PageCache {}
     store: Database
     idx: Index
 }
@@ -208,9 +210,12 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
             recover2(fd, size, seed, true, db, backup, false)?
             return
         }
-        let hit = same_file(held, cache.file) && reuse_v2(fd, size, cache)?
+        // Even an external, same-size rewrite can change page contents while
+        // preserving the publication slots. Invalidate on mtime or ctime.
+        let hit = same_file(held, cache.file) && cache.metadata == .Some(metadata) && reuse_v2(fd, size, cache)?
         if !hit {
             cache.store = open2(fd, size, seed, durable, false)?
+            cache.pages = PageCache { file_tag: cache.store.slot.file_tag, capacity: if cache.keep { SESSION_PAGES } else { 8 } }
             cache.format = 2
             cache.file = held
             cache.size = size
@@ -222,9 +227,12 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
             drop_cache(mut cache, durable)
             return
         }
-        execute2(fd, mut cache.store, a)?
+        execute2(fd, mut cache.store, a, mut cache.pages)?
         if cache.keep {
-            try { reset_active(fd, mut cache.store)? } catch {
+            try {
+                reset_active(fd, mut cache.store)?
+                cache.metadata = .Some(if command_write(a) { std.sys.Fs.stat_fd(fd)? } else { metadata })
+            } catch {
                 Error { .. } | std.sys.IoError { .. } => drop_cache(mut cache, durable)
             }
         }

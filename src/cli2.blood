@@ -3,8 +3,9 @@ namespace blooddb
 priv fn show_refs(fd: std.os.Fd, db: Database, snapshots: bool)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let starts = if snapshots { "s/" } else { "b/" }
+    let cache = PageCache {}
     let rows = if snapshots { tree_scan(fd, db.current.refs, db.slot.end, starts)? }
-        else { branch_refs(fd, db, "", std.u64.MAX)? }
+        else { branch_refs(fd, db, "", std.u64.MAX, mut cache)? }
     let label = if snapshots { "snapshots" } else { "branches" }
     let output = "{\"$label\":["
     for i in 0..rows.len() {
@@ -67,7 +68,7 @@ priv fn put_command(fd: std.os.Fd, mut db: Database, a: [str])
     report_put(args[2], n)?
 }
 
-priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str])
+priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let op = a[0]
     let by_id = op == "get" || op == "history"
@@ -99,39 +100,37 @@ priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str])
         i += 2
     }
     if !selector.is_empty() { select_read_view(fd, mut db, selector, argument)? }
-    let cache = window()
-    if op == "get" { query_one(fd, db, mut cache, a[2], rev, raw, false)? }
-    else if op == "history" { query_history(fd, db, a[2], false)? }
-    else if op == "scan" || jsonl { export2(fd, db, all, starts ?? "", keys_only)? }
+    if op == "get" { query_one(fd, db, mut pc, a[2], rev, raw, false)? }
+    else if op == "history" { query_history(fd, db, a[2], false, mut pc)? }
+    else if op == "scan" || jsonl { export2(fd, db, all, starts ?? "", keys_only, mut pc)? }
     else { fail err("ERR_INVALID_ARG") }
 }
 
-priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
+priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     match a[0] {
-        "get-many" => get_many_command(fd, mut db, a)?
-        "review" => review_command(fd, mut db, a)?
-        "search-diff" | "bisect" | "eval" => analysis_command(fd, mut db, a)?
-        "search" => search_command(fd, mut db, a)?
-        "vector" | "edge" => memory_command(fd, mut db, a)?
-        "merge" => merge_command(fd, mut db, a)?
+        "get-many" => get_many_command(fd, mut db, a, mut pc)?
+        "review" => review_command(fd, mut db, a, mut pc)?
+        "search-diff" | "bisect" | "eval" => analysis_command(fd, mut db, a, mut pc)?
+        "search" => search_command(fd, mut db, a, mut pc)?
+        "vector" | "edge" => memory_command(fd, mut db, a, mut pc)?
+        "merge" => merge_command(fd, mut db, a, mut pc)?
         "log" => log_history(fd, db, a)?
-        "diff" => diff_views(fd, db, a)?
+        "diff" => diff_views(fd, db, a, mut pc)?
         "put" => put_command(fd, mut db, a)?
-        "get" | "history" | "export" | "scan" => read_command(fd, mut db, a)?
+        "get" | "history" | "export" | "scan" => read_command(fd, mut db, a, mut pc)?
         "delete" | "restore" => {
             check_args(a)?
             let rev: Option<u64> = if a.len == 5 { .Some(parse_rev(a[4])?) } else { .None }
             let r = Request { op: a[0].clone(), id: a[2].clone(), rev, data: std.bytes.Bytes.new() }
-            let cache = window()
-            run_request(fd, mut db, mut cache, r, false)?
+            run_request(fd, mut db, mut pc, r, false)?
         }
         "batch" if a.len == 2 || (a.len == 3 && a[2] == "--atomic") => batch2(fd, mut db, a.len == 3)?
         "import" => { check_args(a)?; import2(fd, mut db, a[2], a[4])? }
         "snapshot" | "branch" | "index" | "use" => command_ref(fd, mut db, a)?
         "find" if (a.len == 6 || a.len == 8) && a[2] == "--field" && a[4] == "--eq" => {
             if a.len == 8 { select_read_view(fd, mut db, a[6], a[7])? }
-            find_field(fd, db, a[3], a[5])?
+            find_field(fd, db, a[3], a[5], mut pc)?
         }
         "status" if a.len == 2 => {
             let v = db.view.state
@@ -141,7 +140,7 @@ priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str])
     }
 }
 
-priv fn execute2(fd: std.os.Fd, mut db: Database, a: [str])
+priv fn execute2(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let first: u64 = match a[0] {
         "vector" if a.len >= 3 && (a[2] == "put" || a[2] == "delete") => 4
@@ -151,7 +150,7 @@ priv fn execute2(fd: std.os.Fd, mut db: Database, a: [str])
         "restore" | "import" => 5
         _ => a.len
     }
-    if a.len <= first { dispatch2(fd, mut db, a)?; return }
+    if a.len <= first { dispatch2(fd, mut db, a, mut pc)?; return }
     let expected: Option<u64> = .None
     let named = false
     let args: Vec<str> = []
@@ -180,7 +179,7 @@ priv fn execute2(fd: std.os.Fd, mut db: Database, a: [str])
     if expected is .Some(gen) && gen != db.view.state.gen {
         fail Error { code: "ERR_HEAD_CHANGED", details: ",\"actual\":${db.view.state.gen}" }
     }
-    dispatch2(fd, mut db, args)?
+    dispatch2(fd, mut db, args, mut pc)?
 }
 
 priv fn select_read_view(fd: std.os.Fd, mut db: Database, flag: str, name: str)

@@ -25,7 +25,7 @@ priv fn culprit_changes(fd: std.os.Fd, db: Database, point: Link) -> str
     "{\"documents\":{$docs},\"vectors\":{$vectors},\"edges\":{$edges}}"
 }
 
-priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vector: [u8])
+priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vector: [u8], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let branch = if o.branch.is_empty() { db.current.active.clone() } else { o.branch.clone() }
     select_read_view(fd, mut db, "--branch", branch)?
@@ -68,7 +68,7 @@ priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vecto
         // declaration or zero-write merge leaves the visible corpus intact.
         let rank = previous
         if i == 0 || db.view.state.count != 0 {
-            let hits = run_plan(fd, db, current, o.prefix, mut plan)?
+            let hits = run_plan(fd, db, current, o.prefix, mut plan, mut pc)?
             rank = find_rank(hits, o.k, o.expect)
         }
         if i == 0 { first = current }
