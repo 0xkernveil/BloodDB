@@ -30,7 +30,7 @@ QUERIES = 32
 HISTORY = 4096
 CAPACITY = 2 * 1024 * 1024
 SUPPLEMENT = ("eval_dense_32", "eval_dense_lexical_32", "eval_refreshed_32", "hybrid_bisect",
-              "session_get_many_dense", "session_get_many_random", "session_history_64", "mcp_hybrid_4", "vector_mixed_dimensions")
+              "session_get_many_dense", "session_get_many_random", "session_history_64", "mcp_hybrid_4", "vector_mixed_dimensions", "bisect_pending_192")
 
 
 def canonical(obj):
@@ -228,6 +228,27 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
             assert before == sha(path)
 
 
+def pending_bisect(tmp, report, args, sdk, lib):
+    """Stress a single pending chain, with eleven known rank transitions."""
+    path = tmp / "pending.bdb"
+    edits = [(f"d/{i % 16}", {"body": "keyword here" if (i // 16) % 2 == 0 else "drop", "n": i})
+             for i in range(192)]
+    options = dict(text="keyword", expect="d/0", top=3, max_steps=len(edits))
+    report["inputs"]["pending"] = digest(canonical([edits, options]))
+    with sdk.Session(path, library=lib, buffered=True) as db:
+        db.result("init", "--memory")
+        for key_name, doc in edits:
+            db.put(key_name, doc)
+        assert db.result("verify")["latest_rev"] == len(edits)
+        before = sha(path)
+        result = db.bisect(**options)
+        assert result["steps"] == len(edits) and result["culprit_rev"] == 177
+        assert [(t["from_rev"], t["to_rev"], t["type"]) for t in result["transitions"]] == [
+            (i, i + 1, "regressed" if i % 32 else "recovered") for i in range(16, 192, 16)]
+        measure(report, "bisect_pending_192", args.rounds, lambda: db.bisect(**options))
+        assert before == sha(path)
+
+
 def context_case(tmp, report, args, sdk, lib):
     """Compare equivalent answers at an immutable snapshot, with explicit dispatch counts."""
     path = tmp / "graph.bdb"
@@ -351,7 +372,7 @@ def main():
     parser.add_argument("--controls", type=Path, help="Include memory.json, session.json and get-many.json from existing runners")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--only", nargs="+", help="Run selected metric names")
-    scope.add_argument("--supplement", action="store_true", help="Only dense, shuffled, hybrid and mixed-dimension controls")
+    scope.add_argument("--supplement", action="store_true", help="Only dense, shuffled, hybrid, mixed-dimension and pending-history controls")
     scope.add_argument("--context", choices=("composed", "native"), help="Pinned graph workflow only")
     args = parser.parse_args()
     if args.supplement:
@@ -374,8 +395,10 @@ def main():
         if args.context:
             context_case(Path(folder), report, args, sdk, lib)
         else:
-            if not args.only or any(not name.startswith("history_") for name in args.only):
+            if not args.only or any(not name.startswith("history_") and name != "bisect_pending_192" for name in args.only):
                 retrieval(Path(folder), report, args, sdk, mcp, lib)
+            if args.only and "bisect_pending_192" in args.only:
+                pending_bisect(Path(folder), report, args, sdk, lib)
             if not args.only or any(name.startswith("history_") for name in args.only):
                 history(Path(folder), report, args, sdk, lib)
     if args.only and set(args.only) != set(report["metrics"]):
