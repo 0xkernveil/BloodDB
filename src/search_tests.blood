@@ -114,3 +114,29 @@ test "context ranks and follows versioned edges under one shared file lock" {
         assert output.contains("\"from\":\"b\",\"relation\":\"ref\",\"to\":\"a\"")
     }
 }
+
+test "full-view score reuse skips unchanged payloads and releases the final memo" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/memo", [0u8; 16], false, true)?
+        let fd = std.sys.Fs.open("/memo", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        let tx = edit_tx(db)?
+        let _ = stage(fd, db, mut tx, "@vector/a", 4, vector_input("[1,0]")?)?
+        let _ = stage(fd, db, mut tx, "a", 3, "target")?
+        commit_tx(fd, mut db, tx)?
+        let plan = rank_plan(db.seed)
+        plan_query(mut plan, "target", vector_input("[1,0]")?)?
+        let pc = PageCache {}
+        plan.remember = true
+        let first = read_corpus(fd, db, db.current.latest, "", mut plan, mut pc)?
+        assert plan.previous.len() == 1 && plan.previous_vectors.len() == 1
+        plan.remember = false
+        Cut.reset(0)
+        let second = provide { FaultFs } { read_corpus(fd, db, db.current.latest, "", mut plan, mut pc)? }
+        assert Cut.count() == 0
+        assert first.scores[0][0].score == second.scores[0][0].score
+        assert second.docs[0].matches[0].count == 1 && second.vector_ids[0] == "a"
+        assert plan.previous.is_empty() && plan.previous_vectors.is_empty()
+    }
+}

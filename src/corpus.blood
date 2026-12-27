@@ -20,6 +20,7 @@ priv struct RankPlan {
     remember: bool = false
     explain: bool = false
     previous: Vec<PreviousDoc> = []
+    previous_vectors: Vec<PreviousVector> = []
 }
 
 priv fn rank_plan(seed: std.crypto.SipKey) -> RankPlan {
@@ -62,10 +63,16 @@ priv struct Corpus {
     scores: Vec<Vec<VectorScore>> = []
 }
 
+priv const MAX_REUSED_ROWS: u64 = 8192
+
 // Only bisect visits full, increasing first-parent views under one lock.
 // Retain at most 8192 verified rows with up to 16 term counts each. A new
 // row offset, tag or key forces normal checksum and token validation.
 priv struct PreviousDoc { link: Link, doc: MatchDoc }
+
+// Bisect fixes the query for a chain of full views. Preserve validated
+// scores before metadata filtering, since a document can change independently.
+priv struct PreviousVector { link: Link, key: str, score: f64 }
 
 priv fn reuse_doc(mut c: Corpus, doc: MatchDoc, order: u64) {
     c.n += 1
@@ -150,20 +157,42 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
     let order = physical_order(entries)
     let prior: Vec<PreviousDoc> = []
     std.mem.swap(mut prior, mut plan.previous)
+    let saved: Vec<PreviousVector> = []
+    std.mem.swap(mut saved, mut plan.previous_vectors)
     let cursor: u64 = 0
+    let vector_cursor: u64 = 0
+    let remember_vectors = plan.remember && plan.hybrids.len() == 1
+    let n = std.num.min(entries.len(), MAX_REUSED_ROWS)
+    if plan.remember { plan.previous = Vec.with_capacity(n) }
+    if remember_vectors { plan.previous_vectors = Vec.with_capacity(n) }
+    if remember_vectors || !saved.is_empty() {
+        c.vector_ids = Vec.with_capacity(n)
+        c.scores[0] = Vec.with_capacity(n)
+    }
     for loc in order {
         let e = entries[loc.rank]
-        if plan.remember {
+        if cursor < prior.len() {
             while cursor < prior.len() && prior[cursor].link.at < e.link.at { cursor += 1 }
             if cursor < prior.len() && same_link(prior[cursor].link, e.link) && prior[cursor].doc.id == e.key {
                 if filtered && hybrid { eligible.insert(e.key.clone(), true) }
                 reuse_doc(mut c, prior[cursor].doc, loc.rank)
-                if plan.previous.len() < 8192 { plan.previous.push(prior[cursor].clone()) }
+                if plan.remember && plan.previous.len() < MAX_REUSED_ROWS { plan.previous.push(prior[cursor].clone()) }
+                continue
+            }
+        }
+        let is_vector = hybrid && std.text.starts_with(e.key, VECTOR_PREFIX)
+        if is_vector && vector_cursor < saved.len() {
+            if saved[saved.len() - 1].link.at < e.link.at { vector_cursor = saved.len() }
+            while vector_cursor < saved.len() && saved[vector_cursor].link.at < e.link.at { vector_cursor += 1 }
+            if vector_cursor < saved.len() && same_link(saved[vector_cursor].link, e.link) && saved[vector_cursor].key == e.key {
+                c.scores[0].push(VectorScore { id: c.vector_ids.len(), score: saved[vector_cursor].score })
+                c.vector_ids.push(std.text.strip_prefix(e.key, VECTOR_PREFIX) ?? "")
+                if remember_vectors && plan.previous_vectors.len() < MAX_REUSED_ROWS { plan.previous_vectors.push(saved[vector_cursor].clone()) }
                 continue
             }
         }
         let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, target, true)? else { continue }
-        if hybrid && std.text.starts_with(e.key, VECTOR_PREFIX) {
+        if is_vector {
             // A known rejection can skip all dot products, but must still
             // validate the stored vector. Unknown means the document could
             // appear later in the physical scan.
@@ -171,7 +200,16 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
                 stored_vector(row, w)?
                 continue
             }
-            collect_vector(mut c, plan, row, w)?
+            if remember_vectors {
+                let q = plan.hybrids[0]
+                if stored_score(row, w, q.vector, q.energy)? is .Some(score) {
+                    c.scores[0].push(VectorScore { id: c.vector_ids.len(), score })
+                    c.vector_ids.push(std.text.strip_prefix(e.key, VECTOR_PREFIX) ?? "")
+                    if plan.previous_vectors.len() < MAX_REUSED_ROWS {
+                        plan.previous_vectors.push(PreviousVector { link: e.link, key: e.key.clone(), score })
+                    }
+                }
+            } else { collect_vector(mut c, plan, row, w)? }
         } else if row.h.kind == 1 || row.h.kind == 3 {
             if filtered {
                 let allowed = row.h.kind == 1 && matches_json(payload(w, row), plan.filters)?
@@ -183,7 +221,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             if plan.explain && hybrid && c.docs.len() == before {
                 c.docs.push(MatchDoc { id: e.key.clone(), order: loc.rank, length: plan.terms.length, matches: [] })
             }
-            if plan.remember && plan.previous.len() < 8192 {
+            if plan.remember && plan.previous.len() < MAX_REUSED_ROWS {
                 if c.docs.len() == before {
                     let doc = MatchDoc { id: e.key.clone(), order: loc.rank, length: plan.terms.length, matches: [] }
                     plan.previous.push(PreviousDoc { link: e.link, doc: move doc })

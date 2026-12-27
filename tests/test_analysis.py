@@ -103,6 +103,28 @@ class Analysis(StoreCase):
                          [("regressed", 1, 2), ("recovered", 2, 3)])
         self.assertEqual(report["rank"], 1)
 
+    def test_bisect_rechecks_vector_links_and_metadata_independently(self):
+        self.atomic(dict(op="vector", id="a", vector=[1, 0]),
+                    dict(op="vector", id="b", vector=[0, 1]),
+                    dict(op="put", id="a", doc={"visible": True}),
+                    dict(op="put", id="b", doc={"visible": True}))
+        self.raw("put", "a", '{"visible":false}')
+        self.raw("put", "a", '{"visible":true}')
+        self.raw("vector", "put", "a", "[1]")
+        self.raw("vector", "put", "a", "[1,0]")
+        self.raw("vector", "delete", "a")
+        self.raw("vector", "put", "a", "[1,0]")
+        self.raw("vector", "put", "a", "[-1,0]")
+        query = ["--text", "absent", "--vector", "[1,0]", "--where", "visible=true"]
+        results = [self.result("search", *query, "--commit", str(i), "--limit", "1")["hits"][0]["id"]
+                   for i in range(1, 9)]
+        self.assertEqual(results, ["a", "b"] * 4)
+        report = self.result("bisect", *query, "--expect", "a", "--top", "1")
+        self.assertEqual([r["to_commit"] for r in report["transitions"]], list(range(2, 9)))
+        self.assertEqual([r["type"] for r in report["transitions"]], ["regressed", "recovered"] * 3 + ["regressed"])
+        self.assertEqual(report["culprit_commit"], 8)
+        self.assertEqual(report["culprit_changes"]["vectors"]["updated"], ["a"])
+
     def test_bisect_identifies_merge_before_same_revision_index(self):
         self.raw("put", "a", "hit", "--type", "text")
         self.raw("branch", "create", "test")
