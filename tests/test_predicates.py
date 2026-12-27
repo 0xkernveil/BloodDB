@@ -116,6 +116,28 @@ class FilteredMemory(StoreCase):
         self.fail_with("ERR_REV_OUT_OF_RANGE", "vector", "search", "[1,0]", "--rev", "999", rc=3)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_multi_vector_eval_before_and_after_document_filter_decisions(self):
+        # The snapshot stores every vector first. On the draft, rewrite
+        # vectors after the documents and remove one previously eligible ID.
+        self.raw("put", "p/b", json.dumps(self.doc("miss", 1)), "--branch", "exp")
+        vectors = {"p/no": [1, 0], "p/b": [0, 1], "p/a": [-1, 0], "p/wrong": [1]}
+        self.raw("batch", "--atomic", "--branch", "exp", data=lines(
+            dict(op="vector", id=key, vector=vec) for key, vec in vectors.items()))
+        suite = []
+        for i, vector in enumerate(([1, 0], [0, 1], [-1, 0], [1], [1, 0], [1, 0, 0])):
+            suite.append(dict(id=str(i), text="absent", vector=vector, relevant=["p/b"], k=1))
+        before = self.db.read_bytes()
+        result = self.result("eval", "--suite-stdin", "--compare", "snapshot:base", "branch:exp",
+                             *self.filters, data=lines(suite))
+        for query, row in zip(suite, result["queries"], strict=True):
+            for side, selector in (("from", ("--snapshot", "base")), ("to", ("--branch", "exp"))):
+                hits = self.result("search", "--text", query["text"], "--vector", json.dumps(query["vector"]),
+                                   "--limit", "1", *self.filters, *selector)
+                expected = float(ids(hits) == ["p/b"])
+                self.assertEqual(row[side], dict(recall=expected, mrr=expected, ndcg=expected))
+        self.assertTrue(result["regressed"])
+        self.assertEqual(before, self.db.read_bytes())
+
     def test_analysis_uses_the_same_eligible_documents_in_both_views(self):
         self.raw("put", "p/a", json.dumps(self.doc("hit", 1)), "--branch", "exp")
         self.raw("put", "p/no", json.dumps(self.doc("hit", 1)), "--branch", "exp")

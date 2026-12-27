@@ -125,6 +125,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
     let c = Corpus { df: plan.terms.counts.clone() }
     let filtered = !plan.filters.is_empty()
     let eligible: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
+    let multiple = filtered && plan.hybrids.len() > 1
     for _ in plan.hybrids { c.scores.push([]) }
     let entries = entries_cached(fd, db.view, prefix, mut pc)?
     if db.memory {
@@ -157,11 +158,20 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             }
         }
         let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, target, true)? else { continue }
-        if hybrid && std.text.starts_with(e.key, VECTOR_PREFIX) { collect_vector(mut c, plan, row, w)? }
-        else if row.h.kind == 1 || row.h.kind == 3 {
+        if hybrid && std.text.starts_with(e.key, VECTOR_PREFIX) {
+            // A known rejection can skip all dot products, but must still
+            // validate the stored vector. Unknown means the document could
+            // appear later in the physical scan.
+            if multiple && eligible.get_cloned_str(std.text.strip_prefix(e.key, VECTOR_PREFIX) ?? "") == .Some(false) {
+                stored_vector(row, w)?
+                continue
+            }
+            collect_vector(mut c, plan, row, w)?
+        } else if row.h.kind == 1 || row.h.kind == 3 {
             if filtered {
-                if row.h.kind != 1 || !matches_json(payload(w, row), plan.filters)? { continue }
-                if hybrid { eligible.insert(e.key.clone(), true) }
+                let allowed = row.h.kind == 1 && matches_json(payload(w, row), plan.filters)?
+                if hybrid && (multiple || allowed) { eligible.insert(e.key.clone(), allowed) }
+                if !allowed { continue }
             }
             let before = c.docs.len()
             collect_doc(mut c, mut plan.terms, e.key, row.h.kind, payload(w, row))?
@@ -184,8 +194,14 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
     for df in c.df { c.idf.push(inverse_frequency(c.n, df)) }
     // A vector can physically precede its document. Intersect before any
     // ranking, including before RRF assigns a rank to either channel.
+    let included: Vec<bool> = []
+    if multiple {
+        included = Vec.with_capacity(c.vector_ids.len())
+        for id in c.vector_ids { included.push(eligible.get_cloned_str(id) ?? false) }
+    }
     for scores in mut c.scores {
-        if filtered { keep_eligible(mut scores, c.vector_ids, eligible) }
+        if multiple { scores.retain(|v: VectorScore| -> bool { included[v.id] }) }
+        else if filtered { keep_eligible(mut scores, c.vector_ids, eligible) }
         order_channel(mut scores, c.vector_ids)
     }
     c
