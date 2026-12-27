@@ -84,3 +84,32 @@ test "typed cold probes read small rows once and verify length and tag across th
         }
     }
 }
+
+test "pending branch reads reuse the verified block and still check the requested tag" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/pending", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/pending", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        let pending = window()
+        for i in 0..6u64 {
+            let key = "k/$i"
+            let data = "value/$i"
+            test_change(fd, mut db, key, 3, data)?
+            let v = load_view_window(fd, db.view.point, db.slot.end, db.seed, mut pending)?
+            let .Some(link) = v.delta.get_cloned_str(key) else { fail err("ERR_INTERNAL") }
+            Cut.reset(0)
+            let cell = provide { FaultFs } {
+                read_cell_link(fd, v, key, link, true, mut pending)?
+            }
+            let .Some(row) = cell.row else { fail err("ERR_INTERNAL") }
+            assert Cut.count() == 0 && payload(pending, row).eq(data)
+            let damaged = Link { at: link.at, tag: link.tag ^ 1 }
+            let rejected = try {
+                let _ = read_cell_link(fd, v, key, damaged, true, mut pending)?
+                false
+            } catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            assert rejected
+        }
+    }
+}

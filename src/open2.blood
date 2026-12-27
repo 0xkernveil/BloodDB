@@ -123,6 +123,14 @@ priv fn fill_delta(b: [u8], s: State, mut delta: std.SecureMap<str, Link>) fails
 
 priv fn load_view(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKey) -> View
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let w = window()
+    load_view_window(fd, point, upper, seed, mut w)?
+}
+
+// The caller may immediately need the same pending bytes for a point
+// lookup. Keep the bounded tail or the most recent logical block in w.
+priv fn load_view_window(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKey, mut w: Window) -> View
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let state = commit_at(fd, point, upper)?
     let view = View { point, state: state.clone(), delta: std.SecureMap.with_key(seed) }
     let n = state.pending
@@ -133,19 +141,23 @@ priv fn load_view(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKe
     // region ending before the tip seal. Older noncontiguous groups on
     // interleaved branches fall back to their own checked locations.
     let base = point.at
-    let tail = std.bytes.Bytes.new()
     let scratch = std.bytes.Bytes.new()
     if tx > 4 {
         let span = std.num.min(point.at - START, size + tx * (TX_HEADER + MAX_NAME + 2 + FOOT))
         base -= span
-        exact(fd, base, span, mut tail)?
+        exact(fd, base, span, mut w.bytes)?
+        w.start = base
     }
     while tx > 0 {
         if step.op != EDIT || step.count == 0 || step.pending != n || step.pending_bytes != size ||
             step.pending_tx != tx || step.count > n || step.limit - step.rows > size ||
             !same_link(step.root, view.state.root) { fail err("ERR_CORRUPT") }
         if step.start >= base {
-            fill_delta(tail.view_range(step.start - base, step.limit - base), step, mut view.delta)?
+            fill_delta(w.bytes.view_range(step.start - base, step.limit - base), step, mut view.delta)?
+        } else if base == point.at && tx == view.state.pending_tx {
+            exact(fd, step.start, step.limit - step.start, mut w.bytes)?
+            w.start = step.start
+            fill_delta(w.bytes, step, mut view.delta)?
         } else {
             exact(fd, step.start, step.limit - step.start, mut scratch)?
             fill_delta(scratch, step, mut view.delta)?
@@ -158,7 +170,7 @@ priv fn load_view(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKe
             if parent.at >= step.start || step.start - parent.at < FOOT { fail err("ERR_CORRUPT") }
             if parent.at >= base {
                 let pos = parent.at - base
-                step = decode_state(tail.view_range(pos, pos + FOOT), parent)?
+                step = decode_state(w.bytes.view_range(pos, pos + FOOT), parent)?
             } else { step = commit_at(fd, parent, step.start)? }
         }
     }

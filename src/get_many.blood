@@ -68,6 +68,9 @@ priv fn get_many_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: Page
     for j in 1..keys.len() {
         if std.bytes.cmp(keys[j - 1], keys[j]) is .Greater { prefetch = false; break }
     }
+    // Loading a new head must not evict ordinary point reads shared by
+    // many sibling branches. The pending block has its own window.
+    let pending = window()
     let w = window()
     let b = std.bytes.Bytes.new()
     let bytes: u64 = 0
@@ -76,17 +79,23 @@ priv fn get_many_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: Page
         let name = std.text.strip_prefix(head.key, "b/") ?? ""
         if !valid_name(name) { fail err("ERR_CORRUPT") }
         let point = if head.link.at == 1 { Link {} } else { head.link }
-        if !same_link(db.view.point, point) { db.view = load_view(fd, point, db.slot.end, db.seed)? }
+        if !same_link(db.view.point, point) { db.view = load_view_window(fd, point, db.slot.end, db.seed, mut pending)? }
         let start = "{\"branch\":${std.json.encode(name)},\"commit\":${db.view.state.gen},\"key\":"
         for key in keys {
             if remaining == 0 { break }
-            let cell = read_cell_mode(fd, db.view, key, prefetch, mut pc, mut w)?
+            let link = find_link(fd, db.view, key, mut pc)?
+            let cached = link.at >= pending.start && link.at - pending.start < pending.bytes.len()
+            // The held block already includes this frame. Use the normal
+            // scan header check instead of a new 1 KiB cold point probe.
+            let cell = if cached { read_cell_link(fd, db.view, key, link, true, mut pending)? }
+                else { read_cell_link(fd, db.view, key, link, prefetch, mut w)? }
             let before = b.len()
             b.push_str(start)
             b.push_str(std.json.encode(key))
             if cell.row is .Some(row) {
                 b.push_str(",\"found\":true,\"rev\":${row.h.rev},\"kind\":\"${kind_name(row.h.kind)}\"")
-                value_json(mut b, w, row, true)?
+                if cached { value_json(mut b, pending, row, true)? }
+                else { value_json(mut b, w, row, true)? }
             } else { b.push_str(",\"found\":false") }
             b.push_str("}\n")
             bytes += b.len() - before
