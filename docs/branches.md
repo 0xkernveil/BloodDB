@@ -75,7 +75,7 @@ The head's `commit` can differ from the value's `rev`. A hit carries `kind` and 
 
 ## Review and selective merge
 
-In v0.7.0, `review DB SOURCE [--into TARGET] [--protect PREFIX]...` reports proposed changes relative to the same three-way base as merge. TARGET defaults to the active branch. Identical target values and unchanged source values are omitted. `base`, `ours` and `theirs` are commit generations. Review leaves both heads unchanged.
+Since v0.7.0, `review DB SOURCE [--into TARGET] [--protect PREFIX]...` reports proposed changes relative to the same three-way base as merge. TARGET defaults to the active branch. Identical target values and unchanged source values are omitted. `base`, `ours` and `theirs` are commit generations. Review leaves both heads unchanged.
 
 - Document and vector lists contain logical IDs. Edge lists use complete escaped `@edge/` keys. Property changes appear under `edges.updated`. All default key conflicts appear in `documents.conflicts` with the stored key, three cell summaries, overlapping JSON field names and `auto_mergeable` for the optional field policy. An empty field list can also indicate a non-JSON conflict. If the combined set exceeds 65,536 field names or the merged object exceeds 16 MiB, review reports `auto_mergeable: false`, `reason: "field_limit_exceeded"` and an empty field list for that key. The verdict stays `BLOCKED` and review continues with the remaining keys. Exclude that key to preview and merge independent changes with `--json-fields`.
 - `vectors.stale_embeddings` flags a proposed document addition or update with a live target embedding and no source vector rewrite since the base. This checks write history. Semantic embedding quality requires separate evaluation.

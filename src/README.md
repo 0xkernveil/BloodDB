@@ -17,7 +17,9 @@ Run `make build` from the project root using Blood 0.0.23. The executable is `bu
 ## Views and adapters
 
 - [graph](graph.blood), [diff](diff.blood), [merge](merge.blood) and [merge_json](merge_json.blood) traverse commits, compare visible data and reconcile two histories.
-- [get_many](get_many.blood) pins multiple branch heads for ordered point reads. [search](search.blood) scores document tokens with BM25 and optionally fuses exact cosine ranks.
+- [get_many](get_many.blood) pins multiple branch heads for ordered point reads. [review](review.blood) classifies proposed edits. [blame](blame.blood) follows current field values through first parents.
+- [search](search.blood) tokenizes text. [predicate](predicate.blood) compiles and evaluates JSON metadata constraints. [corpus](corpus.blood) shares a physical scan, term frequencies and ranked channels. [explain](explain.blood) formats the scoring details.
+- [analysis](analysis.blood), [bisect](bisect.blood) and [eval](eval.blood) compare selected views. [context](context.blood) expands versioned graph edges from ranked seeds under the same lock.
 - [memory](memory.blood), [memory_cli](memory_cli.blood), [vector](vector.blood) and [vector_math](vector_math.blood) encode reserved keys, validate packed embeddings, traverse edges and score candidates.
-- [main](main.blood), [cli2](cli2.blood), [session_cmd](session_cmd.blood) and [output](output.blood) dispatch commands, route old formats and format replies. Session commands reuse a verified view only while the locked file identity and publication slot still match.
+- [main](main.blood), [cli2](cli2.blood), [session_cmd](session_cmd.blood) and [output](output.blood) dispatch commands, route old formats and format replies. Session commands reuse a verified view only while the locked file identity, metadata and publication slot still match.
 - Native tests live next to their modules. [FaultFs](fault_tests.blood) and [publication tests](publication_tests.blood) exercise production code on SimDisk. [External tests](../tests/) run compiled artifacts. The [oracle](../reference/model.py) is only a comparison target.

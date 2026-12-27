@@ -1,6 +1,6 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.7.0 experimental** · Unreleased · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
+**v0.8.0-dev experimental** · Unreleased · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
 
 ---
 
@@ -35,6 +35,14 @@
 ### G4: Public experimental release published on GitHub
 
 [BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The original public release was tested on macOS arm64.
+
+### v0.8.0-dev · Scoped retrieval and graph context
+
+[Metadata predicates and score details](query-engine.md#filtering-by-metadata), [graph context](memory.md#graph-context-in-one-call) and [field history](branches.md#field-provenance) operate on format 2 without new bits. [Reproducible measurements](../benchmarks/retrieval.md) separate local session performance, CLI startup and the cost of assembling a graph answer.
+
+### v0.7.0 · Retrieval regression and review
+
+[Search comparison, bisect and evaluation](query-engine.md#retrieval-regression) measure changes across versions. [Review and selective merging](branches.md#review-and-selective-merge) let an application inspect a proposal and accept specific keys.
 
 ### v0.6.0 · Local search
 
