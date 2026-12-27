@@ -26,6 +26,16 @@ Select at most one of `--branch B`, `--snapshot S`, `--commit N` or `--at R`. Th
 
 [Search](../src/search.blood) scans matching rows on demand, retaining key offsets, matching term counts and candidate ranks in memory. A small limit bounds output only. No tokenizer data, new required features or indexes are written. Use the existing vector-only command when a bounded top-K heap is preferable.
 
+## Explaining a ranking
+
+Add `--explain` to `search` or `vector search` to attach an `explain` object to each returned hit. The ordinary response and order stay unchanged without the flag. The engine reuses the ranking pass. It retains lengths for nonmatching documents during a hybrid explanation so a zero-length document is distinguishable from a missing one.
+
+- `bm25` includes `documents`, `doc_len`, `avg_doc_len` and one entry per distinct folded query term in first-occurrence order. Each entry contains `term`, `tf`, `df`, `idf` and `contribution`. Zero-frequency terms contribute zero. Sum contributions in ascending order to reproduce `text_score` when present. A missing lexical document has `doc_len: null`.
+- `cosine` is the computed cosine or null for a missing vector channel. Vector-only results have null `bm25` and `rrf`.
+- `rrf` is null for a single-channel search. In a hybrid search it includes `k` (60) and the `text` and `vector` rank contributions. A missing rank contributes zero. The sum of the displayed floating-point shares can differ from the exact-fraction score by a final rounding bit.
+
+The serialized hit list is capped at 16 MiB. Use a smaller limit or fewer query terms for large explanations. Client response buffers may be smaller.
+
 ## Filtering by metadata
 
 Any number from 1 to 16 of the following `--where` predicates can be combined with `--prefix` on `search`, `vector search`, `search-diff`, `bisect` and `eval`. Every predicate must match the **same live JSON document** in the selected view. No index or format change is required.

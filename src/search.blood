@@ -124,8 +124,12 @@ priv struct Candidate {
     vector_rank: u64 = 0
 }
 
+priv fn inverse_frequency(n: u64, df: u64) -> f64 {
+    (1.0 + ((n - df).to_f64() + 0.5) / (df.to_f64() + 0.5)).ln()
+}
+
 priv fn bm25(n: u64, df: u64, count: u64, length: u64, average: f64) -> f64 {
-    let idf = (1.0 + ((n - df).to_f64() + 0.5) / (df.to_f64() + 0.5)).ln()
+    let idf = inverse_frequency(n, df)
     let tf = count.to_f64()
     idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * length.to_f64() / average))
 }
@@ -209,9 +213,11 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let limit: Option<u64> = .None
     let filters: Vec<Predicate> = []
     let selected = false
+    let explain = false
     let target = db.current.latest
     let i: u64 = 2
     while i < a.len {
+        if a[i] == "--explain" && !explain { explain = true; i += 1; continue }
         if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
         let arg = a[i + 1]
         match a[i] {
@@ -244,15 +250,9 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let plan = rank_plan(db.seed)
     plan.filters = move filters
     plan_query(mut plan, query, embedding)?
-    let hits = run_plan(fd, db, target, prefix, mut plan, mut pc)?
-    let result = "{\"commit\":${db.view.state.gen},\"hits\":["
-    for j in 0..std.num.min(n, hits.len()) {
-        let h = hits[j]
-        if j != 0 { result.push(",") }
-        let t = rank_fields("text", h.text_rank, h.text)
-        let v = rank_fields("vector", h.vector_rank, h.vector)
-        result.push("{\"id\":${std.json.encode(h.id)},\"score\":${output_score(h, vector.is_some())},$t,$v}")
-    }
-    result.push("]}")
-    out(result)?
+    plan.explain = explain
+    let corpus = read_corpus(fd, db, target, prefix, mut plan, mut pc)?
+    let hits = score_query(corpus, mut plan, 0, db.seed)
+    let rows = ranked_hits(hits, n, corpus, plan, db.seed)?
+    out("{\"commit\":${db.view.state.gen},\"hits\":$rows}")?
 }

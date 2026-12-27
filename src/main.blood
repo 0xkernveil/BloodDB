@@ -28,10 +28,10 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
   VIEW is branch:NAME, snapshot:NAME or rev:N
   search, vector search, search-diff, bisect and eval accept repeated --where PREDICATE
   PREDICATE examples: meta.rank>=3, status=open, tags~=blue, meta.author?
-  search --text QUERY [--vector ARRAY] [--limit N] [--prefix KEY] [--branch NAME | --snapshot NAME | --rev REV | --at REV]
+  search --text QUERY [--vector ARRAY] [--explain] [--limit N] [--prefix KEY] [--branch NAME | --snapshot NAME | --rev REV | --at REV]
   vector put ID (ARRAY | --stdin | --f32le) | vector delete ID
   vector get ID [--rev N] [--raw]
-  vector search (ARRAY | --stdin | --f32le | --id ID) [--limit N] [--prefix KEY] [--rev N]
+  vector search (ARRAY | --stdin | --f32le | --id ID) [--explain] [--limit N] [--prefix KEY] [--rev N]
   edge add FROM REL TO [JSON] | edge remove FROM REL TO
   edge list ID [--relation REL] [--incoming]
   index create --field FIELD | find --field FIELD --eq JSON_SCALAR

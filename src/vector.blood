@@ -62,7 +62,7 @@ priv fn matching_ids(fd: std.os.Fd, db: Database, target: u64, prefix: str, filt
 }
 
 priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str, target: u64,
-    filters: [Predicate], mut pc: PageCache)
+    filters: [Predicate], explain: bool, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     check_vector(query)?
     if limit == 0 || limit > MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
@@ -100,7 +100,9 @@ priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: st
         let h = hits[i]
         let key = std.text.strip_prefix(entries[h.rank].key, VECTOR_PREFIX) ?? ""
         if i > 0 { result.push(",") }
-        result.push("{\"id\":${std.json.encode(key)},\"rev\":${h.rev},\"score\":${h.score}}")
+        result.push("{\"id\":${std.json.encode(key)},\"rev\":${h.rev},\"score\":${h.score}")
+        if explain { result.push(",\"explain\":{\"bm25\":null,\"cosine\":${h.score},\"rrf\":null}") }
+        result.push("}")
     }
     result.push("]}")
     out(result)?

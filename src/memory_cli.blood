@@ -52,6 +52,7 @@ priv fn memory_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     if i > a.len { fail err("ERR_INVALID_ARG") }
     let selected = false
     let incoming = false
+    let explain = false
     let raw = false
     let rev: Option<u64> = .None
     let starts: Option<str> = .None
@@ -59,6 +60,7 @@ priv fn memory_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let limit: Option<u64> = .None
     let filters: Vec<Predicate> = []
     while i < a.len {
+        if search && a[i] == "--explain" && !explain { explain = true; i += 1; continue }
         if get && a[i] == "--raw" && !raw { raw = true; i += 1; continue }
         if edges && a[i] == "--incoming" && !incoming { incoming = true; i += 1; continue }
         if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
@@ -90,9 +92,9 @@ priv fn memory_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
         let w = window()
         let row = resolve2(fd, db, mut pc, mut w, vector_key(a[4])?, rev)?
         stored_vector(row, w)?
-        nearest(fd, db, payload(w, row), n, prefix, target, filters, mut pc)?
+        nearest(fd, db, payload(w, row), n, prefix, target, filters, explain, mut pc)?
     } else {
         let query = read_embedding(a[3])?
-        nearest(fd, db, query, n, prefix, target, filters, mut pc)?
+        nearest(fd, db, query, n, prefix, target, filters, explain, mut pc)?
     }
 }
