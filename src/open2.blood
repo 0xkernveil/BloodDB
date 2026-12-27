@@ -183,6 +183,26 @@ priv fn view_from_commit(fd: std.os.Fd, point: Link, move state: State, seed: st
     view
 }
 
+// A forward first-parent walk can extend the exact pending chain we
+// already authenticated under the same read lock. A new root, a jump
+// or a fresh tail always materializes the complete selected view.
+priv fn advance_view(fd: std.os.Fd, mut v: View, point: Link, move next: State,
+    seed: std.crypto.SipKey, mut w: Window) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if next.pending_tx < 2 || !same_link(next.parent, v.point) {
+        v = view_from_commit(fd, point, move next, seed, mut w)?
+        return
+    }
+    if next.op != EDIT || next.count == 0 || next.start - v.point.at < FOOT ||
+        next.pending_tx != v.state.pending_tx + 1 || next.pending != v.state.pending + next.count ||
+        next.pending_bytes != v.state.pending_bytes + (next.limit - next.rows) ||
+        !same_link(next.root, v.state.root) { fail err("ERR_CORRUPT") }
+    exact(fd, next.start, next.limit - next.start, mut w.bytes)?
+    w.start = next.start
+    fill_delta(w.bytes, next, mut v.delta)?
+    v.point = point
+    v.state = move next
+}
+
 priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, recovery: bool) -> Database
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if size < START { fail err("ERR_CORRUPT") }

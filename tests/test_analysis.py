@@ -91,6 +91,33 @@ class Analysis(StoreCase):
         self.assertEqual(report["culprit_rev"], 604)
         self.assertEqual(report["culprit_changes"]["documents"]["deleted"], ["p/002"])
 
+    def test_bisect_interleaved_edits_cross_fold_and_partial_window(self):
+        # Four further edits fit in the inherited 508-row tail. The next
+        # one folds it into the tree. Unrelated main edits interleave them.
+        self.atomic(*(dict(op="put", id=f"z/{i:03}", doc={"n": i}) for i in range(507)),
+                    dict(op="put", id="focus", doc={"body": "keyword", "show": True}))
+        self.raw("branch", "create", "worker")
+        points = [(1, 508, True)]
+        for i in range(10):
+            self.raw("put", "focus", '{"body":"main"}')
+            self.raw("put", "focus", json.dumps({"body": "keyword", "show": bool(i % 2)}),
+                     "--branch", "worker")
+            points.append((4 + 2 * i, 510 + 2 * i, bool(i % 2)))
+        before = self.db.read_bytes()
+        args = ("bisect", "--branch", "worker", "--text", "keyword", "--expect", "focus",
+                "--top", "1", "--where", "show=true")
+        for extra, selected in (((), points), (("--max-steps", "7"), points[-7:]),
+                                (("--from", "512", "--to", "522"), points[2:8])):
+            report = self.result(*args, *extra)
+            self.assertEqual(report["steps"], len(selected))
+            expected = [(a[0], b[0], a[1], b[1], "recovered" if b[2] else "regressed")
+                        for a, b in zip(selected, selected[1:])]
+            self.assertEqual([(t["from_commit"], t["to_commit"], t["from_rev"], t["to_rev"], t["type"])
+                              for t in report["transitions"]], expected)
+            self.assertEqual(report["passing"], selected[-1][2])
+            self.assertEqual(report["truncated"], "--max-steps" in extra)
+        self.assertEqual(self.db.read_bytes(), before)
+
     def test_bisect_recomputes_tie_positions_when_earlier_keys_appear(self):
         # The older "b" row acquires a different key position without changing
         # its checksum, term frequency, document length or revision.

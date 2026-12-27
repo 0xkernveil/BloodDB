@@ -77,3 +77,46 @@ test "open reads an active commit seal once and follows a distinct metadata tip"
         }
     }
 }
+
+test "a verified forward walk reads one new block and rejects inconsistent pending states" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/forward", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/forward", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        for i in 0..10u64 { test_change(fd, mut db, "k$i", 3, "v$i")? }
+        let prior = db.view.point
+        let tx = edit_tx(db)?
+        let _ = stage(fd, db, mut tx, "k1", 3, "first")?
+        let _ = stage(fd, db, mut tx, "k1", 3, "last")?
+        let _ = stage(fd, db, mut tx, "k3", 2, "")?
+        commit_tx(fd, mut db, tx)?
+        let w = window()
+        let tip = db.view.point
+        for bad in 0..7u64 {
+            let v = load_view(fd, prior, db.slot.end, db.seed)?
+            let next = commit_at(fd, tip, db.slot.end)?
+            if bad == 1 { next.pending_tx += 1 }
+            if bad == 2 { next.pending += 1 }
+            if bad == 3 { next.pending_bytes += 1 }
+            if bad == 4 { next.root.tag = next.root.tag ^ 1 }
+            if bad == 5 { next.logical = next.logical ^ 1 }
+            if bad == 6 { next.op = MERGE }
+            Cut.reset(0)
+            let accepted = provide { FaultFs } {
+                try { advance_view(fd, mut v, tip, move next, db.seed, mut w)?; true }
+                    catch { Error { code, .. } if code == "ERR_CORRUPT" => false, _ => ? }
+            }
+            assert accepted == (bad == 0)
+            if accepted {
+                assert Cut.count() == 1
+                assert v.delta.len() == db.view.delta.len()
+                for key in db.view.delta.keys_view() {
+                    let .Some(a) = v.delta.get_cloned_str(key) else { fail err("ERR_INTERNAL") }
+                    let .Some(b) = db.view.delta.get_cloned_str(key) else { fail err("ERR_INTERNAL") }
+                    assert same_link(a, b)
+                }
+            }
+        }
+    }
+}
