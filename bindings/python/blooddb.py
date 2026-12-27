@@ -5,6 +5,7 @@ import ctypes as c
 import json
 import sys
 import threading
+from collections.abc import Mapping, Set
 from pathlib import Path
 
 
@@ -118,6 +119,8 @@ class Database:
 
     def blame(self, key, *, branch=None, snapshot=None, commit=None, rev=None, capacity=2097152):
         """Return first-parent provenance of the current top-level JSON fields."""
+        if not isinstance(key, str):
+            raise TypeError("Expected a string key")
         opts = self._retrieval(branch, snapshot, None, None, commit, None, False)
         if rev is not None:
             opts.extend(["--rev", rev])
@@ -163,6 +166,8 @@ class Database:
     def _embedding(values):
         if isinstance(values, bytes):
             return "--f32le", values
+        if isinstance(values, (str, Mapping, Set)):
+            raise TypeError("Expected ordered vector components or packed bytes")
         return "--stdin", json.dumps(list(values), allow_nan=False).encode()
 
     def put_vector(self, key, values, *options):
@@ -184,6 +189,8 @@ class Database:
     def _retrieval(cls, branch, snapshot, at, rev, commit, where, explain):
         if type(explain) is not bool:
             raise TypeError("explain must be a boolean")
+        if any(name is not None and not isinstance(name, str) for name in (branch, snapshot)):
+            raise TypeError("Expected string branch and snapshot names")
         args = []
         for flag, name in (("--branch", branch), ("--snapshot", snapshot),
                            ("--at", at), ("--rev", rev), ("--commit", commit)):
@@ -198,6 +205,8 @@ class Database:
     def search(self, query=None, *options, text=None, vector=None, limit=10, prefix="", where=None,
                branch=None, snapshot=None, at=None, rev=None, commit=None, explain=False, capacity=65536):
         """Use text= for BM25, optionally with vector=. Positional queries keep vector search."""
+        if not isinstance(prefix, str):
+            raise TypeError("Expected a string prefix")
         options += tuple(self._retrieval(branch, snapshot, at, rev, commit, where, explain))
         if text is not None:
             if query is not None or not isinstance(text, str):
@@ -226,9 +235,11 @@ class Database:
             raise ValueError("Supply text, vector or vector_id")
         if vector is not None and vector_id is not None:
             raise ValueError("Choose vector or vector_id")
-        for value in (text, prefix, vector_id, relation):
+        if not isinstance(prefix, str):
+            raise TypeError("Expected a string prefix")
+        for value in (text, vector_id, relation):
             if value is not None and not isinstance(value, str):
-                raise TypeError("Expected string text, prefix, vector_id and relation")
+                raise TypeError("Expected string text, vector_id and relation")
         if direction not in ("out", "in", "both"):
             raise ValueError("Unknown direction")
         for n, bound in ((limit, 1024), (hops, 8), (max_nodes, 1024), (max_edges, 4096)):
@@ -258,11 +269,15 @@ class Database:
 
     def search_diff(self, from_view, to_view, *, text, vector=None, limit=10, prefix="", where=None,
                     capacity=2097152):
+        if not isinstance(from_view, str) or not isinstance(to_view, str):
+            raise TypeError("Expected string view selectors")
         args = ["--from", from_view, "--to", to_view, "--limit", limit]
         return self._ranking("search-diff", args, text, vector, prefix, where, capacity)
 
     def bisect(self, *, text, expect, top, vector=None, branch=None, from_rev=None, to_rev=None,
                prefix="", where=None, max_steps=256, capacity=2097152):
+        if not isinstance(expect, str) or (branch is not None and not isinstance(branch, str)):
+            raise TypeError("Expected a string ID and branch name")
         args = ["--expect", expect, "--top", top, "--max-steps", max_steps]
         for key, value in (("--from", from_rev), ("--to", to_rev), ("--branch", branch)):
             if value is not None:
@@ -272,6 +287,10 @@ class Database:
     def eval(self, queries, *, compare, k=10, prefix="", where=None, fail_on_regression=False, capacity=2097152):
         if not isinstance(compare, (list, tuple)) or len(compare) != 2:
             raise ValueError("Expected two view selectors")
+        if not isinstance(prefix, str) or not all(isinstance(view, str) for view in compare):
+            raise TypeError("Expected string view selectors and prefix")
+        if type(fail_on_regression) is not bool:
+            raise TypeError("fail_on_regression must be a boolean")
         args = ["--suite-stdin", "--compare", *compare, "--k", k, "--prefix", prefix, *self._where(where)]
         if fail_on_regression:
             args.append("--fail-on-regression")

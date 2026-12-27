@@ -84,6 +84,27 @@ class RetrievalSDK(StoreCase):
         db.put("sentinel", "AFTER")
         self.assertEqual(Database(self.db).get("sentinel"), b"AFTER")
 
+    def test_reject_implicit_scope_and_query_coercions(self):
+        suite = [dict(id="q", text="hit", relevant=["a"])]
+        views = ["snapshot:base", "branch:main"]
+        original = self.db.read_bytes()
+        for db in self.adapters:
+            for call in (lambda: db.search(text="hit", prefix=None),
+                         lambda: db.search(text="hit", branch=1),
+                         lambda: db.context(text="hit", prefix=None),
+                         lambda: db.context(text="hit", snapshot=False),
+                         lambda: db.context(vector={1, 0}),
+                         lambda: db.search({1: "not", 0: "components"}),
+                         lambda: db.search_diff(1, views[1], text="hit"),
+                         lambda: db.bisect(text="hit", expect=None, top=1),
+                         lambda: db.eval(suite, compare=views, prefix=None),
+                         lambda: db.eval(suite, compare=views, fail_on_regression="false"),
+                         lambda: db.blame(None)):
+                with self.assertRaises(TypeError):
+                    call()
+            self.assertEqual(db.context(vector=iter([1, 0]))["seeds"], db.search([1, 0])["hits"])
+        self.assertEqual(self.db.read_bytes(), original)
+
     def test_scoped_reads_cannot_redirect_a_subsequent_unscoped_write(self):
         db = self.reader
         db.execute("branch", "create", "agent", "--snapshot", "base")
