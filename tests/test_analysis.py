@@ -155,6 +155,25 @@ class Analysis(StoreCase):
         self.assertTrue(result["queries"][0]["improved"])
         self.assertTrue(result["queries"][1]["regressed"])
 
+    def test_batched_eval_term_isolation_dimensions_and_partial_revisions(self):
+        self.atomic(dict(op="put", id="a", text="q255 shared"),
+                    dict(op="put", id="b", text="q511 shared"),
+                    dict(op="vector", id="c", vector=[1, 0]),
+                    dict(op="vector", id="d", vector=[1]))
+        qs = [dict(id="first", text=" ".join(f"q{i}" for i in range(256)), relevant=["a"]),
+              dict(id="second", text=" ".join(f"q{i}" for i in range(256, 512)), relevant=["b"]),
+              dict(id="third", text="absent", vector=[1, 0], relevant=["c"]),
+              dict(id="fourth", text="absent", vector=[1], relevant=["d"]),
+              dict(id="fifth", text="q255 Q255", relevant=["b"])]
+        args = ("eval", "--compare", "rev:2", "rev:4", "--suite-stdin", "--k", "1")
+        report = self.result(*args, data=lines(qs))
+        self.assertEqual([q["from"]["recall"] for q in report["queries"]], [1, 1, 0, 0, 0])
+        self.assertEqual([q["to"]["recall"] for q in report["queries"]], [1, 1, 1, 1, 0])
+        for q, actual in zip(qs, report["queries"]):
+            self.assertEqual(self.result(*args, data=lines([q]))["queries"][0], actual)
+        qs[0]["text"] += " q256"
+        self.fail_with("ERR_LIMIT_EXCEEDED", *args, data=lines(qs))
+
     def test_invalid_suites(self):
         args = ("eval", "--compare", "branch:main", "branch:main", "--suite-stdin")
         q = b'{"id":"q","relevant":["a"],"text":"tag"}'

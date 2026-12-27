@@ -1,0 +1,149 @@
+namespace blooddb
+
+// Compile distinct query words once, with a separate membership list per
+// query. Repeated terms and the 256-word limit are local to each query.
+priv struct RankQuery {
+    words: Vec<u64>
+    vector: Vec<u8>
+    energy: f64
+}
+
+priv struct RankPlan {
+    terms: Terms
+    queries: Vec<RankQuery> = []
+    hybrids: Vec<u64> = []
+}
+
+priv fn rank_plan(seed: std.crypto.SipKey) -> RankPlan {
+    RankPlan { terms: Terms { index: std.SecureMap.with_key(seed) } }
+}
+
+priv fn plan_query(mut plan: RankPlan, text: str, vector: [u8]) fails { Error } {
+    let words = query_terms(mut plan.terms, text)?
+    if vector.len != 0 { plan.hybrids.push(plan.queries.len()) }
+    plan.queries.push(RankQuery { words: move words, vector: std.slice.to_vec(vector), energy: query_energy(vector) })
+}
+
+@derive(Copy)
+priv struct VectorScore { id: u64, score: f64 }
+
+// No stored document bodies or embeddings survive a window read. The union
+// of lexical matches stores a frequency once per distinct word and document.
+// Vector IDs are shared across queries. Only matching dimensions need scores.
+priv struct Corpus {
+    n: u64 = 0
+    total: u64 = 0
+    df: Vec<u64>
+    docs: Vec<MatchDoc> = []
+    vector_ids: Vec<str> = []
+    scores: Vec<Vec<VectorScore>> = []
+}
+
+priv fn collect_doc(mut c: Corpus, mut terms: Terms, key: str, kind: u8, raw: [u8]) fails { Error } {
+    terms.length = 0
+    if kind == 3 {
+        std.bytes.validate_utf8(raw) catch { std.Malformed { .. } => fail err("ERR_CORRUPT") }
+        tokenize(mut terms, raw, false)?
+    } else {
+        let p = std.json.Pull.with_surrogates(raw, .Reject)
+        json_terms(mut p, mut terms, 0) catch { std.json.Bad { .. } => fail err("ERR_CORRUPT"), _ => ? }
+        if !p.at_end() { fail err("ERR_CORRUPT") }
+    }
+    c.n += 1
+    c.total += terms.length
+    if terms.touched.is_empty() { return }
+    let matches: Vec<Frequency> = Vec.with_capacity(terms.touched.len())
+    for j in terms.touched {
+        matches.push(Frequency { term: j, count: terms.counts[j] })
+        c.df[j] += 1
+        terms.counts[j] = 0
+    }
+    terms.touched.clear()
+    c.docs.push(MatchDoc { id: key.clone(), length: terms.length, matches: move matches })
+}
+
+priv fn collect_vector(mut c: Corpus, plan: RankPlan, row: Row, w: Window) fails { Error } {
+    let size = payload(w, row).len
+    let matched = false
+    for i in plan.hybrids {
+        let q = plan.queries[i]
+        if q.vector.len() != size { continue }
+        let .Some(score) = stored_score(row, w, q.vector, q.energy)? else { fail err("ERR_INTERNAL") }
+        c.scores[i].push(VectorScore { id: c.vector_ids.len(), score })
+        matched = true
+    }
+    if matched { c.vector_ids.push(std.text.strip_prefix(row.id, VECTOR_PREFIX) ?? "") }
+    else { stored_vector(row, w)? }
+}
+
+priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut plan: RankPlan)
+    -> Corpus needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let hybrid = !plan.hybrids.is_empty()
+    if hybrid && !db.memory { fail err("ERR_MEMORY_DISABLED") }
+    let c = Corpus { df: plan.terms.counts.clone() }
+    for _ in plan.queries { c.scores.push([]) }
+    let entries = tree_entries(fd, db.view, prefix)?
+    if db.memory {
+        // The global scan already includes reserved rows. For a scoped
+        // search use two disjoint key ranges and one physical ordering.
+        let keep_vectors = hybrid && prefix.is_empty()
+        entries.retain(|e: Entry| -> bool {
+            !std.text.starts_with(e.key, EDGE_PREFIX) &&
+                (keep_vectors || !std.text.starts_with(e.key, VECTOR_PREFIX))
+        })
+        if hybrid && !prefix.is_empty() {
+            let more = tree_entries(fd, db.view, "$VECTOR_PREFIX$prefix")?
+            entries.append_move(move more)
+        }
+    }
+    let w = window()
+    let order = physical_order(entries)
+    for loc in order {
+        let e = entries[loc.rank]
+        let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, target, true)? else { continue }
+        if hybrid && std.text.starts_with(e.key, VECTOR_PREFIX) { collect_vector(mut c, plan, row, w)? }
+        else if row.h.kind == 1 || row.h.kind == 3 {
+            collect_doc(mut c, mut plan.terms, e.key, row.h.kind, payload(w, row))?
+        }
+    }
+    c
+}
+
+priv fn score_query(c: Corpus, mut plan: RankPlan, which: u64, seed: std.crypto.SipKey) -> Vec<Candidate> {
+    let q = plan.queries[which]
+    let hits: Vec<Candidate> = []
+    let all = q.words.len() == c.df.len()
+    // Reuse the zeroed counters as a membership mask while scoring the
+    // resident union. Keep only one query's full ranking at a time.
+    if !all { for j in q.words { plan.terms.counts[j] = 1 } }
+    let parts: Vec<f64> = Vec.with_capacity(q.words.len())
+    let average = if c.n == 0 { 0.0 } else { c.total.to_f64() / c.n.to_f64() }
+    for doc in c.docs {
+        parts.clear()
+        for f in doc.matches {
+            if all || plan.terms.counts[f.term] != 0 {
+                parts.push(bm25(c.n, c.df[f.term], f.count, doc.length, average))
+            }
+        }
+        if parts.is_empty() { continue }
+        // Canonical addition order preserves ties under query permutations.
+        parts.sort()
+        let score: f64 = 0.0
+        for part in parts { score += part }
+        hits.push(Candidate { id: doc.id.clone(), text: score })
+    }
+    if !all { for j in q.words { plan.terms.counts[j] = 0 } }
+    if !q.vector.is_empty() {
+        let ids: std.SecureMap<str, u64> = std.SecureMap.with_key_and_capacity(seed, hits.len())
+        for i in 0..hits.len() { ids.insert(hits[i].id.clone(), i) }
+        for v in c.scores[which] {
+            let id = c.vector_ids[v.id]
+            if ids.get_cloned_str(id) is .Some(i) {
+                hits[i].vector = v.score
+                hits[i].has_vector = true
+            } else { hits.push(Candidate { id: id.clone(), vector: v.score, has_vector: true }) }
+        }
+    }
+    rank_candidates(mut hits, !q.vector.is_empty())
+    hits
+}

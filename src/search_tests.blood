@@ -2,7 +2,7 @@ namespace blooddb
 
 test "query tokens fold ASCII, deduplicate terms and preserve identifiers" {
     let t = Terms { index: std.SecureMap.with_key(test_seed()), counts: [] }
-    tokenize(mut t, "ERR_CORRUPT err_corrupt CVE-2026-1234 Example🌍", true)?
+    let _ = query_terms(mut t, "ERR_CORRUPT err_corrupt CVE-2026-1234 Example🌍")?
     assert t.counts.len() == 5
     t.length = 0
     tokenize(mut t, "err_corrupt ERR_CORRUPT! Example🌍 err corrupt", false)?
@@ -55,7 +55,37 @@ test "UTF-8 uppercase folding across lead byte boundaries" {
     let t = Terms { index: std.SecureMap.with_key(test_seed()), counts: [] }
     let upper: [u8] = [0xd0,0x81,0xd0,0x90,0xd0,0x9f,0xd0,0xa0,0xd0,0xaf,32,0xc3,0x80,0xc3,0x96,0xc3,0x98,0xc3,0x9e]
     let lower: [u8] = [0xd1,0x91,0xd0,0xb0,0xd0,0xbf,0xd1,0x80,0xd1,0x8f,32,0xc3,0xa0,0xc3,0xb6,0xc3,0xb8,0xc3,0xbe]
-    tokenize(mut t, upper, true)?
+    let _ = query_terms(mut t, upper)?
     tokenize(mut t, lower, false)?
     assert t.counts.len() == 2 && t.counts[0] == 1 && t.counts[1] == 1
+}
+
+test "one physical corpus pass per view regardless of query count" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/corpus", [0u8; 16], false, true)?
+        let fd = std.sys.Fs.open("/corpus", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        let tx = edit_tx(db)?
+        for i in 0..600u64 {
+            let _ = stage(fd, db, mut tx, "d/$i", 3, "token$i shared")?
+        }
+        let _ = stage(fd, db, mut tx, "@vector/d/0", 4, vector_input("[1,0]")?)?
+        commit_tx(fd, mut db, tx)?
+        let expected: u64 = 0
+        for n in [1u64, 32u64] {
+            let plan = rank_plan(db.seed)
+            for i in 0..n { plan_query(mut plan, "token$i", vector_input("[1,0]")?)? }
+            Cut.reset(0)
+            let c = provide { FaultFs } { read_corpus(fd, db, db.current.latest, "d/", mut plan)? }
+            assert c.n == 600 && c.vector_ids.len() == 1
+            if n == 1 { expected = Cut.count(); assert expected > 0 }
+            else { assert Cut.count() == expected }
+            for i in 0..n {
+                let hits = score_query(c, mut plan, i, db.seed)
+                assert hits[0].id == "d/0" && hits[0].vector_rank == 1
+                assert hits.len() == (if i == 0 { 1u64 } else { 2u64 })
+            }
+        }
+    }
 }
