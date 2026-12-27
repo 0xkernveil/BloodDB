@@ -29,6 +29,8 @@ DIMS = 128
 QUERIES = 32
 HISTORY = 4096
 CAPACITY = 2 * 1024 * 1024
+SUPPLEMENT = ("eval_dense_32", "hybrid_bisect", "session_get_many_dense", "session_get_many_random",
+              "session_history_64", "mcp_hybrid_4")
 
 
 def canonical(obj):
@@ -150,7 +152,25 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
         bench("session_get_64", lambda: [s.get(k).decode() for k in keys])
         bench("session_get_many", lambda: s.get_many(keys, branches=["main", "draft"], capacity=CAPACITY))
         bench("session_prefix", lambda: s.execute("scan", "--keys", "--prefix", "notes/000"))
-        if not args.only or "mcp_get_8" in args.only:
+        # Separate, opt-in controls for dense overlap and nonsequential
+        # lookups. Keep the original suite and its comparison JSON stable.
+        if args.only and set(args.only).intersection(SUPPLEMENT):
+            dense = [dict(q, text=f"token{i} token36 token37 token38", vector=embedding)
+                     for i, q in enumerate(queries)]
+            contiguous = [key(i) for i in range(64)]
+            shuffled = random.Random(SEED + 1).sample(keys, len(keys))
+            report["inputs"]["supplement"] = digest(canonical([dense, contiguous, shuffled]))
+            bench("eval_dense_32", lambda: s.eval(dense, compare=views))
+            if "eval_dense_32" in args.only:
+                report["dense_ranking_sha256"] = check_suite(s, views, dense)
+            bench("hybrid_bisect", lambda: s.bisect(text=query, vector=embedding, expect=key(0),
+                                                     top=3, branch="draft", max_steps=6))
+            bench("session_get_many_dense", lambda: s.get_many(contiguous, branches=["main", "draft"], capacity=CAPACITY))
+            bench("session_get_many_random", lambda: s.get_many(shuffled, branches=["main", "draft"], capacity=CAPACITY))
+            bench("session_history_64", lambda: [s.execute("history", k).decode() for k in keys])
+        for tool, count, label in (("blooddb_get", 8, "mcp_get_8"), ("blooddb_search", 4, "mcp_hybrid_4")):
+            if label not in (args.only or ("mcp_get_8",)):
+                continue
             engine = mcp.Engine("native", args.artifacts / "blooddb", lib)
             try:
                 server = mcp.Server(engine, tmp, path.name)
@@ -158,15 +178,17 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
 
                 def calls():
                     replies = []
-                    for k in keys[:8]:
-                        result = server.dispatch("tools/call", {"name": "blooddb_get", "arguments": {"id": k}})
+                    for i in range(count):
+                        arguments = ({"id": keys[i]} if tool == "blooddb_get"
+                                     else {"text": queries[i]["text"], "vector": embedding})
+                        result = server.dispatch("tools/call", {"name": tool, "arguments": arguments})
                         if result["isError"]:
                             raise RuntimeError(result)
                         replies.append(mcp.encode(result))
                     return replies
 
                 # Stay within the actual server limit, including warmup.
-                measure(report, "mcp_get_8", min(args.rounds, 11), calls)
+                measure(report, label, min(args.rounds, 100 // count - 1), calls)
             finally:
                 engine.close()
     assert before == sha(path)
@@ -221,7 +243,10 @@ def history(tmp, report, args, sdk, lib):
 
 
 def compare(report, baseline):
-    for key in ("ranking_sha256", "distinct_ranking_sha256"):
+    for key in ("seed", "docs", "dimensions", "queries", "history", "platform", "python", "durability", "warmups"):
+        if report[key] != baseline[key]:
+            raise RuntimeError(f"Different benchmark setting {key}")
+    for key in ("ranking_sha256", "distinct_ranking_sha256", "dense_ranking_sha256"):
         if key in report and report[key] != baseline[key]:
             raise RuntimeError("Single-query rankings changed")
     for group, value in report["inputs"].items():
@@ -242,8 +267,12 @@ def main():
     parser.add_argument("--out", type=Path, default=BUILD / "retrieval.json")
     parser.add_argument("--compare", type=Path)
     parser.add_argument("--controls", type=Path, help="Include memory.json, session.json and get-many.json from existing runners")
-    parser.add_argument("--only", nargs="+", help="Run selected metric names")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--only", nargs="+", help="Run selected metric names")
+    scope.add_argument("--supplement", action="store_true", help="Only dense, shuffled and hybrid controls")
     args = parser.parse_args()
+    if args.supplement:
+        args.only = SUPPLEMENT
     if not __debug__ or args.rounds < 1:
         parser.error("Use normal Python with assertions and positive rounds")
     args.artifacts = args.artifacts.resolve()
@@ -254,6 +283,8 @@ def main():
     report = dict(seed=SEED, docs=DOCS, dimensions=DIMS, queries=QUERIES, history=HISTORY,
                   platform=platform.platform(), python=platform.python_version(), library_sha256=sha(lib),
                   cli=subprocess.check_output([args.artifacts / "blooddb", "--version"], text=True).strip(),
+                  cli_sha256=sha(args.artifacts / "blooddb"), sdk_sha256=sha(Path(sdk.__file__)),
+                  mcp_sha256=sha(Path(mcp.__file__)), mcp_tools_sha256=sha(Path(sys.modules["blooddb_tools"].__file__)),
                   checkout=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                   durability="buffered writes", warmups=1, inputs={}, metrics={})
     with tempfile.TemporaryDirectory(dir=BUILD) as folder:
@@ -266,6 +297,12 @@ def main():
     if args.controls:
         controls = {k: json.loads((args.controls / (k + ".json")).read_text())
                     for k in ("memory", "session", "get-many")}
+        for key in ("memory", "get-many"):
+            if controls[key]["host"]["sha256"] != report["cli_sha256"]:
+                raise RuntimeError(f"The {key} control used a different CLI")
+        for key in ("library_sha256", "sdk_sha256"):
+            if key in controls["session"] and controls["session"][key] != report[key]:
+                raise RuntimeError(f"The session control used a different artifact ({key})")
         m = controls["memory"]
         report["inputs"]["memory"] = m["shuffled_f32le_sha256"]
         report["metrics"]["cli_vector_10k"] = dict(**m["search"], sha256=digest(canonical(m["reference"])))
@@ -280,6 +317,14 @@ def main():
         report["controls"] = controls
     if args.compare:
         baseline = json.loads(args.compare.read_text())
+        if args.controls and "controls" in baseline:
+            for runner in ("memory", "get-many"):
+                for key in ("cpu", "ram", "macos", "arch", "blood"):
+                    if controls[runner]["host"][key] != baseline["controls"][runner]["host"][key]:
+                        raise RuntimeError(f"Different {runner} host property {key}")
+            for key in ("keys", "durability", "all_mixed_rounds_sha256"):
+                if key in baseline["controls"]["session"] and controls["session"][key] != baseline["controls"]["session"][key]:
+                    raise RuntimeError(f"Different session workload or answers ({key})")
         if not args.only and args.controls and set(report["metrics"]) != set(baseline["metrics"]):
             raise RuntimeError("Different benchmark set")
         compare(report, baseline)

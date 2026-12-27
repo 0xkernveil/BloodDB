@@ -1,0 +1,42 @@
+# Reproducing retrieval measurements
+
+Use two trusted builds on the same host, with the same compiler, filesystem and Python environment. Run the jobs sequentially. `make benchmark-retrieval` builds the CLI and native library, then runs the default suite. The manual steps below include additional controls. The memory and multi-head CLI controls require Apple Silicon and macOS resource accounting.
+
+## Capture a baseline
+
+Build the earlier revision with `make -j1 build bindings`. Use a new directory under `build/` for each revision. The following example retains the Apple Silicon artifacts needed to exercise a previous build after switching revisions. Use `libblooddb.so` on Linux for the native-only suite.
+
+```sh
+mkdir build/before
+cp build/blooddb build/libblooddb.dylib bindings/python/blooddb.py \
+   mcp/blooddb_mcp.py mcp/blooddb_tools.py build/before/
+python3 benchmarks/run_memory.py --compiler ./build/toolchain/bin/blood --out build/before/memory.json
+python3 benchmarks/run_session.py --out build/before/session.json
+python3 benchmarks/run_get_many.py --compiler ./build/toolchain/bin/blood --out build/before/get-many.json
+```
+
+Use the **same** retrieval runner for both sides. If the baseline predates the runner, invoke it from the newer checkout with the saved artifacts. This loads code from the artifact directory. Keep it private and use only trusted SDK and server files. The JSON `checkout` field identifies the runner's checkout. The binary and module hashes identify what actually ran.
+
+```sh
+python3 benchmarks/run_retrieval.py --artifacts build/before --controls build/before --out build/before.json
+python3 benchmarks/run_retrieval.py --artifacts build/before --supplement --out build/before-extra.json
+```
+
+## Measure a candidate
+
+Rebuild, then repeat the three control commands using `build/after/`. A newer session runner can also verify every mixed round against the saved library and wrapper via `--artifacts build/before`.
+
+```sh
+python3 benchmarks/run_retrieval.py --controls build/after --compare build/before.json --out build/after.json
+python3 benchmarks/run_retrieval.py --supplement --compare build/before-extra.json --out build/after-extra.json
+python3 tests/compat_v070.py --previous build/before/blooddb
+```
+
+The last command expects a v0.7.0 baseline. On other supported native hosts, omit `--controls` on both sides to run just the portable native workload. For targeted runs use `--only lexical hybrid eval_32` and compare against a baseline containing those metrics.
+
+## What the timer includes
+
+- Default retrieval uses 2,048 documents and 2,048 shuffled 128-dimensional embeddings with 64 edits on a separate branch. The mixed 32-query suite has four hybrid queries sharing an embedding. The distinct suite uses 32 different embeddings. The supplement uses 32 dense hybrid queries with a shared embedding, hybrid bisect, contiguous and shuffled key lists, 64 histories and four MCP searches. Each suite is checked against 64 separate searches and independently computed Recall, MRR and NDCG.
+- Each retrieval or grouped history metric uses one warmup, then nine samples by default. The native session includes the Python call and response decoding where requested. MCP uses real in-process server dispatch and encoding, excluding stdio and model latency. The server's request budget caps the number of MCP samples. History creates 4,096 buffered edits in four atomic groups. Verification and full export parity checks for each write or compact sample run outside its timer.
+- Imported controls retain their own settings. The CLI controls include process startup. The 10k-vector control verifies three exhaustive Python rankings. The multi-head runner normalizes the one-key envelope against independently checked branch heads. The session runner times groups of 64 operations, uses buffered writes and checks the answers of every round. The legacy mixed digest represents the final round. The newer runner also saves the digest of all mixed rounds.
+- Compare medians on the same corpus and inspect the raw samples and p95. Startup, cache warmth, power management and host load can dominate small deltas. A buffered-write result says nothing about durable sync latency. The synthetic review and merge cases represent sparse edits with unchanged embeddings.
