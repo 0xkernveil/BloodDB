@@ -61,9 +61,13 @@ priv fn matching_ids(fd: std.os.Fd, db: Database, target: u64, prefix: str, filt
     ids
 }
 
-priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str, target: u64,
-    filters: [Predicate], explain: bool, mut pc: PageCache)
-    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+priv struct VectorHit { id: str, rev: u64, score: f64 }
+
+priv struct VectorResults { hits: Vec<VectorHit>, scanned: u64, skipped: u64 }
+
+priv fn top_vectors(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str, target: u64,
+    filters: [Predicate], mut pc: PageCache)
+    -> VectorResults needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     check_vector(query)?
     if limit == 0 || limit > MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
     let eligible = matching_ids(fd, db, target, prefix, filters, mut pc)?
@@ -94,18 +98,33 @@ priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: st
         }
         best.push(hit)
     }
-    let hits = best.into_sorted_vec()
-    let result = "{\"commit\":${view.state.gen},\"dimensions\":${query.len / 4},\"scanned\":$scanned,\"skipped_dimensions\":$skipped,\"hits\":["
-    for i in 0..hits.len() {
+    let hits: Vec<VectorHit> = Vec.with_capacity(best.len())
+    for h in best.into_sorted_vec() {
+        let id = std.text.strip_prefix(entries[h.rank].key, VECTOR_PREFIX) ?? ""
+        hits.push(VectorHit { id: move id, rev: h.rev, score: h.score })
+    }
+    VectorResults { hits: move hits, scanned, skipped }
+}
+
+priv fn vector_hits(hits: [VectorHit], explain: bool) -> str {
+    let result = "["
+    for i in 0..hits.len {
         let h = hits[i]
-        let key = std.text.strip_prefix(entries[h.rank].key, VECTOR_PREFIX) ?? ""
         if i > 0 { result.push(",") }
-        result.push("{\"id\":${std.json.encode(key)},\"rev\":${h.rev},\"score\":${h.score}")
+        result.push("{\"id\":${std.json.encode(h.id)},\"rev\":${h.rev},\"score\":${h.score}")
         if explain { result.push(",\"explain\":{\"bm25\":null,\"cosine\":${h.score},\"rrf\":null}") }
         result.push("}")
     }
-    result.push("]}")
-    out(result)?
+    result.push("]")
+    result
+}
+
+priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str, target: u64,
+    filters: [Predicate], explain: bool, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let found = top_vectors(fd, db, query, limit, prefix, target, filters, mut pc)?
+    let rows = vector_hits(found.hits, explain)
+    out("{\"commit\":${db.view.state.gen},\"dimensions\":${query.len / 4},\"scanned\":${found.scanned},\"skipped_dimensions\":${found.skipped},\"hits\":$rows}")?
 }
 
 priv fn vector_get(fd: std.os.Fd, db: Database, id: str, rev: Option<u64>, raw: bool, mut pc: PageCache)

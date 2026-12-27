@@ -207,6 +207,11 @@ priv fn run_plan(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut plan
 
 priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let expand = a[0] == "context"
+    if expand && !db.memory { fail err("ERR_MEMORY_DISABLED") }
+    let traversal = Traversal {}
+    let seen: Map<str, bool> = Map.new()
+    let stored: Option<str> = .None
     let text: Option<str> = .None
     let vector: Option<str> = .None
     let starts: Option<str> = .None
@@ -214,7 +219,7 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let filters: Vec<Predicate> = []
     let selected = false
     let explain = false
-    let target = db.current.latest
+    let target = db.view.state.latest
     let i: u64 = 2
     while i < a.len {
         if a[i] == "--explain" && !explain { explain = true; i += 1; continue }
@@ -222,7 +227,8 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
         let arg = a[i + 1]
         match a[i] {
             "--text" if text.is_none() => text = .Some(arg.clone())
-            "--vector" if vector.is_none() => vector = .Some(arg.clone())
+            "--vector" if vector.is_none() && stored.is_none() => vector = .Some(arg.clone())
+            "--id" if expand && stored.is_none() && vector.is_none() => stored = .Some(arg.clone())
             "--prefix" if starts.is_none() => starts = .Some(arg.clone())
             "--limit" if limit.is_none() => limit = .Some(parse_rev(arg)?)
             "--where" => add_predicate(mut filters, arg)?
@@ -232,13 +238,18 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
             }
             "--snapshot" | "--branch" | "--commit" if !selected => {
                 select_read_view(fd, mut db, a[i], arg)?
+                target = db.view.state.latest
                 selected = true
+            }
+            _ if expand && !seen.contains(a[i]) => {
+                traversal_option(mut traversal, a[i], arg)?
+                seen.insert(a[i].clone(), true)
             }
             _ => fail err("ERR_INVALID_ARG")
         }
         i += 2
     }
-    let .Some(query) = text else { fail err("ERR_INVALID_ARG") }
+    if text.is_none() && (!expand || (vector.is_none() && stored.is_none())) { fail err("ERR_INVALID_ARG") }
     let n = limit ?? 10
     if n > MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
     let prefix = starts ?? ""
@@ -247,12 +258,38 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
         if !db.memory { fail err("ERR_MEMORY_DISABLED") }
         embedding = read_embedding(input)?
     }
-    let plan = rank_plan(db.seed)
-    plan.filters = move filters
-    plan_query(mut plan, query, embedding)?
-    plan.explain = explain
-    let corpus = read_corpus(fd, db, target, prefix, mut plan, mut pc)?
-    let hits = score_query(corpus, mut plan, 0, db.seed)
-    let rows = ranked_hits(hits, n, corpus, plan, db.seed)?
-    out("{\"commit\":${db.view.state.gen},\"hits\":$rows}")?
+    if stored is .Some(id) {
+        let w = window()
+        let ceiling: Option<u64> = if target == db.view.state.latest { .None } else { .Some(target) }
+        let row = resolve2(fd, db, mut pc, mut w, vector_key(id)?, ceiling)?
+        stored_vector(row, w)?
+        embedding.push_bytes(payload(w, row))
+    }
+    let ids: Vec<str> = []
+    let rows = ""
+    let take = if expand { std.num.min(n, traversal.max_nodes) } else { n }
+    let truncated = false
+    if text is .Some(query) {
+        let plan = rank_plan(db.seed)
+        plan.filters = move filters
+        plan_query(mut plan, query, embedding)?
+        plan.explain = explain
+        let corpus = read_corpus(fd, db, target, prefix, mut plan, mut pc)?
+        let hits = score_query(corpus, mut plan, 0, db.seed)
+        rows = ranked_hits(hits, take, corpus, plan, db.seed)?
+        if !expand { out("{\"commit\":${db.view.state.gen},\"hits\":$rows}")?; return }
+        truncated = std.num.min(n, hits.len()) > take
+        for j in 0..std.num.min(take, hits.len()) { ids.push(hits[j].id.clone()) }
+        traversal.filters = move plan.filters
+    } else {
+        let found = top_vectors(fd, db, embedding, n, prefix, target, filters, mut pc)?
+        let count = std.num.min(take, found.hits.len())
+        truncated = found.hits.len() > count
+        rows = vector_hits(found.hits.view_of()[0..count], explain)
+        for j in 0..count { ids.push(found.hits[j].id.clone()) }
+        traversal.filters = move filters
+    }
+    traversal.target = target
+    traversal.prefix = move prefix
+    context_result(fd, db, traversal, ids, rows, truncated, mut pc)?
 }

@@ -112,7 +112,7 @@ priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
         "get-many" => get_many_command(fd, mut db, a, mut pc)?
         "review" => review_command(fd, mut db, a, mut pc)?
         "search-diff" | "bisect" | "eval" => analysis_command(fd, mut db, a, mut pc)?
-        "search" => search_command(fd, mut db, a, mut pc)?
+        "search" | "context" => search_command(fd, mut db, a, mut pc)?
         "vector" | "edge" => memory_command(fd, mut db, a, mut pc)?
         "merge" => merge_command(fd, mut db, a, mut pc)?
         "log" => log_history(fd, db, a)?

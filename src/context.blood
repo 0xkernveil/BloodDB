@@ -1,0 +1,170 @@
+namespace blooddb
+
+// Expansion shares the selected view, revision ceiling and file lock with
+// ranking. Budgets include the seeds and are checked before adding a node.
+priv struct Traversal {
+    prefix: str = ""
+    target: u64 = 0
+    filters: Vec<Predicate> = []
+    hops: u64 = 1
+    direction: str = "out"
+    relation: str = ""
+    max_nodes: u64 = 64
+    max_edges: u64 = 128
+}
+
+priv fn traversal_option(mut o: Traversal, flag: str, arg: str) fails { Error } {
+    match flag {
+        "--hops" => o.hops = parse_rev(arg)?
+        "--max-nodes" => o.max_nodes = parse_rev(arg)?
+        "--max-edges" => o.max_edges = parse_rev(arg)?
+        "--direction" if arg == "in" || arg == "out" || arg == "both" => o.direction = arg.clone()
+        "--relation" => { check_id(arg)?; o.relation = arg.clone() }
+        _ => fail err("ERR_INVALID_ARG")
+    }
+    if o.hops > 8 || o.max_nodes > MAX_HITS || o.max_edges > 4096 { fail err("ERR_LIMIT_EXCEEDED") }
+}
+
+// Outgoing adjacency is a key range. For reverse traversal group the key
+// offsets by target once per call, preserving encoded key order in each
+// bucket. Neither document bodies nor edge properties enter this directory.
+priv struct Incoming {
+    keys: Vec<Entry> = []
+    buckets: Vec<Vec<u64>> = []
+    targets: std.SecureMap<str, u64>
+}
+
+priv fn reverse_edges(fd: std.os.Fd, db: Database, o: Traversal, mut pc: PageCache)
+    -> Incoming needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let index = Incoming { targets: std.SecureMap.with_key(db.seed) }
+    if o.direction == "out" { return index }
+    index.keys = entries_cached(fd, db.view, EDGE_PREFIX, mut pc)?
+    for i in 0..index.keys.len() {
+        let edge = parse_edge(index.keys[i].key) catch { Error { .. } => fail err("ERR_CORRUPT") }
+        if !o.relation.is_empty() && edge.relation != o.relation { continue }
+        if !std.text.starts_with(edge.source, o.prefix) || !std.text.starts_with(edge.target, o.prefix) { continue }
+        let pos = index.targets.get_cloned_str(edge.target) ?? index.buckets.len()
+        if pos == index.buckets.len() {
+            index.targets.insert(move edge.target, pos)
+            index.buckets.push([])
+        }
+        index.buckets[pos].push(i)
+    }
+    index
+}
+
+priv struct Expansion {
+    queue: Vec<str> = []
+    seen: std.SecureMap<str, bool>
+    emitted: std.SecureMap<str, bool>
+    nodes: std.bytes.Bytes
+    edges: std.bytes.Bytes
+    doc: Window
+    truncated: bool = false
+}
+
+priv fn check_context_size(g: Expansion) fails { Error } {
+    if g.nodes.len() + g.edges.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+}
+
+priv fn include_node(fd: std.os.Fd, db: Database, o: Traversal, id: str, depth: u64, mut g: Expansion, mut pc: PageCache)
+    -> bool needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if g.seen.contains_str(id) { return true }
+    if !std.text.starts_with(id, o.prefix) { return false }
+    let live: Option<Row> = .None
+    // A logical vector ID or edge endpoint must never turn a physical
+    // memory record into a document in the response.
+    if !std.text.starts_with(id, VECTOR_PREFIX) && !std.text.starts_with(id, EDGE_PREFIX) {
+        let link = find_link(fd, db.view, id, mut pc)?
+        if link.at != 0 { live = visible_row(fd, db, mut g.doc, link, id, o.target, false)? }
+    }
+    if !o.filters.is_empty() {
+        let .Some(row) = live else { return false }
+        if row.h.kind != 1 || !matches_json(payload(g.doc, row), o.filters)? { return false }
+    }
+    if g.queue.len() >= o.max_nodes || (depth > 0 && g.emitted.len() >= o.max_edges) {
+        g.truncated = true
+        return false
+    }
+    if !g.queue.is_empty() { g.nodes.push_byte(',') }
+    g.nodes.push_str("{\"id\":${std.json.encode(id)},\"hop\":$depth")
+    if live is .Some(row) {
+        g.nodes.push_str(",\"found\":true,\"rev\":${row.h.rev},\"type\":\"${kind_name(row.h.kind)}\"")
+        value_json(mut g.nodes, g.doc, row, true)?
+    } else { g.nodes.push_str(",\"found\":false") }
+    g.nodes.push_byte('}')
+    check_context_size(g)?
+    g.queue.push(id.clone())
+    g.seen.insert(id.clone(), true)
+    true
+}
+
+priv fn follow_edge(fd: std.os.Fd, db: Database, o: Traversal, e: Entry, incoming: bool, depth: u64,
+    mut g: Expansion, mut w: Window, mut pc: PageCache)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if g.emitted.contains_str(e.key) { return }
+    let edge = parse_edge(e.key) catch { Error { .. } => fail err("ERR_CORRUPT") }
+    if !o.relation.is_empty() && edge.relation != o.relation { return }
+    let id = if incoming { edge.source.clone() } else { edge.target.clone() }
+    if !std.text.starts_with(id, o.prefix) { return }
+    let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, o.target, false)? else { return }
+    if row.h.kind != 1 { fail err("ERR_CORRUPT") }
+    if !include_node(fd, db, o, id, depth, mut g, mut pc)? { return }
+    if g.emitted.len() >= o.max_edges { g.truncated = true; return }
+    if g.emitted.len() != 0 { g.edges.push_byte(',') }
+    g.edges.push_str("{\"from\":${std.json.encode(edge.source)},\"relation\":${std.json.encode(edge.relation)},\"to\":${std.json.encode(edge.target)},\"rev\":${row.h.rev},\"properties\":")
+    emit_doc(mut g.edges, payload(w, row), true)
+    g.edges.push_byte('}')
+    check_context_size(g)?
+    g.emitted.insert(e.key.clone(), true)
+}
+
+// FIFO by minimum distance, with seed rank breaking ties at depth zero.
+// Expand outgoing edges before incoming ones, once per discovered ID.
+priv fn expand_edges(fd: std.os.Fd, db: Database, o: Traversal, mut g: Expansion, mut pc: PageCache)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if g.queue.is_empty() { return }
+    let reverse = reverse_edges(fd, db, o, mut pc)?
+    let w = window()
+    let start: u64 = 0
+    for hop in 0..o.hops {
+        let end = g.queue.len()
+        if start == end { break }
+        for j in start..end {
+            let id = g.queue[j].clone()
+            if o.direction != "in" {
+                let prefix = "$EDGE_PREFIX${escape_segment(id)}/"
+                if !o.relation.is_empty() { prefix.push("${escape_segment(o.relation)}/") }
+                for e in entries_cached(fd, db.view, prefix, mut pc)? {
+                    follow_edge(fd, db, o, e, false, hop + 1, mut g, mut w, mut pc)?
+                    if g.truncated && g.emitted.len() >= o.max_edges { return }
+                }
+            }
+            if reverse.targets.get_cloned_str(id) is .Some(pos) {
+                for i in reverse.buckets[pos] {
+                    follow_edge(fd, db, o, reverse.keys[i], true, hop + 1, mut g, mut w, mut pc)?
+                    if g.truncated && g.emitted.len() >= o.max_edges { return }
+                }
+            }
+        }
+        start = end
+    }
+}
+
+priv fn context_result(fd: std.os.Fd, db: Database, o: Traversal, ids: [str], seeds: str, truncated: bool, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let g = Expansion {
+        seen: std.SecureMap.with_key(db.seed), emitted: std.SecureMap.with_key(db.seed), truncated,
+        nodes: std.bytes.Bytes.new(), edges: std.bytes.Bytes.new(), doc: window()
+    }
+    g.nodes.push_str("{\"commit\":${db.view.state.gen},\"rev\":${o.target},\"seeds\":$seeds,\"nodes\":[")
+    for id in ids {
+        if !include_node(fd, db, o, id, 0, mut g, mut pc)? { fail err("ERR_CORRUPT") }
+    }
+    expand_edges(fd, db, o, mut g, mut pc)?
+    g.nodes.push_str("],\"edges\":[")
+    g.edges.push_str("],\"truncated\":${g.truncated}}\n")
+    check_context_size(g)?
+    std.sys.Stdio.write_out(g.nodes)?
+    std.sys.Stdio.write_out(g.edges)?
+}

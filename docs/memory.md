@@ -6,7 +6,7 @@ Run `make demo-memory` for a checked [branch review](../examples/agent_memory.py
 
 ## Text and hybrid retrieval
 
-BloodDB v0.7.0 (Blood 0.0.23) supports `search DB --text QUERY` on plain and memory-enabled format 2 databases. Add `--vector ARRAY` for reciprocal rank fusion of BM25 and exact SIMD cosine (k = 60). Both channels honor the same prefix and selected branch, snapshot, commit or revision. [Scoring rules](query-engine.md#text-and-hybrid-search) cover tokenization, ties, missing scores and cost. A vector-only result can lack a live document. Delete both records together when that matters.
+BloodDB v0.8.0-dev (Blood 0.0.23) supports `search DB --text QUERY` on plain and memory-enabled format 2 databases. Add `--vector ARRAY` for reciprocal rank fusion of BM25 and exact SIMD cosine (k = 60). Both channels honor the same prefix and selected branch, snapshot, commit or revision. [Scoring rules](query-engine.md#text-and-hybrid-search) cover tokenization, ties, missing scores and cost. A vector-only result can lack a live document. Delete both records together when that matters.
 
 In Python, call `db.search(text="installation", snapshot="baseline")` or `db.search(text="installation", vector=[1, 0, 0], branch="editor", limit=3)`. Use `at=3` for a revision ceiling. Positional `db.search("guide")` still uses the stored vector ID.
 
@@ -60,6 +60,23 @@ The [SIMD kernel](../src/vector_math.blood) folds groups of four f32 components 
 - `edge DB add FROM REL TO [JSON]` creates or replaces one directed relation. Properties default to `{}` and must be a valid JSON object.
 - `edge DB list ID [--relation REL] [--incoming]` emits JSONL. The default lists outgoing edges via a prefix scan. The optional incoming view scans the edge namespace. Self-loops are valid.
 - `edge DB remove FROM REL TO` appends a tombstone. There are no foreign keys or cascading deletes. An edge can precede its endpoints. Editing or deleting a document does not implicitly change vectors or links.
+
+## Graph context in one call
+
+`context` ranks seeds, reads their documents and follows directed edges under one read lock on a memory-enabled format 2 file. All three stages share one branch, snapshot, commit or first-parent revision ceiling. No model or embedding service is invoked.
+
+```sh
+blooddb context memory.bdb --text installation --snapshot baseline --limit 1 --hops 2 --direction both
+blooddb context memory.bdb --vector '[1,0,0]' --branch editor --relation links --max-nodes 16
+blooddb context memory.bdb --text guide --id guide --rev 5 --explain
+```
+
+- Supply `--text`, `--vector` or both. The vector can be an array, `--stdin` or `--f32le`. Use `--id ID` in place of `--vector` for a stored embedding in the same view. `--limit` chooses the number of ranked seeds (default 10, maximum 1,024). `--explain` adds the same [scoring details](query-engine.md#explaining-a-ranking) as search.
+- The result has `commit`, `rev`, `seeds`, `nodes`, `edges` and `truncated`. Seeds match the corresponding search hits. Nodes include the seeds at `hop: 0`, then neighbors at minimum distance. A live node has `id`, `hop`, `found: true`, `rev`, `type` and a `doc`, `text` or `base64` payload. An absent endpoint remains traversable with `found: false`. Physical vector and edge records never appear as node payloads.
+- `--prefix` and repeated [`--where` predicates](query-engine.md#filtering-by-metadata) apply to **every** node. Out-of-scope nodes and their links are skipped. A filter also excludes missing endpoints. `--relation` is an exact, case-sensitive relation name. A filter constrains returned records and traversal, and does not provide authorization or redact properties of eligible edges.
+- `--hops` is 1–8 (default 1). The default direction is `out`. Use `in` to traverse backwards or `both` for outgoing then incoming. Breadth-first traversal processes seeds in rank order, then nodes in discovery order. Each adjacency list follows encoded edge-key order. Cycles, self-loops and parallel relations are allowed. Each logical node and each directed edge appears at most once. Edges retain direction, revision and properties.
+- `--max-nodes` includes seeds (default 64, range 1–1,024). `--max-edges` defaults to 128 (range 1–4,096). `truncated` is true when a budget suppresses eligible output. The requested seed limit and hop count define the query itself. The full response is limited to 16 MiB. A smaller host buffer can still reject it.
+- Outgoing traversal uses primary-tree prefixes. Incoming or bidirectional traversal constructs a temporary reverse directory from edge keys once per call. Its memory scales with the edge namespace. The limits bound returned nodes and edges, not the initial ranking scan or directory.
 
 ## Versioning and interoperability
 
