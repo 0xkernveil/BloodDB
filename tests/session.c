@@ -83,6 +83,10 @@ int main(int argc, char **argv) {
     expect(h, "[\"get\",\"session.bdb\",\"missing\"]", 3, "ERR_NOT_FOUND");
     expect(h, "[\"get\",\"other.bdb\",\"task\"]", 2, "ERR_INVALID_ARG");
 
+    expect(h, "[\"review\",\"session.bdb\",\"work\"]", 0, "\"verdict\":\"CLEAN\"");
+    expect(h, "[\"merge\",\"session.bdb\",\"work\",\"--only\",\"task\",\"--preview\"]", 0, "\"changes\":1");
+    expect(h, "[\"bisect\",\"session.bdb\",\"--branch\",\"work\",\"--text\",\"needle\","
+              "\"--expect\",\"task\",\"--top\",\"1\"]", 0, "\"passing\":false");
     assert(cli_run("--durability buffered put session.bdb task '{\"n\":9}'") == 0);
     expect(h, "[\"get\",\"session.bdb\",\"task\",\"--raw\"]", 0, "{\"n\":9}");
 

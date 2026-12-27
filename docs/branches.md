@@ -71,7 +71,24 @@ The head's `commit` can differ from the value's `rev`. A hit carries `kind` and 
 1. Unchanged source keys and equal values need no edits. A source change with an unchanged target is accepted, including deletion.
 2. By default, different concurrent changes on one key are conflicts, including delete versus edit. `--json-fields` can combine disjoint changes to top-level properties when all three versions are JSON objects. Field names are decoded, sorted and re-encoded. Raw tokens, including number spellings, arrays and nested objects, compare as units. An absent field differs from JSON null.
 3. `--dry-run` reports proposed changes, both heads, the base and sorted conflicts. It writes nothing. `--resolve ID ours|theirs` resolves one conflict. Repeat for more keys. `--ours` or `--theirs` supplies a default for remaining conflicts. Unused or duplicate explicit choices are errors. `--if-source N` can guard the other reviewed head too.
-4. Any unresolved conflict aborts the whole operation with `ERR_CONFLICT` and exit 5. Successful publication appends one two-parent commit, even if only ancestry changed. Re-merging an ancestor is a no-op. The destination keeps its own index declaration. The operation must fit a single transaction.
+4. Any unresolved conflict aborts the whole operation with `ERR_CONFLICT` and exit 5. An unfiltered merge appends one two-parent commit, even if only ancestry changed. Re-merging an ancestor is a no-op. The destination keeps its own index declaration. The operation must fit a single transaction.
+
+## Review and selective merge
+
+In v0.7.0, `review DB SOURCE [--into TARGET] [--protect PREFIX]...` reports proposed changes relative to the same three-way base as merge. TARGET defaults to the active branch. Identical target values and unchanged source values are omitted. `base`, `ours` and `theirs` are commit generations. Review leaves both heads unchanged.
+
+- Document and vector lists contain logical IDs. Edge lists use complete escaped `@edge/` keys. Property changes appear under `edges.updated`. All default key conflicts appear in `documents.conflicts` with the stored key, three cell summaries, overlapping JSON field names and `auto_mergeable` for the optional field policy. An empty field list can also indicate a non-JSON conflict.
+- `vectors.stale_embeddings` flags a proposed document addition or update with a live target embedding and no source vector rewrite since the base. This checks write history. Semantic embedding quality requires separate evaluation.
+- `--protect` checks the stored key, logical vector ID and both decoded edge endpoints using case-sensitive prefixes. Matching changes appear once by stored key. A conflict or protected change yields `BLOCKED`. Otherwise any deletion or stale embedding yields `REVIEW_REQUIRED`. Remaining reviews are `CLEAN`. Protection is advisory. The caller must enforce the verdict.
+
+```sh
+blooddb review notes.bdb agent --into main --protect policy/
+blooddb merge notes.bdb agent --branch main --preview --json-fields --only guide --only faq
+# Substitute both commit numbers from that preview before applying.
+blooddb merge notes.bdb agent --branch main --json-fields --only guide --only faq --if-head 5 --if-source-head 4
+```
+
+Use repeated `--only ID` to admit matches or repeated `--exclude ID` to skip them. Empty IDs and mixing modes are invalid. Matching includes the exact stored key and, in memory databases, the vector for a selected ID and any edge incident to it. An edge matches either endpoint. Excluding one endpoint excludes the whole edge. This never selects the document at the opposite end implicitly. A filtered merge stages selected keys together, aborts on any unresolved selected conflict, and publishes one ordinary first-parent edit if anything changed. It leaves the merge base intact so later reviews can still see omitted changes. Further edits to copied keys may require explicit resolution. `--preview` aliases `--dry-run` and `--if-source-head` aliases `--if-source`.
 
 ## Compaction and retention
 

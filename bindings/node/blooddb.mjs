@@ -65,16 +65,25 @@ function record(value) {
 
 const view = ["branch", "snapshot", "commit"];
 const write = ["branch", "ifHead"];
-const switches = ["dryRun", "jsonFields", "values", "incoming", "memory"];
+const switches = ["failOnRegression", "dryRun", "jsonFields", "values", "incoming", "memory"];
 function flags(options, allowed) {
   const keys = Object.keys(record(options));
   if (keys.filter(k => view.includes(k) || k === "at").length > 1) throw new TypeError("Select one read view");
+  if (keys.includes("only") && keys.includes("exclude")) throw new TypeError("Choose only or exclude");
   const result = [];
   for (const key of keys) {
     if (!allowed.includes(key)) throw new TypeError("Unknown option " + key);
     const flag = "--" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
     const value = options[key];
-    if (switches.includes(key)) {
+    if (["only", "exclude", "protect"].includes(key)) {
+      if (!Array.isArray(value) || !value.length) throw new TypeError("Expected a non-empty array");
+      for (const id of value) {
+        if (!string(id)) throw new TypeError("Empty ID");
+        result.push(flag, id);
+      }
+    } else if (["k", "top", "maxSteps"].includes(key)) {
+      result.push(flag, integer(value, 1));
+    } else if (switches.includes(key)) {
       if (typeof value !== "boolean") throw new TypeError("Expected a boolean for " + key);
       if (value) result.push(flag);
     } else if (["ifHead", "ifSource", "commit", "base", "limit", "rev", "at"].includes(key)) {
@@ -96,7 +105,7 @@ function embedding(values) {
 
 function database(backend, invoke) {
   const execute = (args, data = new Uint8Array()) => {
-    if (!Array.isArray(args) || !args.length || !/^(?:[a-z]+|get-many)$/.test(string(args[0]))) {
+    if (!Array.isArray(args) || !args.length || !/^(?:[a-z]+|get-many|search-diff)$/.test(string(args[0]))) {
       throw new TypeError("Expected a BloodDB command without a database path");
     }
     for (const arg of args) string(arg);
@@ -113,6 +122,15 @@ function database(backend, invoke) {
   };
   const json = (args, data) => JSON.parse(decoder.decode(execute(args, data)));
   const rows = (args, data) => decoder.decode(execute(args, data)).split("\n").filter(Boolean).map(row => JSON.parse(row));
+
+  function ranked(op, query, options) {
+    const {text, vector, ...extra} = record(query);
+    if (Object.keys(extra).length) throw new TypeError("Unknown search field");
+    const args = [op, "--text", string(text), ...options];
+    if (vector === undefined) return json(args);
+    const [mode, data] = embedding(vector);
+    return json([...args, "--vector", mode], data);
+  }
 
   return {
     backend, execute, json, rows,
@@ -163,11 +181,32 @@ function database(backend, invoke) {
       }
       return json(["diff", from, to, ...flags(options, ["values", "prefix"])]);
     },
+    review(source, options = {}) {
+      return json(["review", source, ...flags(options, ["into", "protect"])]);
+    },
+    searchDiff(from, to, query, options = {}) {
+      return ranked("search-diff", query, ["--from", from, "--to", to, ...flags(options, ["limit", "prefix"])]);
+    },
+    bisect(query, options) {
+      const {from, to, ...extra} = record(options);
+      const args = flags(extra, ["branch", "prefix", "maxSteps", "top", "expect"]);
+      if (from !== undefined) args.push("--from", integer(from, 1));
+      if (to !== undefined) args.push("--to", integer(to, 1));
+      return ranked("bisect", query, args);
+    },
+    eval(queries, options) {
+      const {compare, ...extra} = record(options);
+      if (!Array.isArray(compare) || compare.length !== 2 || !Array.isArray(queries) ||
+          queries.length < 1 || queries.length > 256) throw new TypeError("Expected two views and 1 to 256 queries");
+      const data = Array.from(queries, q => encode(record(q))).join("\n");
+      return json(["eval", "--suite-stdin", "--compare", ...compare,
+        ...flags(extra, ["prefix", "k", "failOnRegression"])], data);
+    },
     previewMerge(source, options = {}) {
-      return json(["merge", source, "--dry-run", ...flags(options, ["branch", "jsonFields", "base"])]);
+      return json(["merge", source, "--dry-run", ...flags(options, ["branch", "jsonFields", "base", "only", "exclude"])]);
     },
     merge(source, options = {}) {
-      const args = flags(options, [...write, "jsonFields", "ifSource", "base"]);
+      const args = flags(options, [...write, "jsonFields", "ifSource", "base", "only", "exclude"]);
       if (!Object.keys(options).includes("ifHead") || !Object.keys(options).includes("ifSource")) {
         throw new TypeError("Pass ifHead and ifSource from previewMerge");
       }
@@ -179,12 +218,7 @@ function database(backend, invoke) {
     },
     search(query, options = {}) {
       if (query && Object.hasOwn(query, "text")) {
-        const {text, vector, ...extra} = record(query);
-        if (Object.keys(extra).length) throw new TypeError("Unknown search field");
-        const args = ["search", "--text", string(text), ...flags(options, [...view, "at", "prefix", "limit"])];
-        if (vector === undefined) return json(args);
-        const [mode, data] = embedding(vector);
-        return json([...args, "--vector", mode], data);
+        return ranked("search", query, flags(options, [...view, "at", "prefix", "limit"]));
       }
       const [mode, data] = typeof query === "string" ? ["--id", undefined] : embedding(query);
       const selection = mode === "--id" ? [mode, query] : [mode];

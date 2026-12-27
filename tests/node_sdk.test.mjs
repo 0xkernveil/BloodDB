@@ -28,6 +28,28 @@ for (const backend of ["cli", "wasm"]) {
     return db;
   }
 
+  test(backend + " / review, retrieval regression and selective merge", async t => {
+    const db = await fresh(t, true);
+    db.put("d", "hit");
+    db.branch("agent");
+    db.put("d", "miss", {branch: "agent"});
+    const compare = ["branch:main", "branch:agent"];
+    const review = db.review("agent", {protect: ["d"]});
+    assert.equal(review.verdict, "BLOCKED");
+    assert.equal(db.searchDiff(...compare, {text: "hit", vector: [1]}).summary.exited, 1);
+    assert.equal(db.bisect({text: "hit"}, {top: 1, expect: "d", branch: "agent"}).culprit_rev, 2);
+    const queries = [{id: "q", text: "hit", relevant: ["d"]}];
+    assert.equal(db.eval(queries, {compare}).aggregate.delta_recall, -1);
+    assert.throws(() => db.eval(queries, {compare, failOnRegression: true}), error("ERR_REGRESSION", 1));
+    if (backend === "wasm") {
+      assert.throws(() => db.execute(["eval", "--suite", "file", "--compare", ...compare]), error("ERR_INVALID_ARG", 2));
+    }
+    assert.throws(() => db.previewMerge("agent", {only: ["d"], exclude: ["z"]}), TypeError);
+    const preview = db.previewMerge("agent", {exclude: ["other"]});
+    db.merge("agent", {only: ["d"], ifHead: preview.ours, ifSource: preview.theirs});
+    assert.equal(db.get("d").text, "miss");
+  });
+
   test(backend + " / getMany pins heads, preserves key order and distinguishes misses", async t => {
     const db = await fresh(t);
     const raw = '{"n":1.2300, "max":9223372036854775807}';

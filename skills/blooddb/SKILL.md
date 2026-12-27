@@ -7,7 +7,7 @@ description: Use BloodDB (.bdb) through MCP tools, the CLI, Python or the Node.j
 
 Use one local file for related history. Give parallel agents separate writable branches and serialize file access. Branches provide no access control and cannot undo changes to external files or services.
 
-**v0.6.0 experimental** · Local suites ran on macOS arm64 and Linux x86_64 with pre-alpha Blood 0.0.22. Hosted CI also passed on Linux arm64. See [platform evidence](../../docs/platforms.md). For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
+**v0.7.0 experimental** · Build with pinned Blood 0.0.23. See [platform evidence](../../docs/platforms.md). For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
 
 ## Before touching data
 
@@ -27,6 +27,22 @@ If `blooddb_status` is available, use the [configured server](../../mcp/README.m
 4. Call `blooddb_diff` with `{"from":"main","to":"agent-1","values":true}` when values are safe to disclose. Call `blooddb_merge` with `{"source":"agent-1","branch":"main","dry_run":true,"json_fields":true}`. Ensure `from` and `to` equal the preview's `ours` and `theirs`. Check conflicts and inspect every proposed change.
 5. After approval, repeat the merge with the same source, destination and field mode. Set `dry_run` to `false` and supply `if_head=ours` and `if_source=theirs` from the reviewed preview. Recheck the result at the returned commit and call `blooddb_verify`. Stop on `isError`. For a stale head, start review again.
 6. To reject a draft, drop only the authorized inactive branch via `blooddb_branch_delete`. For one prior value use `blooddb_history`, then `blooddb_restore` with `id`, `rev`, `branch` and the current reviewed `if_head`. Restoration appends a revision.
+
+## Reviewing memory and search quality
+
+Run `blooddb_review` with `source`, `into` and optional `protect` prefixes. Respect the user's protection policy. Check `documents.conflicts`, `vectors.stale_embeddings` and deletions. The verdict does not enforce a merge policy. When selecting changes, repeat the same `only` or `exclude` array on preview and apply, with both reviewed heads. Matching vectors and incident edges are included. A filtered merge preserves the original merge base.
+
+For a missing hit, compare `snapshot:base` to `branch:agent` with `blooddb_search_diff`. Use `blooddb_bisect` with `expect`, `text` and `top` on the affected branch. Inspect transitions, `culprit_changes` and `truncated`. A candidate commit alone does not establish cause. Use `blooddb_eval` with an inline `queries` array and a two-selector `compare` array. Inspect both aggregate and per-query metrics. Never pass a host path to MCP.
+
+```sh
+blooddb review DB agent --into main --protect policy/
+blooddb search-diff DB --from snapshot:base --to branch:agent --text guide
+blooddb bisect DB --branch agent --text guide --expect docs/intro --top 5
+echo '{"id":"intro","text":"guide","relevant":["docs/intro"]}' |
+  blooddb eval DB --suite-stdin --compare snapshot:base branch:agent --fail-on-regression
+```
+
+Python `Database` and `Session` expose `review("agent", protect=["policy/"])`, `search_diff("snapshot:base", "branch:agent", text="guide")`, `bisect(text="guide", expect="docs/intro", top=5)` and `eval(queries, compare=["snapshot:base", "branch:agent"])`. Use `merge("agent", preview=True, only=["docs/intro"])` first. Guard the approved call with `if_head` and `if_source_head`. These methods default to 2 MiB response capacity.
 
 ## Reading the same keys across branches
 

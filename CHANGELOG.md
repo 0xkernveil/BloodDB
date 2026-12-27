@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## [0.7.0] - Unreleased
+
+- Added [retrieval regression tools](docs/query-engine.md#retrieval-regression). Compare ranked hits, scan a bounded first-parent history and evaluate JSONL suites with Recall, MRR and NDCG. An optional aggregate regression gate exits with status 1.
+- Added [branch review and selective merges](docs/branches.md#review-and-selective-merge) for documents, embeddings and graph edges. Filtered merges publish ordinary edits so omitted changes stay eligible for a later merge.
+- BM25 now folds uppercase Russian Cyrillic and Latin-1 letters. The ranking change requires no migration. Format 2 and required feature bits remain unchanged.
+- Exposed the new commands through the native ABI, sessions, Python, Node/TypeScript, WebAssembly and MCP. MCP accepts inline evaluation queries only.
 
 - Added optional `--lock-timeout-ms N` so a contended advisory lock can retry with bounded backoff instead of failing immediately. The default `0` keeps fail-fast `ERR_IO`. The CLI, C ABI, Python, Node CLI backend and MCP server share the same engine contract. The file format is unchanged.
 - Pinned Blood 0.0.23 and versioned the bootstrap cache.

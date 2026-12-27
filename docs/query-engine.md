@@ -1,6 +1,6 @@
 # BloodDB queries
 
-## v0.6.0 on format 2
+## v0.7.0 on format 2
 
 - `get DB ID` resolves the current key through a bounded overlay and the primary tree. `--rev N` and `history DB ID` additionally follow decreasing offsets in the selected history.
 - [`get-many`](branches.md#reading-keys-across-branches) resolves an ordered set of keys at multiple branch heads under the same lock. Explicit names use catalog point lookups. A prefix uses a bounded catalog scan merged with the active and latest branch-specific heads. The engine loads one view at a time and shares page and record buffers across lookups.
@@ -19,12 +19,33 @@ blooddb search DB --text 'CVE-2026-1234' --vector '[1,0,0,0]' --snapshot baselin
 Select at most one of `--branch B`, `--snapshot S`, `--commit N` or `--at R`. The default is the active branch. A positive `--at` sets the same first-parent revision ceiling as `get --rev` for every document and vector. This can select part of a multi-row commit. A revision below the retention floor fails with `ERR_HISTORY_PRUNED`, one beyond the global latest with `ERR_REV_OUT_OF_RANGE`. The response's `commit` is the selected tip even when a revision ceiling applies.
 
 1. Restrict both streams by logical ID prefix (case-sensitive UTF-8 bytes) and resolve live values. The BM25 corpus includes every text and JSON document in scope, including zero-token documents. It excludes byte rows and, on memory files, reserved vector and edge records. Recursively tokenize decoded JSON string values separately, skipping keys, numbers, booleans and null.
-2. Keep runs of ASCII letters, digits, underscore and non-ASCII UTF-8 bytes. Fold ASCII A–Z only. There is no Unicode normalization, language segmentation or stemming. `ERR_CORRUPT` stays one token and `CVE-2026-1234` yields `cve`, `2026`, `1234`. A query must have 1–256 distinct tokens. Multiple terms match as OR. Repetitions in the query count once.
+2. Keep runs of ASCII letters, digits, underscore and non-ASCII UTF-8 bytes. Fold ASCII A-Z, Cyrillic U+0410-U+042F and Latin-1 U+00C0-U+00D6 and U+00D8-U+00DE by adding 32. Map U+0401 to U+0451. Other UTF-8 bytes stay unchanged. There is no Unicode normalization, language segmentation or stemming. `ERR_CORRUPT` stays one token and `CVE-2026-1234` yields `cve`, `2026`, `1234`. A query must have 1–256 distinct tokens. Multiple terms match as OR. Repetitions in the query count once.
 3. For each matching term, compute `ln(1 + (N - df + 0.5)/(df + 0.5)) × tf × 2.2 / (tf + 1.2 × (0.25 + 0.75 × dl/avgdl))`. Here N counts documents, df counts documents containing that term, tf counts its occurrences in this document, dl counts all its tokens and avgdl is the corpus mean. BM25 uses k1 = 1.2 and b = 0.75. Sum contributions in ascending order to keep permutations of the query equivalent.
 4. With `--vector`, require memory and rank all live embeddings of matching dimension by [exact SIMD cosine](memory.md), including negative scores. Supply a JSON array, or use `--vector --stdin` for JSON or `--vector --f32le` for packed bytes. Fuse the union of both rankings by logical ID. Each present, one-based rank contributes `1/(60 + rank)`. Vectors are independent records, so a deleted document can still have a vector hit.
 5. Sort descending by score, breaking every tie by ascending UTF-8 ID. Compare RRF sums as exact fractions, including single-channel hits. For example, ranks (12, 28) and (6, 39) both yield 5/198, so the smaller ID wins even at the cutoff. Only the returned RRF score uses floating point. Apply `--limit` last (1–1,024, default 10). Each entry in `hits` contains `id`, `score` (BM25 alone or fused RRF), `text_score`, `vector_score`, `text_rank` and `vector_rank`. A missing channel has null score and rank.
 
 [Search](../src/search.blood) scans matching rows on demand, retaining key offsets, matching term counts and candidate ranks in memory. A small limit bounds output only. No tokenizer data, new required features or indexes are written. Use the existing vector-only command when a bounded top-K heap is preferable.
+
+## Retrieval regression
+
+Each command runs under one read lock. Both views use the exact same ranking code as `search`. A view is `branch:NAME`, `snapshot:NAME` or `rev:N`. The last applies the active branch's `--at` ceiling, including partial atomic batches. The reported `commit` is the selected tip and `rev` is the ceiling or the tip's latest revision. Bare names, missing references, extra colons, zero and future revisions are invalid arguments. Retention still applies. These operations can be expensive because each search scans the selected corpus.
+
+```sh
+blooddb search-diff notes.bdb --from snapshot:base --to branch:draft --text guide --limit 5
+blooddb bisect notes.bdb --text guide --expect docs/intro --top 5 --branch draft --max-steps 64
+blooddb eval notes.bdb --suite-stdin --compare snapshot:base branch:draft --k 5 <<'JSONL'
+{"id":"intro","text":"guide","relevant":["docs/intro","docs/setup"]}
+{"id":"setup","text":"install","vector":[1,0],"relevant":["docs/setup"],"k":3}
+JSONL
+```
+
+All three accept `--prefix P`. For `search-diff` and `bisect` add `--vector ARRAY` or `--vector-f32le-stdin` for hybrid ranking. The latter reads packed little-endian f32 components. K is 1-1024, default 10 except for the required `--top`.
+
+- **Search diff** returns the union of both top-K lists in destination order followed by exits in original order. Ranks start at one. `rank_delta = from_rank - to_rank`, so positive means up. Missing ranks, scores and inapplicable deltas are null. Unchanged means same rank even when scores or contributing channels differ.
+- **Bisect** inspects actual first-parent commits on the requested branch (default active), newest first, then evaluates the selected window oldest first. Optional `--from REV` and `--to REV` are inclusive bounds on commit-end row revisions. `--max-steps` limits visited commits, including those newer than the upper bound (default 256, range 1-1024). An empty window is invalid. `truncated` means older commits remain in range. `monotonic` means at most one pass/fail transition in the observed window. Missing the cutoff gives a null rank. Only a final failure with an observed regression has a `culprit_rev`. Its `culprit_changes` lists the actual writes of that commit, including same-value rewrites, with logical vector IDs and encoded edge keys. Those writes are candidates for investigation. The scan does not establish causality.
+- **Eval** takes `--suite PATH` on native hosts or `--suite-stdin` everywhere. Supply 1-256 UTF-8 JSON objects, one per line, up to 1 MiB total. Use unique query IDs, nonempty tokenizable text and 1-1024 distinct relevant IDs. Optional `k` overrides the command default. Optional numeric `vector` follows the memory f32 contract. Unknown or repeated fields, malformed JSON, unsupported numbers, blank lines, NUL in strings and invalid IDs fail the request.
+- **Scoring** uses binary relevance. Recall divides relevant hits by the full relevant set size. Reciprocal rank is one over the first relevant rank or zero. NDCG divides the sum of `1/log2(rank + 1)` for relevant hits by the ideal sum over the first `min(K, relevant count)` positions. Each aggregate is the arithmetic mean across queries. Deltas are destination minus baseline. A query may both improve and regress on different metrics.
+- **CI gate** with `--fail-on-regression` fails when any aggregate decreases. Success writes the report to stdout with exit 0. A regression writes only a structured `ERR_REGRESSION` diagnostic to stderr with exit 1 and the full report under `error.report`. Native bindings and WASM return the same diagnostic. Without the gate, inspect `regressed` and the per-query flags.
 
 There is no SQL evaluator or projection command. [The original research](../research/blood-capabilities.md) verified derived decoding only.
 

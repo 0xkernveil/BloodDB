@@ -1,0 +1,119 @@
+namespace blooddb
+
+priv struct ChangeSet {
+    added: Vec<str> = []
+    updated: Vec<str> = []
+    deleted: Vec<str> = []
+}
+
+priv struct Changes {
+    documents: ChangeSet
+    vectors: ChangeSet
+    edges: ChangeSet
+}
+
+priv fn empty_changes() -> Changes {
+    Changes { documents: ChangeSet {}, vectors: ChangeSet {}, edges: ChangeSet {} }
+}
+
+priv fn classify(mut changes: ChangeSet, id: str, existed: bool, deleted: bool) {
+    if deleted { changes.deleted.push(id.clone()) }
+    else if existed { changes.updated.push(id.clone()) }
+    else { changes.added.push(id.clone()) }
+}
+
+priv fn record_change(mut changes: Changes, key: str, memory: bool, existed: bool, deleted: bool) {
+    if memory && std.text.starts_with(key, VECTOR_PREFIX) {
+        classify(mut changes.vectors, std.text.strip_prefix(key, VECTOR_PREFIX) ?? "", existed, deleted)
+    } else if memory && std.text.starts_with(key, EDGE_PREFIX) {
+        classify(mut changes.edges, key, existed, deleted)
+    } else { classify(mut changes.documents, key, existed, deleted) }
+}
+
+priv fn change_json(c: ChangeSet, removal: str) -> str {
+    "\"added\":${std.json.encode(c.added)},\"updated\":${std.json.encode(c.updated)},\"$removal\":${std.json.encode(c.deleted)}"
+}
+
+priv fn protected_key(key: str, memory: bool, prefixes: Vec<str>) -> bool fails { Error } {
+    for prefix in prefixes {
+        if std.text.starts_with(key, prefix) { return true }
+        if !memory { continue }
+        if std.text.starts_with(key, VECTOR_PREFIX) && std.text.starts_with(std.text.strip_prefix(key, VECTOR_PREFIX) ?? "", prefix) { return true }
+        if std.text.starts_with(key, EDGE_PREFIX) {
+            let edge = parse_edge(key)?
+            if std.text.starts_with(edge.source, prefix) || std.text.starts_with(edge.target, prefix) { return true }
+        }
+    }
+    false
+}
+
+priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str])
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if a.len < 3 || !valid_name(a[2]) { fail err("ERR_INVALID_ARG") }
+    let source = a[2]
+    let target = ""
+    let prefixes: Vec<str> = []
+    let i: u64 = 3
+    while i < a.len {
+        if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
+        let arg = a[i + 1]
+        if a[i] == "--into" && target.is_empty() && valid_name(arg) { target = arg.clone() }
+        else if a[i] == "--protect" && !arg.is_empty() { prefixes.push(arg.clone()) }
+        else { fail err("ERR_INVALID_ARG") }
+        i += 2
+    }
+    if target.is_empty() { target = db.current.active.clone() }
+    if target == source { fail err("ERR_INVALID_ARG") }
+    select_read_view(fd, mut db, "--branch", target)?
+    let point = lookup_ref(fd, db, "b/$source")?
+    let common = choose_base(fd, db, db.view.point, point, .None)?
+    let base = load_view(fd, common, db.slot.end, db.seed)?
+    let other = load_view(fd, point, db.slot.end, db.seed)?
+    let keys = candidate_keys(fd, db, common, point, "")?
+    let changes = empty_changes()
+    let protected: Vec<str> = []
+    let stale: Vec<str> = []
+    let conflicts = ""
+    let ca = window()
+    let cb = window()
+    let cc = window()
+    let x = window()
+    let y = window()
+    let z = window()
+    for key in keys {
+        let old = read_cell(fd, base, key, mut ca, mut x)?
+        let theirs = read_cell(fd, other, key, mut cc, mut z)?
+        if equal_cell(old, x, theirs, z) { continue }
+        let ours = read_cell(fd, db.view, key, mut cb, mut y)?
+        if equal_cell(ours, y, theirs, z) { continue }
+        record_change(mut changes, key, db.memory, old.row.is_some(), theirs.row.is_none())
+        if protected_key(key, db.memory, prefixes)? { protected.push(key.clone()) }
+        if !equal_cell(ours, y, old, x) {
+            let fields: Vec<str> = []
+            let automatic = reconcile_json(old, x, ours, y, theirs, z, db.seed, mut fields)?.is_some()
+            if !conflicts.is_empty() { conflicts.push(",") }
+            conflicts.push("{\"id\":${std.json.encode(key)},\"base\":${cell_summary(old)},\"ours\":${cell_summary(ours)},\"theirs\":${cell_summary(theirs)},\"fields\":${std.json.encode(fields)},\"auto_mergeable\":$automatic}")
+        }
+        if db.memory && theirs.row.is_some() && !std.text.starts_with(key, VECTOR_PREFIX) &&
+            !std.text.starts_with(key, EDGE_PREFIX) && key.len() + VECTOR_PREFIX.len() <= MAX_ID {
+            let vector = "$VECTOR_PREFIX$key"
+            let prior = find_link(fd, base, vector, mut ca)?
+            let next = find_link(fd, other, vector, mut cc)?
+            if same_link(prior, next) && read_cell(fd, db.view, vector, mut cb, mut y)?.row.is_some() {
+                stale.push(key.clone())
+            }
+        }
+    }
+    let verdict = if !conflicts.is_empty() || !protected.is_empty() { "BLOCKED" }
+        else if !stale.is_empty() || !changes.documents.deleted.is_empty() ||
+            !changes.vectors.deleted.is_empty() || !changes.edges.deleted.is_empty() { "REVIEW_REQUIRED" }
+        else { "CLEAN" }
+    let heads = "\"base\":${base.state.gen},\"ours\":${db.view.state.gen},\"theirs\":${other.state.gen}"
+    let docs = change_json(changes.documents, "deleted")
+    let vectors = change_json(changes.vectors, "deleted")
+    let edges = change_json(changes.edges, "removed")
+    let report = "{\"source\":${std.json.encode(source)},\"target\":${std.json.encode(target)},$heads,"
+    report.push("\"documents\":{$docs,\"conflicts\":[$conflicts]},\"vectors\":{$vectors,\"stale_embeddings\":${std.json.encode(stale)}},")
+    report.push("\"edges\":{$edges},\"protected_modifications\":${std.json.encode(protected)},\"verdict\":\"$verdict\"}")
+    out(report)?
+}

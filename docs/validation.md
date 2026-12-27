@@ -1,5 +1,16 @@
 # BloodDB verification record
 
+## v0.7.0 Core · 2026-12-27
+
+Local execution on macOS 26.6.2 arm64 used the SHA-256-verified Blood `0.0.23 (#d1b78d0b, store vintage #ce5d0f30)`, Python 3.14.5 and Node 22.22.3. The base was `827c4d1`.
+
+- `make test-all` passed 31 native Blood tests, 145 Python tests including 32 MCP tests, three 1,000-step differential runs (13, 42, 129), dynamic and static one-shot and session C clients, ctypes and session smoke tests, WASM interchange with 500 lookups, six playground guides and 22 Node SDK tests. Indexed history passed through 25,583 revisions with 3,327 merged changes and 5,935 live keys. Lint reported zero findings.
+- `make sanitize` passed all 145 Python tests with each diagnostic CLI (ASan and UBSan). Separately, `blood test --engine native` passed 31 tests each with `--asan` and `--ubsan`. The independently built native library and WASM module were outside this instrumentation.
+- `make test-node-types` passed under TypeScript 6.0.3 in strict NodeNext mode with the ES2022 library alone. The three generated playground pages matched byte-for-byte (1,410,818 bytes). WASM checks ran in Node. Browser rendering and other operating systems were outside this run.
+- [Regression and review tests](../tests/test_analysis.py) cover historical cutoffs, packed vector input, both native Python clients, repeated regressions, stale guards, filtered conflict rollback, protected edge endpoints and malformed suites. [MCP tests](../tests/test_mcp.py) also passed separately over stdio with CLI and native backends.
+- Additional synthetic session checks compared 100 search diffs (50 lexical, 50 hybrid, seed 709) to ordinary searches. Independently computed binary relevance metrics matched within `1e-14`. A second check (seed 710) verified transitions across 311 first-parent commits with 45 unrelated writes at seven step caps and checked 200 filtered previews on 120 keys.
+- A CLI compiled from the v0.6.0 tag (`020815c`) using Blood 0.0.23 created a format 2 database with JSON, a vector, a directed edge, a snapshot and a divergent branch. Running `review`, `search-diff`, `bisect` and `eval` left the file byte-identical. After v0.7.0 applied a guarded selective merge, v0.6.0 read the merged value. Both CLIs verified revision 5, seven transactions, three pages and 28,022 bytes.
+
 ## v0.6.0 · 2026-12-24
 
 Local integration on macOS 26.6.2 arm64 used Blood `0.0.22 (#609f4152, store vintage #97d9c993)`, Python 3.14.5 and Node 22.22.3. An earlier run on the same toolchain passed a clean bootstrap with an empty download cache. See [platforms](platforms.md) for all three archive checks.

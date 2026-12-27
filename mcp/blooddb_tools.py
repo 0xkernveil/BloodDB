@@ -55,6 +55,12 @@ EDGE = {"from": ID, "relation": ID, "to": ID}
 ENDPOINT = {**ID, "description": "Branch, branch:NAME, snapshot:NAME, commit:N or @ (active)."}
 PREFIX = {**STRING, "maxLength": 256, "pattern": r"^[^\u0000\r\n]*$"}
 POINT_LIST = {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": True}
+K = {**REV, "maximum": 1024}
+TEXT = {**STRING, "minLength": 1, "maxLength": 16384, "pattern": r"^[^\u0000]+$"}
+SELECTOR = {**STRING, "pattern": r"^(?:(?:branch|snapshot):[^\u0000\r\n:]{1,96}|rev:[0-9]+)$"}
+IDS = {**POINT_LIST, "items": ID}
+QUERY = obj({"id": ID, "text": TEXT, "vector": VECTOR, "relevant": {**IDS, "maxItems": 1024},
+             "k": K}, "id", "text", "relevant")
 POINT_KEYS = {**POINT_LIST, "items": {**ID, "pattern": r"^[^\u0000\r\n,]+$"}}
 POINT_BRANCHES = {**POINT_LIST, "items": {**NAME, "pattern": r"^[^\u0000\r\n:,]+$"}}
 BRANCH_PREFIX = {**STRING, "maxLength": 96, "pattern": r"^[^\u0000\r\n:]*$"}
@@ -120,7 +126,20 @@ def catalog(pinned):
         {"from": ENDPOINT, "to": ENDPOINT, "prefix": PREFIX, "values": BOOL}, "to", read=True)
     add("merge", "Preview with dry_run=true. To apply, pass preview.ours as if_head and "
         "preview.theirs as if_source. json_fields combines independent top-level changes.",
-        {"source": NAME, "dry_run": BOOL, "json_fields": BOOL, "if_source": HEAD, **WRITE}, "source")
+        {"source": NAME, "dry_run": BOOL, "json_fields": BOOL, "if_source": HEAD,
+         "only": IDS, "exclude": IDS, **WRITE}, "source")
+    add("review", "Review the source relative to the merge base. Protect ID prefixes.",
+        {"source": NAME, "into": NAME, "protect": IDS}, "source", read=True)
+    add("search_diff", "Compare top hits between branch:NAME, snapshot:NAME or rev:N views.",
+        {"from": SELECTOR, "to": SELECTOR, "text": TEXT, "vector": VECTOR,
+         "limit": K, "prefix": PREFIX}, "from", "to", "text", read=True)
+    add("bisect", "Scan first-parent history for regressions and recoveries in the top K.",
+        {"text": TEXT, "vector": VECTOR, "expect": ID, "top": K, "branch": NAME,
+         "from": REV, "to": REV, "prefix": PREFIX, "max_steps": K}, "text", "expect", "top", read=True)
+    add("eval", "Compare retrieval metrics on an inline query suite across two views.",
+        {"queries": {"type": "array", "minItems": 1, "maxItems": 256, "items": QUERY},
+         "compare": {"type": "array", "minItems": 2, "maxItems": 2, "items": SELECTOR},
+         "k": K, "prefix": PREFIX, "fail_on_regression": BOOL}, "queries", "compare", read=True)
     add("restore", "Append the value visible at rev on the destination branch.",
         {"id": ID, "rev": REV, **WRITE}, "id", "rev")
     add("vector_put", "Store a nonzero f32 embedding in a memory-enabled database.",
@@ -247,15 +266,36 @@ def command(name, args):
         argv = ["diff", args.get("from", "@"), args["to"]]
         if any(s.startswith("--") for s in argv[1:]):
             raise InvalidInput("Use branch:NAME for a branch starting with --")
+    elif op == "review":
+        argv = ["review", args["source"]]
+        if "into" in args:
+            argv += ["--into", args["into"]]
+        for prefix in args.get("protect", []):
+            argv += ["--protect", prefix]
+    elif op == "eval":
+        argv = ["eval", "--suite-stdin", "--compare", *args["compare"]]
+        data = "\n".join(map(encode, args["queries"])).encode()
+        if "k" in args:
+            argv += ["--k", str(args["k"])]
+        if args.get("fail_on_regression"):
+            argv.append("--fail-on-regression")
     elif op == "merge":
+        if "only" in args and "exclude" in args:
+            raise InvalidInput("Choose only or exclude")
         if not args.get("dry_run") and not {"if_head", "if_source"} <= args.keys():
             raise InvalidInput("Preview with dry_run=true, then supply if_head and if_source")
         argv = ["merge", args["source"]]
+        for key in ("only", "exclude"):
+            for item in args.get(key, []):
+                argv += ["--" + key, item]
     elif op == "vector_put":
         argv = ["vector", "put", args["id"], "--stdin"]
         data = encode(args["vector"]).encode()
-    elif op == "search":
-        argv = ["search", "--text", args["text"]]
+    elif op in ("search", "search_diff", "bisect"):
+        argv = [op.replace("_", "-"), "--text", args["text"]]
+        for key in ("from", "to", "expect", "top", "max_steps"):
+            if key in args:
+                argv += ["--" + key.replace("_", "-"), str(args[key])]
         if "vector" in args:
             argv += ["--vector", "--stdin"]
             data = encode(args["vector"]).encode()

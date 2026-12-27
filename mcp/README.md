@@ -98,12 +98,20 @@ All names below have the `blooddb_` prefix. The default view is the file's activ
 | `history` / `restore` | List `id` revisions. Restore a live value by `id` and positive `rev` as a new revision. |
 | `batch_atomic` | `edits` is an array of 1–1,024 [batch objects](../docs/memory.md) with op `put`, `delete`, `restore`, `vector`, `unvector`, `edge` or `unedge`. Returns `rows`. |
 | `diff` | `to`, optional `from`, `prefix` and `values`. Endpoints accept a branch, `snapshot:NAME`, `commit:N` or `@`. |
-| `merge` | `source`, optional target `branch`, `dry_run` and `json_fields`. Applying requires both `if_head` and `if_source`. |
+| `review` | Read-only three-way review of `source`, optional `into` and `protect` array of prefixes. |
+| `search_diff` | Read-only ranked comparison. Supply `from` and `to` selectors, `text` and optional `vector`, `limit` and `prefix`. |
+| `bisect` | Read-only first-parent scan. Supply `text`, `expect` and `top`, optional `branch`, `vector`, `prefix`, numeric `from` and `to` revisions and `max_steps` (1-1024, default 256). |
+| `eval` | Read-only retrieval evaluation. Supply two selectors in `compare` and inline `queries`. Optional `k`, `prefix` and `fail_on_regression`. |
+| `merge` | `source`, optional target `branch`, `dry_run`, `json_fields` and either `only` or `exclude` as an array of IDs. Applying requires both `if_head` and `if_source`. |
 | `search` | Read-only BM25 over JSON strings and text. Required `text` without NUL, optional `vector` for hybrid RRF, `prefix`, `limit` and one of `at`, `branch`, `snapshot`, `commit`. |
 | `vector_put` / `vector_search` | `id` and `vector` for put. Search with `query` (stored ID or numeric array), optional `limit` and `prefix`. Supply your own embeddings. |
 | `edge_put` / `edge_list` | `from`, `relation`, `to`, optional `doc`. List by `id`, optional `incoming` and `relation`. Returns `edges`. |
 
 Use read-only `blooddb_get_many` with `{"branches":["main","release-a"],"keys":["meta","doc/1"]}` or `{"branches_prefix":"run-","keys":["meta"],"limit":10}`. Explicit branches and keys keep request order. Prefix matches use UTF-8 byte order and can return an empty array. An unknown explicit branch fails the call. Check `found` before using `rev`, `kind` and `doc`, `text` or `base64`. The [engine limits](../docs/branches.md#reading-keys-across-branches) allow 256 branches and 256 keys. Lists require distinct, nonempty strings without commas. The server's 2 MiB response limit still applies.
+
+The [retrieval commands](../docs/query-engine.md#retrieval-regression) accept `branch:NAME`, `snapshot:NAME` or `rev:N` selectors. For example, call `blooddb_eval` with `{"compare":["snapshot:base","branch:agent"],"queries":[{"id":"intro","text":"guide","relevant":["docs/intro"]}],"k":5}`. The server sends JSONL through stdin. The schema accepts no suite path. The engine allows 256 queries and 1 MiB per suite. A gated regression returns `isError: true` with `error.report`. Check `truncated` before interpreting bisect results.
+
+Use `blooddb_review` with `{"source":"agent","into":"main","protect":["policy/"]}`. Treat the verdict as advisory. Review flagged conflicts, stale embeddings and protected modifications before approval. Preview and apply with identical filters. [Selection](../docs/branches.md#review-and-selective-merge) includes matching vectors and incident links. The caller must enforce protection.
 
 Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.23 before starting this server.
 

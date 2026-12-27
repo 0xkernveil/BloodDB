@@ -49,20 +49,6 @@ priv fn drain_stdin() needs { std.sys.Stdio, std.sys.Stdio.CaptureControl } fail
     }
 }
 
-priv fn run_session(bound: str, argv: [u8], input: [u8], durable: bool, mut cache: SessionCache)
-    needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.sys.Random, std.sys.Clock }
-    fails { Error, std.sys.IoError, std.os.Errno } {
-    let args = argv_json(argv) catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG"), _ => ? }
-    let (timeout_ms, skip) = take_embedded_timeout(args)?
-    if args.len() < skip + 2 { fail err("ERR_INVALID_ARG") }
-    let rest = args.view_of()[skip..args.len()]
-    if rest[1] != bound { fail err("ERR_INVALID_ARG") }
-    drain_stdin()?
-    std.sys.Stdio.CaptureControl.feed(input)
-    if timeout_ms == 0 { command_cached(rest, durable, mut cache)? }
-    else { command_cached_ms(rest, durable, mut cache, timeout_ms)? }
-}
-
 /// Own one database view for the life of a native handle. The worker locks
 /// only while a command runs, then releases the descriptor so other
 /// processes can read or write. Cached state is reused only when the locked
@@ -87,7 +73,7 @@ pub fn blooddb_session_main(path: [u8], buffered: u32, cmd_fd: i32, res_fd: i32)
                 std.sys.Stdio.CaptureControl.clear_stderr()
                 drain_stdin() catch { std.sys.IoError { .. } => () }
                 try {
-                    run_session(bound, argv, input, buffered == 0, mut cache)?
+                    embedded_command(bound, argv, input, buffered == 0, mut cache)?
                     let result = std.sys.Stdio.CaptureControl.stdout_bytes()
                     drain_stdin() catch { std.sys.IoError { .. } => () }
                     pipe_write_frame(res_fd, 0, result)?

@@ -34,6 +34,13 @@ function exercise(db: Database) {
   db.search({text: "first", vector: [1, 0]}, {at: 1}).hits[0].text_score?.toFixed();
   // @ts-expect-error Revision and snapshot are exclusive.
   db.search({text: "first"}, {at: 1, snapshot: "before"});
+  db.review("agent", {protect: ["a"]}).documents.conflicts[0]?.fields.join(",");
+  db.searchDiff("rev:1", "branch:agent", {text: "first"}).results[0]?.rank_delta?.toFixed();
+  db.bisect({text: "a"}, {top: 1, expect: "a"}).culprit_changes?.edges.deleted.join(",");
+  db.eval([{text: "a", id: "q", relevant: ["a"]}], {compare: ["rev:1", "rev:2"]}).aggregate.delta_ndcg.toFixed();
+  db.previewMerge("agent", {only: ["guide"]});
+  // @ts-expect-error Selection modes are mutually exclusive.
+  db.previewMerge("agent", {only: ["guide"], exclude: ["a"]});
   const delta = db.diff("main", "agent", {values: true});
   const review = db.previewMerge("agent", {branch: "main", jsonFields: true});
   if (delta.from !== review.ours || delta.to !== review.theirs) throw new Error("Repeat review");

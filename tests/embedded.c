@@ -66,6 +66,12 @@ int main(void) {
     expect("[\"search\",\"memory.bdb\",\"--text\",\"BLOODDB_EXEC\",\"--vector\",\"[1,0,0,0]\"]",
            0, "\"text_rank\":1");
     assert(strstr((const char *)output, "\"vector_rank\":1"));
+    expect("[\"search-diff\",\"memory.bdb\",\"--from\",\"rev:2\",\"--to\",\"rev:3\","
+           "\"--text\",\"blooddb_exec\"]", 0, "\"entered\":1");
+    const char suite[] = "{\"id\":\"q\",\"text\":\"blooddb_exec\",\"relevant\":[\"v\"]}";
+    run("[\"eval\",\"memory.bdb\",\"--suite-stdin\",\"--compare\",\"rev:2\",\"rev:3\"]",
+        suite, sizeof suite - 1, 0);
+    assert(strstr((const char *)output, "\"delta_recall\":1"));
     blood_thread_leave();
     puts("PASS embedded native ABI, snapshot, scoped merge, raw bytes and output capacity");
     return 0;

@@ -60,11 +60,11 @@ TerminusDB (Prolog + Rust) and SirixDB (Java/JVM) are serious versioned JSON/gra
 ---
 
 ### 4. BloodDB vs. Chroma / LanceDB / Local Vector Stores
-Vector databases excel at large-scale ANN search across millions of embeddings.
+Vector databases excel at large-scale ANN search across millions of embeddings. [LanceDB supports writable table branches](https://docs.lancedb.com/oss/v0-42-0/tables/branching) for isolated edits and index experiments.
 
 **Where BloodDB wins:**
 - **Exact search with Git-style time travel:** Run the *exact same* cosine search against `main`, an experimental agent branch, and a pinned historical `snapshot` — in **14.08 ms p95** across **10,000 × 768d** vectors using **3.11 MiB RAM** and zero approximation error (`2.39 × 10⁻⁸` max delta vs. `f64`).
-- **No split-brain between text and vectors:** Documents, embeddings, and graph edges commit atomically in a single file. You never end up with stale vectors pointing to deleted documents after a rollback.
+- **Review related changes together.** Documents, embeddings and graph edges can commit atomically in a single file. Their lifetimes are independent. Use `review` to check for stale embeddings, and `search-diff`, `bisect` and `eval` to inspect the effect on retrieval.
 - **Zero Python dependency hell:** Pure Blood SIMD engine — no massive ML runtime required just to store and search local agent memory.
 
 **When to pick Chroma / LanceDB / Qdrant instead:** You have millions of vectors and need approximate nearest-neighbor (HNSW/IVF-PQ) indexing or distributed clustering.

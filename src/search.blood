@@ -10,8 +10,27 @@ priv struct Terms {
 
 priv fn tokenize(mut terms: Terms, raw: [u8], query: bool) fails { Error } {
     let token = std.bytes.Bytes.new()
-    for i in 0..raw.len + 1 {
+    let i: u64 = 0
+    while i <= raw.len {
         let c: u8 = if i < raw.len { raw[i] } else { 0 }
+        i += 1
+        // UTF-8 input is validated at ingestion. Preserve all other bytes.
+        if (c == 0xc3 || c == 0xd0) && i < raw.len {
+            let b = raw[i]
+            if c == 0xc3 && b >= 0x80 && b <= 0x9e && b != 0x97 {
+                token.push_byte(c)
+                token.push_byte(b + 32)
+                i += 1
+                continue
+            }
+            if c == 0xd0 && (b == 0x81 || (b >= 0x90 && b <= 0xaf)) {
+                if b < 0x90 { token.push_byte(0xd1); token.push_byte(0x91) }
+                else if b < 0xa0 { token.push_byte(c); token.push_byte(b + 32) }
+                else { token.push_byte(0xd1); token.push_byte(b - 32) }
+                i += 1
+                continue
+            }
+        }
         if c >= 'A' && c <= 'Z' { token.push_byte(c + 32); continue }
         if c >= 128 || c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
             token.push_byte(c)
@@ -210,6 +229,16 @@ priv fn rank_fields(name: str, rank: u64, score: f64) -> str {
     "\"${name}_rank\":$rank,\"${name}_score\":$score"
 }
 
+priv fn ranked_search(fd: std.os.Fd, db: Database, target: u64, prefix: str, query: str, embedding: [u8])
+    -> Vec<Candidate> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let hybrid = embedding.len != 0
+    if hybrid && !db.memory { fail err("ERR_MEMORY_DISABLED") }
+    let hits = lexical(fd, db, target, prefix, query)?
+    if hybrid { add_vectors(fd, db, target, prefix, embedding, mut hits)? }
+    rank_candidates(mut hits, hybrid)
+    hits
+}
+
 priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str])
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let text: Option<str> = .None
@@ -250,9 +279,7 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str])
         if !db.memory { fail err("ERR_MEMORY_DISABLED") }
         embedding = read_embedding(input)?
     }
-    let hits = lexical(fd, db, target, prefix, query)?
-    if vector.is_some() { add_vectors(fd, db, target, prefix, embedding, mut hits)? }
-    rank_candidates(mut hits, vector.is_some())
+    let hits = ranked_search(fd, db, target, prefix, query, embedding)?
     let result = "{\"commit\":${db.view.state.gen},\"hits\":["
     for j in 0..std.num.min(n, hits.len()) {
         let h = hits[j]

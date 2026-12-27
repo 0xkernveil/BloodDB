@@ -50,3 +50,12 @@ test "RRF cross products preserve carries and distinguish adjacent large ranks" 
     let second = Candidate { id: "a", text_rank: rank + 1, vector_rank: rank }
     assert compare_rrf(first, second) == .Less
 }
+
+test "UTF-8 uppercase folding across lead byte boundaries" {
+    let t = Terms { index: std.SecureMap.with_key(test_seed()), counts: [] }
+    let upper: [u8] = [0xd0,0x81,0xd0,0x90,0xd0,0x9f,0xd0,0xa0,0xd0,0xaf,32,0xc3,0x80,0xc3,0x96,0xc3,0x98,0xc3,0x9e]
+    let lower: [u8] = [0xd1,0x91,0xd0,0xb0,0xd0,0xbf,0xd1,0x80,0xd1,0x8f,32,0xc3,0xa0,0xc3,0xb6,0xc3,0xb8,0xc3,0xbe]
+    tokenize(mut t, upper, true)?
+    tokenize(mut t, lower, false)?
+    assert t.counts.len() == 2 && t.counts[0] == 1 && t.counts[1] == 1
+}

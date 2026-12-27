@@ -16,7 +16,7 @@ LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/l
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get get_many history "
-         "delete batch_atomic diff merge restore vector_put vector_search search edge_put edge_list verify")
+         "delete batch_atomic diff review search_diff bisect eval merge restore vector_put vector_search search edge_put edge_list verify")
 
 
 def line(value):
@@ -412,6 +412,32 @@ class Workflows(StdioCase):
             self.assertEqual(self.db.read_bytes(), before)
             self.assertEqual(self.call("get", id="doc", branch="main")["doc"], {"name": "first"})
         self.assertTrue(self.call("verify")["ok"])
+
+    def test_review_and_retrieval_tools(self):
+        names = {"blooddb_" + key for key in ("review", "bisect", "search_diff", "eval")}
+        tools = [t for t in self.rpc("tools/list")["tools"] if t["name"] in names]
+        self.assertEqual(len(tools), 4)
+        self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools))
+        self.call("put", id="a", text="found")
+        self.call("branch_create", name="agent")
+        self.call("put", branch="agent", id="a", text="gone")
+        before = self.db.read_bytes()
+        views = ["branch:main", "branch:agent"]
+        query = dict(id="q", text="found", relevant=["a"])
+        review = self.call("review", source="agent", protect=["a"])
+        self.assertEqual(review["verdict"], "BLOCKED")
+        delta = self.call("search_diff", text="found", **{"from": views[0], "to": views[1]})
+        self.assertEqual(delta["summary"]["exited"], 1)
+        self.assertEqual(self.call("bisect", text="found", branch="agent", top=1, expect="a")["culprit_rev"], 2)
+        self.assertTrue(self.call("eval", queries=[query], compare=views)["regressed"])
+        for extra in ({"suite": "host.jsonl"}, {"k": True}, {"queries": [{**query, "vector": [False]}]},
+                      {"queries": [{**query, "text": "a\0"}]}, {"queries": [{**query, "k": 1.5}]}):
+            self.call("eval", error="ERR_INVALID_ARG", **{"queries": [query], "compare": views, **extra})
+        self.call("bisect", text="found", top=1, expect="a", max_steps=1025, error="ERR_INVALID_ARG")
+        self.call("merge", source="agent", only=["a"], exclude=["b"], dry_run=True, error="ERR_INVALID_ARG")
+        self.assertEqual(self.db.read_bytes(), before)
+        self.call("merge", source="agent", only=["a"], if_head=review["ours"], if_source=review["theirs"])
+        self.assertEqual(self.call("get", id="a")["text"], "gone")
 
     def test_search_rejects_nul_before_dispatch(self):
         error = self.call("search", text="a\x00b", error="ERR_INVALID_ARG")

@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1d34?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-v0.6.0%20experimental-18181b?style=flat-square" alt="v0.6.0 experimental" />
+  <img src="https://img.shields.io/badge/version-v0.7.0%20experimental-18181b?style=flat-square" alt="v0.7.0 experimental" />
   <img src="https://img.shields.io/badge/written%20in-Blood%200.0.23-dc1d34?style=flat-square" alt="Written in Blood 0.0.23" />
   <img src="https://img.shields.io/badge/runtime-CLI%20%7C%20C%20%7C%20Python%20%7C%20WASM%20%7C%20Node%20%7C%20MCP-18181b?style=flat-square" alt="CLI C Python WASM Node MCP" />
 </p>
@@ -22,7 +22,7 @@ Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1
 > [!NOTE]
 > **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.23`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Local full-suite checks include Apple Silicon (macOS arm64 / APFS) and Linux x86_64. See the [platform matrix](docs/platforms.md).
 
-## Try BloodDB v0.6.0
+## Try BloodDB v0.7.0
 
 - **Run the [offline playground](docs/embedding.md#offline-playground).** After bootstrap, run `make wasm` and open `site/index.html`. Discard a rogue agent's changes, restore a past revision or compare vector search across branches. Each demo uses the real Blood engine and disposable data.
 - **[Connect an agent over MCP](mcp/README.md).** Copy the local stdio configuration for OpenCode, Claude Code, Codex or Cursor. Start with one private database and ask your agent to preview a merge.
@@ -36,9 +36,9 @@ See the [changelog](CHANGELOG.md) for new features and the [verification record]
 
 Modern local apps and AI agents share the same failure mode: **one bad write silently overwrites good state.**
 
-With SQLite, you have to hand-roll history tables, triggers, diffing, branching, and vector storage yourself. With Dolt or TerminusDB, you inherit a server-grade footprint or a heavy runtime. With Chroma or LanceDB, you get vector search without Git-style branching and transactional rollback across documents, embeddings, and links.
+[LanceDB supports writable table branches](https://docs.lancedb.com/oss/v0-42-0/tables/branching), including isolated backfills and index experiments. BloodDB keeps documents, embeddings, directed edges and their histories together in one embedded `.bdb` file. It runs without a daemon and supports native three-way merging of top-level JSON fields.
 
-**BloodDB gives you one local file that behaves like SQLite on disk and Git in workflow:**
+Use [`review`](docs/branches.md#review-and-selective-merge) to flag protected changes and stale embeddings. Use [`search-diff`, `bisect` and `eval`](docs/query-engine.md#retrieval-regression) to trace a lost hit and measure retrieval quality before merging. The same engine runs without a server in WebAssembly. The [offline playground](docs/embedding.md#offline-playground) is the current UI for the planned WASM Studio.
 
 - **Fork before you trust:** Give every AI agent or risky job its own branch (`branch create agent-1`). If it hallucinates 50 bad edits, drop the branch — `main` never flinched.
 - **Review & merge safely:** Inspect changes (`diff --values`), preview conflicts (`merge --dry-run`), merge non-overlapping JSON fields (`--json-fields`), and enforce optimistic concurrency (`--if-head` / `--if-source`).
@@ -76,13 +76,13 @@ Every number below is measured on an Apple M4 (16 GiB RAM, macOS arm64, APFS) wi
 
 No database wins everything. Here is the honest, plain-language breakdown (see the full analysis in [**Why BloodDB (`docs/why-blooddb.md`)**](docs/why-blooddb.md)):
 
-| Capability | **BloodDB** | **SQLite** | **Dolt** | **TerminusDB / SirixDB** | **Chroma / LanceDB** |
+| Capability | **BloodDB** | **SQLite** | **Dolt** | **TerminusDB / SirixDB** | **LanceDB** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Single local file, zero server | **Yes (`.bdb`)** | Yes | No (dir/server) | No (server/JVM/Prolog) | Dir-based |
-| Built-in revision history & `restore` | **Native** | DIY tables/triggers | Native (SQL) | Native | No / limited |
-| Writable branches, `diff` & 3-way `merge` | **Native** | No | Native (SQL) | Native | No |
+| Single local file, zero server | **Yes (`.bdb`)** | Yes | No (dir/server) | No (server/JVM/Prolog) | Directory or object storage |
+| Built-in revision history & `restore` | **Native** | DIY tables/triggers | Native (SQL) | Native | Table versions |
+| Writable branches, `diff` & 3-way `merge` | **Native** | No | Native (SQL) | Native | Writable branches, Enterprise diff and column cherry-pick |
 | JSON + Text + Bytes + Vectors + Graph in 1 tx | **Native** | Extensions / DIY | No | Graph/JSON only | Vectors/tables |
-| Zero-dependency native binary + WASM | **Yes** | Yes (C lib) | Heavy Go binary | Heavy runtime | Python/Rust stack |
+| Zero-dependency native binary + WASM | **Yes** | Yes (C lib) | Heavy Go binary | Heavy runtime | Embedded SDKs |
 | Complex ad-hoc SQL & multi-writer OLTP | **No** *(by design)* | **SQLite wins** | **Dolt wins** | Query DSL | Analytical |
 
 **Pick BloodDB** when you want Git-safe local state or branchable AI-agent memory in one file. **Pick SQLite or DuckDB** when you need full relational SQL or heavy OLAP analytics.
@@ -133,6 +133,7 @@ db=notes.bdb
 "$b" put "$db" task '{"state":"done","owner":"Sam"}'
 
 # Inspect, preview, and merge only if neither branch moved since review
+"$b" review "$db" agent-1 --into main --protect system/
 "$b" diff "$db" main agent-1 --values
 "$b" merge "$db" agent-1 --dry-run
 "$b" merge "$db" agent-1 --json-fields --if-head 5 --if-source 4
@@ -149,6 +150,10 @@ To [read the same keys across branches](docs/branches.md#reading-keys-across-bra
 ```sh
 "$b" search "$db" --text done
 "$b" search "$db" --text open --snapshot original
+"$b" search-diff "$db" --from snapshot:original --to branch:main --text open
+"$b" bisect "$db" --text open --expect task --top 1
+echo '{"id":"open-tasks","text":"open","relevant":["task"]}' |
+  "$b" eval "$db" --suite-stdin --compare snapshot:original branch:main
 ```
 
 [BM25 search](docs/query-engine.md#text-and-hybrid-search) reads UTF-8 text and nested JSON string values on any format 2 file. Add a query embedding in a memory-enabled file to combine lexical and exact cosine ranks. Both scans use the same view and key prefix. Search builds no persistent index.

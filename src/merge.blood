@@ -29,20 +29,30 @@ priv struct MergeOptions {
     policy: str = ""
     base: Option<u64> = .None
     source_head: Option<u64> = .None
+    filter: str = ""
+    ids: std.SecureMap<str, bool>
     choices: std.SecureMap<str, str>
 }
 
 priv fn merge_options(a: [str], seed: std.crypto.SipKey) -> MergeOptions fails { Error } {
     if a.len < 3 || !valid_name(a[2]) { fail err("ERR_INVALID_ARG") }
-    let opts = MergeOptions { source: a[2].clone(), choices: std.SecureMap.with_key(seed) }
+    let opts = MergeOptions { source: a[2].clone(), choices: std.SecureMap.with_key(seed), ids: std.SecureMap.with_key(seed) }
     let i: u64 = 3
     while i < a.len {
         match a[i] {
-            "--dry-run" if !opts.dry => opts.dry = true
+            "--only" | "--exclude" if i + 1 < a.len => {
+                if !opts.filter.is_empty() && opts.filter != a[i] { fail err("ERR_INVALID_ARG") }
+                opts.filter = a[i].clone()
+                i += 1
+                if a[i].is_empty() { fail err("ERR_INVALID_ARG") }
+                check_id(a[i])?
+                opts.ids.insert(a[i].clone(), true)
+            }
+            "--preview" | "--dry-run" if !opts.dry => opts.dry = true
             "--json-fields" if !opts.fields => opts.fields = true
             "--ours" if opts.policy.is_empty() => opts.policy = "ours"
             "--theirs" if opts.policy.is_empty() => opts.policy = "theirs"
-            "--if-source" if i + 1 < a.len && opts.source_head.is_none() => {
+            "--if-source-head" | "--if-source" if i + 1 < a.len && opts.source_head.is_none() => {
                 opts.source_head = .Some(commit_number(a[i + 1])?)
                 i += 1
             }
@@ -104,7 +114,11 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
     let base = load_view(fd, common, db.slot.end, db.seed)?
     let other = load_view(fd, point, db.slot.end, db.seed)?
     let keys = candidate_keys(fd, db, common, point, "")?
-    let tx = begin_tx(db, Operation { op: MERGE, name: opts.source.clone(), source: db.selected.clone() })?
+    // A partial copy cannot mark the entire source as an ancestor.
+    let partial = !opts.filter.is_empty()
+    let tx = if partial { edit_tx(db)? } else {
+        begin_tx(db, Operation { op: MERGE, name: opts.source.clone(), source: db.selected.clone() })?
+    }
     let ca = window()
     let cb = window()
     let cc = window()
@@ -115,6 +129,7 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
     let unresolved: u64 = 0
     let resolved: u64 = 0
     for key in keys {
+        if partial && selected_key(opts, key, db.memory)? != (opts.filter == "--only") { continue }
         let old = read_cell(fd, base, key, mut ca, mut x)?
         let theirs = read_cell(fd, other, key, mut cc, mut z)?
         if equal_cell(old, x, theirs, z) { continue }
@@ -125,7 +140,8 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
             continue
         }
         if opts.fields {
-            if reconcile_json(old, x, ours, y, theirs, z, db.seed)? is .Some(result) {
+            let names: Vec<str> = []
+            if reconcile_json(old, x, ours, y, theirs, z, db.seed, mut names)? is .Some(result) {
                 let _ = stage(fd, db, mut tx, key, 1, result)?
                 resolved += 1
                 continue
@@ -149,7 +165,18 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
         return
     }
     if unresolved > 0 { fail Error { code: "ERR_CONFLICT", details: ",$details" } }
-    let unchanged = same_link(common, point)
+    let unchanged = if partial { tx.count == 0 } else { same_link(common, point) }
     if !unchanged { commit_tx(fd, mut db, tx)? }
     out("{\"commit\":${db.view.state.gen},\"up_to_date\":$unchanged,$details}")?
+}
+
+priv fn selected_key(opts: MergeOptions, key: str, memory: bool) -> bool fails { Error } {
+    if opts.ids.contains_str(key) { return true }
+    if !memory { return false }
+    if std.text.starts_with(key, VECTOR_PREFIX) { return opts.ids.contains_str(std.text.strip_prefix(key, VECTOR_PREFIX) ?? "") }
+    if std.text.starts_with(key, EDGE_PREFIX) {
+        let edge = parse_edge(key)?
+        return opts.ids.contains_str(edge.source) || opts.ids.contains_str(edge.target)
+    }
+    false
 }

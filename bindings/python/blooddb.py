@@ -188,6 +188,64 @@ class Database:
         return self.result("vector", "search", *selection, "--limit", limit, "--prefix", prefix,
                            *options, data=data, capacity=capacity)
 
+    def _ranking(self, op, args, text, vector, prefix, capacity):
+        if not isinstance(text, str) or not isinstance(prefix, str):
+            raise TypeError("Expected text and prefix strings")
+        args.extend(["--text", text, "--prefix", prefix])
+        data = b""
+        if vector is not None:
+            mode, data = self._embedding(vector)
+            args.extend(["--vector", mode])
+        return self.result(op, *args, data=data, capacity=capacity)
+
+    def search_diff(self, from_view, to_view, *, text, vector=None, limit=10, prefix="", capacity=2097152):
+        args = ["--from", from_view, "--to", to_view, "--limit", limit]
+        return self._ranking("search-diff", args, text, vector, prefix, capacity)
+
+    def bisect(self, *, text, expect, top, vector=None, branch=None, from_rev=None, to_rev=None,
+               prefix="", max_steps=256, capacity=2097152):
+        args = ["--expect", expect, "--top", top, "--max-steps", max_steps]
+        for key, value in (("--from", from_rev), ("--to", to_rev), ("--branch", branch)):
+            if value is not None:
+                args.extend([key, value])
+        return self._ranking("bisect", args, text, vector, prefix, capacity)
+
+    def eval(self, queries, *, compare, k=10, prefix="", fail_on_regression=False, capacity=2097152):
+        if not isinstance(compare, (list, tuple)) or len(compare) != 2:
+            raise ValueError("Expected two view selectors")
+        args = ["--suite-stdin", "--compare", *compare, "--k", k, "--prefix", prefix]
+        if fail_on_regression:
+            args.append("--fail-on-regression")
+        data = "\n".join(json.dumps(q, allow_nan=False, ensure_ascii=False) for q in queries).encode()
+        return self.result("eval", *args, data=data, capacity=capacity)
+
+    @staticmethod
+    def _repeat(flag, values):
+        if values is None:
+            return []
+        if not isinstance(values, (tuple, list)) or not values or not all(isinstance(v, str) and v for v in values):
+            raise ValueError(f"{flag} requires a nonempty list of strings")
+        return [arg for value in values for arg in (flag, value)]
+
+    def review(self, source, *, into=None, protect=None, capacity=2097152):
+        args = [] if into is None else ["--into", into]
+        return self.result("review", source, *args, *self._repeat("--protect", protect), capacity=capacity)
+
+    def merge(self, source, *, branch=None, preview=False, json_fields=False, only=None, exclude=None,
+              if_head=None, if_source_head=None, base=None, capacity=2097152):
+        if only is not None and exclude is not None:
+            raise ValueError("Choose only or exclude")
+        args = self._repeat("--only", only) + self._repeat("--exclude", exclude)
+        if preview:
+            args.append("--preview")
+        if json_fields:
+            args.append("--json-fields")
+        for key, value in (("--branch", branch), ("--if-head", if_head),
+                           ("--if-source-head", if_source_head), ("--base", base)):
+            if value is not None:
+                args.extend([key, value])
+        return self.result("merge", source, *args, capacity=capacity)
+
     def edges(self, key, *options, capacity=65536):
         raw = self.execute("edge", "list", key, *options, capacity=capacity)
         return [json.loads(line) for line in raw.splitlines()]

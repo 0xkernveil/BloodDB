@@ -18,8 +18,43 @@ export type GetManyRow = { branch: string; commit: number; key: string } & (
   | { found: true; rev: number; kind: "text"; text: string }
   | { found: true; rev: number; kind: "bytes"; base64: string });
 export interface Write { branch?: string; ifHead?: number }
-export interface PreviewOptions { branch?: string; jsonFields?: boolean; base?: number }
-export interface MergeOptions extends PreviewOptions { ifHead: number; ifSource: number }
+export type PreviewOptions = { branch?: string; jsonFields?: boolean; base?: number } & (
+  | { only?: readonly string[]; exclude?: never }
+  | { exclude: readonly string[]; only?: never });
+export type MergeOptions = PreviewOptions & { ifHead: number; ifSource: number };
+export interface TextQuery { text: string; vector?: Embedding }
+export interface SearchView { selector: string; commit: number; rev: number }
+export interface SearchDiff {
+  from: SearchView; to: SearchView;
+  summary: { entered: number; exited: number; moved_up: number; moved_down: number; unchanged: number };
+  results: Array<{ id: string; status: "entered" | "exited" | "moved" | "unchanged";
+    from_rank: number | null; to_rank: number | null; rank_delta: number | null;
+    from_score: number | null; to_score: number | null; from_text_rank: number | null;
+    to_text_rank: number | null; from_vector_rank: number | null; to_vector_rank: number | null }>;
+}
+export interface ChangeSet { added: string[]; updated: string[]; deleted: string[] }
+export interface Review {
+  source: string; target: string; base: number; ours: number; theirs: number;
+  documents: ChangeSet & { conflicts: Array<Conflict & { fields: string[]; auto_mergeable: boolean }> };
+  vectors: ChangeSet & { stale_embeddings: string[] };
+  edges: Omit<ChangeSet, "deleted"> & { removed: string[] };
+  protected_modifications: string[]; verdict: "BLOCKED" | "REVIEW_REQUIRED" | "CLEAN";
+}
+export interface BisectResult {
+  branch: string; from_rev: number; to_rev: number; steps: number; truncated: boolean;
+  passing: boolean; rank: number | null; monotonic: boolean;
+  transitions: Array<{ type: "regressed" | "recovered"; from_rev: number; to_rev: number;
+    from_rank: number | null; to_rank: number | null }>;
+  culprit_rev: number | null;
+  culprit_changes: { documents: ChangeSet; vectors: ChangeSet; edges: ChangeSet } | null;
+}
+export interface EvalQuery { id: string; text: string; relevant: readonly string[]; k?: number; vector?: readonly number[] }
+export interface Metrics { recall: number; mrr: number; ndcg: number }
+export interface Comparison { from: Metrics; to: Metrics; delta_recall: number; delta_mrr: number; delta_ndcg: number }
+export interface EvalResult {
+  from: SearchView; to: SearchView; count: number; aggregate: Comparison; regressed: boolean;
+  queries: Array<Comparison & { id: string; k: number; regressed: boolean; improved: boolean }>;
+}
 
 export type Payload =
   | { doc: JsonObject; type?: never; text?: never; base64?: never }
@@ -144,6 +179,12 @@ export interface Database {
   restore(id: string, rev: number, options?: Write): WriteResult & { restored_from_rev: number };
   batchAtomic(edits: readonly Edit[], options?: Write): WriteResult[];
   diff(from: string, to: string, options?: { prefix?: string; values?: boolean }): Diff;
+  review(source: string, options?: { into?: string; protect?: readonly string[] }): Review;
+  searchDiff(from: string, to: string, query: TextQuery, options?: { limit?: number; prefix?: string }): SearchDiff;
+  bisect(query: TextQuery, options: { expect: string; top: number; branch?: string; from?: number;
+    to?: number; prefix?: string; maxSteps?: number }): BisectResult;
+  eval(queries: readonly EvalQuery[], options: { compare: readonly [string, string]; k?: number;
+    prefix?: string; failOnRegression?: boolean }): EvalResult;
   previewMerge(source: string, options?: PreviewOptions): Preview;
   merge(source: string, options: MergeOptions): MergeResult;
   putVector(id: string, values: Embedding, options?: Write): WriteResult & { commit: number };

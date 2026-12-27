@@ -1,0 +1,151 @@
+namespace blooddb
+
+priv const SUITE_BYTES: u64 = 1048576
+priv const SUITE_QUERIES: u64 = 256
+
+priv struct EvalQuery {
+    id: str = ""
+    text: str = ""
+    vector: std.bytes.Bytes
+    relevant: std.SecureMap<str, bool>
+    k: u64
+}
+
+priv fn read_suite(o: AnalysisOptions) -> std.bytes.Bytes
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    if o.stdin_suite {
+        while std.sys.Stdio.read_in_max(mut buf, 65536)? != 0 {
+            if buf.len() > SUITE_BYTES { fail err("ERR_LIMIT_EXCEEDED") }
+        }
+    } else {
+        let input = std.sys.Fs.open(o.suite, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close(move input)?
+        while std.sys.Fs.read_some_max(input, mut buf, 65536)? != 0 {
+            if buf.len() > SUITE_BYTES { fail err("ERR_LIMIT_EXCEEDED") }
+        }
+    }
+    buf
+}
+
+priv fn parse_query(raw: [u8], seed: std.crypto.SipKey, k: u64) -> EvalQuery fails { Error, std.json.Bad } {
+    let _ = validate(raw, seed, "")?
+    let p = std.json.Pull.with_surrogates(raw, .Reject)
+    let q = EvalQuery { vector: std.bytes.Bytes.new(), relevant: std.SecureMap.with_key(seed), k }
+    p.enter_object()?
+    while p.next_field_key()? is .Some(key) {
+        match std.json.key_str(key)? {
+            "id" => q.id = p.read_str()?
+            "text" => q.text = p.read_str()?
+            "k" => q.k = bounded_k(checked_utf8(p.read_raw()?)?)?
+            "vector" => q.vector = vector_input(p.read_raw()?)?
+            "relevant" => {
+                p.enter_array()?
+                while p.next_elem_kind()? is .Some(_) {
+                    let id = p.read_str()?
+                    check_id(id)?
+                    if q.relevant.contains_str(id) { fail err("ERR_INVALID_ARG") }
+                    if q.relevant.len() >= MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
+                    q.relevant.insert(move id, true)
+                }
+            }
+            _ => fail err("ERR_INVALID_ARG")
+        }
+    }
+    if !p.at_end() || q.text.is_empty() || q.text.contains("\x00") || q.relevant.len() == 0 { fail err("ERR_INVALID_ARG") }
+    check_id(q.id)?
+    q
+}
+
+@derive(Copy)
+priv struct Metrics { recall: f64 = 0.0, mrr: f64 = 0.0, ndcg: f64 = 0.0 }
+
+priv fn measure(fd: std.os.Fd, db: Database, rev: u64, prefix: str, q: EvalQuery) -> Metrics
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let hits = ranked_search(fd, db, rev, prefix, q.text, q.vector)?
+    let m = Metrics {}
+    let ideal: f64 = 0.0
+    for i in 0..q.k {
+        let discount = 1.0 / (i + 2).to_f64().ln()
+        if i < q.relevant.len() { ideal += discount }
+        if i < hits.len() && q.relevant.contains_str(hits[i].id) {
+            m.recall += 1.0
+            if m.mrr == 0.0 { m.mrr = 1.0 / (i + 1).to_f64() }
+            m.ndcg += discount
+        }
+    }
+    m.recall = m.recall / q.relevant.len().to_f64()
+    m.ndcg = m.ndcg / ideal
+    m
+}
+
+// Accumulate each metric in canonical order so permutations of the same
+// values cannot turn a tie into a regression through floating-point rounding.
+priv fn mean(mut values: Vec<f64>) -> f64 {
+    values.sort()
+    let sum: f64 = 0.0
+    for v in values { sum += v }
+    sum / values.len().to_f64()
+}
+
+priv fn average_metrics(rows: Vec<Metrics>) -> Metrics {
+    let recall: Vec<f64> = []
+    let mrr: Vec<f64> = []
+    let ndcg: Vec<f64> = []
+    for row in rows {
+        recall.push(row.recall)
+        mrr.push(row.mrr)
+        ndcg.push(row.ndcg)
+    }
+    Metrics { recall: mean(mut recall), mrr: mean(mut mrr), ndcg: mean(mut ndcg) }
+}
+
+priv fn regressed(a: Metrics, b: Metrics) -> bool {
+    b.recall < a.recall || b.mrr < a.mrr || b.ndcg < a.ndcg
+}
+
+priv fn metrics_json(m: Metrics) -> str {
+    "{\"recall\":${m.recall},\"mrr\":${m.mrr},\"ndcg\":${m.ndcg}}"
+}
+
+priv fn comparison(a: Metrics, b: Metrics) -> str {
+    "\"from\":${metrics_json(a)},\"to\":${metrics_json(b)},\"delta_recall\":${b.recall - a.recall},\"delta_mrr\":${b.mrr - a.mrr},\"delta_ndcg\":${b.ndcg - a.ndcg}"
+}
+
+priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, mut right: SearchView, views: str)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let buf = read_suite(o)?
+    let raw = buf.view_of()
+    let ids: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
+    let total_a: Vec<Metrics> = []
+    let total_b: Vec<Metrics> = []
+    let rows = ""
+    let start: u64 = 0
+    for i in 0..raw.len + 1 {
+        if i < raw.len && raw[i] != '\n' { continue }
+        if start == raw.len { break }
+        if ids.len() >= SUITE_QUERIES { fail err("ERR_LIMIT_EXCEEDED") }
+        let q = parse_query(raw[start..i], db.seed, o.k) catch {
+            std.json.Bad { .. } => fail err("ERR_INVALID_ARG")
+            _ => ?
+        }
+        start = i + 1
+        if ids.contains_str(q.id) { fail err("ERR_INVALID_ARG") }
+        ids.insert(q.id.clone(), true)
+        let a = measure(fd, db, rev, o.prefix, q)?
+        std.mem.swap(mut db.view, mut right.view)
+        let b = measure(fd, db, right.rev, o.prefix, q)?
+        std.mem.swap(mut db.view, mut right.view)
+        total_a.push(a)
+        total_b.push(b)
+        if !rows.is_empty() { rows.push(",") }
+        rows.push("{\"id\":${std.json.encode(q.id)},\"k\":${q.k},\"regressed\":${regressed(a,b)},\"improved\":${regressed(b,a)},${comparison(a,b)}}")
+    }
+    let n = ids.len()
+    if n == 0 { fail err("ERR_INVALID_ARG") }
+    let a = average_metrics(total_a)
+    let b = average_metrics(total_b)
+    let report = "{$views,\"count\":$n,\"aggregate\":{${comparison(a,b)}},\"regressed\":${regressed(a,b)},\"queries\":[$rows]}"
+    if o.gate && regressed(a,b) { fail Error { code: "ERR_REGRESSION", details: ",\"report\":$report" } }
+    out(report)?
+}

@@ -42,6 +42,7 @@ priv fn drop_cache(mut cache: SessionCache, durable: bool) {
 
 priv fn command_write(a: [str]) -> bool {
     match a[0] {
+        "search-diff" | "bisect" | "eval" | "review" => false
         "put" | "delete" | "restore" | "batch" | "import" | "use" | "merge" | "repair" | "index" => true
         "vector" => a.len >= 3 && (a[2] == "put" || a[2] == "delete")
         "edge" => a.len >= 3 && (a[2] == "add" || a[2] == "remove")
