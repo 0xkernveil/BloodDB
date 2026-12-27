@@ -16,7 +16,7 @@ LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/l
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get get_many history "
-         "delete batch_atomic diff review search_diff bisect eval merge restore vector_put vector_search search edge_put edge_list verify")
+         "delete batch_atomic diff review search_diff bisect eval merge restore vector_put vector_search search context edge_put edge_list verify")
 
 
 def line(value):
@@ -449,6 +449,53 @@ class Workflows(StdioCase):
         self.call("put", id="x", text="a\x00b")
         self.assertEqual(self.call("get", id="x")["text"], "a\x00b")
         self.assertEqual(self.call("search", text="a\nb")["hits"][0]["id"], "x")
+
+    def test_filtered_context_is_read_only_on_a_single_view(self):
+        tool, = [t for t in self.rpc("tools/list")["tools"] if t["name"] == "blooddb_context"]
+        self.assertEqual(tool["annotations"], dict(readOnlyHint=True, openWorldHint=False, destructiveHint=False))
+        self.assertFalse(tool["inputSchema"]["additionalProperties"])
+        self.assertEqual(tool["inputSchema"]["properties"]["max_nodes"]["maximum"], 1024)
+        self.call("batch_atomic", edits=[
+            dict(op="put", id="a", doc={"name": "hit", "n": 2, "tags": ["open"]}),
+            dict(op="put", id="b", doc={"name": "next", "n": 3, "tags": ["open"]}),
+            dict(op="vector", id="a", vector=[1, 0]),
+            {"op": "edge", "from": "a", "relation": "link", "to": "b"},
+            {"op": "edge", "from": "b", "relation": "link", "to": "a"},
+        ])
+        self.call("snapshot_create", name="base")
+        self.call("put", id="a", doc={"name": "hit", "n": 0, "tags": ["open"]})
+        before = self.db.read_bytes()
+        where = ["n>=2", "tags~=open"]
+        opts = dict(where=where, explain=True, snapshot="base")
+        hits = self.call("search", text="hit", vector=[1, 0], **opts)["hits"]
+        graph = self.call("context", text="hit", vector_id="a", hops=2, direction="both", relation="link",
+                          max_nodes=2, max_edges=2, **opts)
+        self.assertEqual(graph["seeds"], hits)
+        self.assertEqual(graph["seeds"][0]["explain"]["bm25"]["terms"][0]["tf"], 1)
+        self.assertEqual([x["id"] for x in graph["nodes"]], ["a", "b"])
+        self.assertEqual(len(graph["edges"]), 2)
+        self.assertFalse(graph["truncated"])
+        self.assertEqual(self.call("context", vector=[1, 0], rev=4, where="n=2")["edges"], [])
+        self.assertEqual(self.call("vector_search", query="a", **opts)["hits"][0]["explain"]["cosine"], 1)
+        self.assertEqual(self.call("search", text="hit", where=where)["hits"], [])
+        views = ["snapshot:base", "branch:main"]
+        diff = self.call("search_diff", text="hit", where=where, **{"from": views[0], "to": views[1]})
+        self.assertEqual(diff["summary"]["exited"], 1)
+        self.assertEqual(self.call("bisect", text="hit", top=1, expect="a", where=where)["culprit_rev"], 6)
+        suite = [dict(id="q", text="hit", relevant=["a"])]
+        self.assertTrue(self.call("eval", queries=suite, compare=views, where=where)["regressed"])
+        self.assertEqual(before, self.db.read_bytes())
+
+    def test_context_schema_rejects_bad_inputs_and_unbounded_expansion(self):
+        before = self.db.read_bytes()
+        self.call("context", error="ERR_INVALID_ARG")
+        for extra in ({"vector": [1], "vector_id": "x"}, {"hops": True}, {"hops": 9}, {"direction": "up"},
+                      {"max_edges": 4097}, {"max_nodes": 0}, {"max_nodes": 1025}, {"where": []},
+                      {"where": [1]}, {"where": ["x?"] * 17}, {"where": "x?\x00"},
+                      {"where": "x=" + "é" * 2048}, {"where": "n==2"}, {"explain": "yes"},
+                      {"file": "other.bdb"}, {"at": 1, "rev": 1}, {"rev": 1, "branch": "main"}):
+            self.call("context", text="query", error="ERR_INVALID_ARG", **extra)
+        self.assertEqual(before, self.db.read_bytes())
 
     def test_search_bm25_and_rrf(self):
         import math
