@@ -68,6 +68,12 @@ priv fn measure_suite(fd: std.os.Fd, db: Database, rev: u64, prefix: str, mut pl
         let hits = score_query(corpus, mut plan, i, queries[i].k)
         metrics.push(measure(hits, queries[i]))
     }
+    if !plan.channels.heads.is_empty() {
+        // The suite consumed the first view. Transfer only the unchanged
+        // channel data, never the text frequencies, ranks or document join.
+        std.mem.swap(mut plan.channels.ids, mut corpus.vector_ids)
+        std.mem.swap(mut plan.channels.scores, mut corpus.scores)
+    }
     metrics
 }
 

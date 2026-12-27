@@ -241,6 +241,43 @@ class Analysis(StoreCase):
                                    "--from", a, "--to", b, "--limit", "1")
                 self.assertEqual((diff["summary"]["entered"], diff["summary"]["exited"]), (1, 1))
 
+    def test_eval_reuses_only_identical_complete_embedding_ranges(self):
+        self.atomic(dict(op="put", id="p/a", doc={"name": "hit", "visible": True}),
+                    dict(op="put", id="p/b", doc={"name": "other", "visible": True}),
+                    dict(op="vector", id="p/a", vector=[1, 0]),
+                    dict(op="vector", id="p/b", vector=[0, 1]),
+                    dict(op="vector", id="p/c", vector=[1]))
+        self.raw("snapshot", "create", "base")
+        cases = [
+            ("put", "p/a", '{"name":"changed","visible":false}'),
+            ("vector", "put", "p/a", "[-1,0]"),
+            ("vector", "put", "p/c", "[1,0]"),
+            ("vector", "put", "p/d", "[0,1]"),
+            ("vector", "delete", "p/b"),
+        ]
+        for change in cases:
+            self.raw(*change)
+            for scope in ([], ["--where", "visible=true"]):
+                # Include one query for each possible hit to reconstruct
+                # every individual rank from MRR without comparing means.
+                expected, suite = [], []
+                for text, vector in (("hit", [1, 0]), ("other", [0, 1]), ("absent", [1])):
+                    ranks = []
+                    for selector in (["--snapshot", "base"], ["--branch", "main"]):
+                        hits = self.result("search", "--text", text, "--vector", json.dumps(vector), "--prefix", "p/",
+                                           *scope, *selector)["hits"]
+                        ranks.append({h["id"]: i for i, h in enumerate(hits, 1)})
+                    for key in ("p/a", "p/b", "p/c", "p/d"):
+                        suite.append(dict(id=f"{text}-{key}", text=text, vector=vector, relevant=[key]))
+                        expected.append([r.get(key) for r in ranks])
+                for sides, targets in ((["snapshot:base", "branch:main"], expected),
+                                       (["branch:main", "snapshot:base"], [e[::-1] for e in expected])):
+                    report = self.result("eval", "--suite-stdin", "--compare", *sides,
+                                         "--prefix", "p/", *scope, data=lines(suite))
+                    for row, ranks in zip(report["queries"], targets, strict=True):
+                        for side, rank in zip(("from", "to"), ranks, strict=True):
+                            self.assertAlmostEqual(row[side]["mrr"], 1 / rank if rank else 0)
+
     def test_invalid_suites(self):
         args = ("eval", "--compare", "branch:main", "branch:main", "--suite-stdin")
         q = b'{"id":"q","relevant":["a"],"text":"tag"}'

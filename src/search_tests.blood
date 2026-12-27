@@ -140,3 +140,17 @@ test "full-view score reuse skips unchanged payloads and releases the final memo
         assert plan.previous.is_empty() && plan.previous_vectors.is_empty()
     }
 }
+
+test "the multi-channel comparison cache drops an oversized vector range in full" {
+    let plan = rank_plan(test_seed())
+    plan.remember = true
+    for _ in 0..256u64 { plan.hybrids.push(VectorQuery { vector: [], energy: 0.0 }) }
+    let entries: Vec<Entry> = []
+    let c = Corpus { df: [] }
+    for i in 0..(MAX_REUSED_SCORES / plan.hybrids.len() + 1) {
+        entries.push(Entry { key: "@vector/$i", link: Link { at: i + 1, tag: i.to_u32() } })
+    }
+    assert !reuse_channels(mut entries, mut c, mut plan)
+    assert plan.channels.heads.is_empty()
+    assert entries.len() == 513
+}

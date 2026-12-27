@@ -21,6 +21,7 @@ priv struct RankPlan {
     explain: bool = false
     previous: Vec<PreviousDoc> = []
     previous_vectors: Vec<PreviousVector> = []
+    channels: PreviousChannels = PreviousChannels {}
 }
 
 priv fn rank_plan(seed: std.crypto.SipKey) -> RankPlan {
@@ -73,6 +74,48 @@ priv struct PreviousDoc { link: Link, doc: MatchDoc }
 // Preserve single-channel scores from previously validated vector rows
 // before metadata filtering, since a document can change independently.
 priv struct PreviousVector { link: Link, key: str, score: f64 }
+
+// Keep at most 2 MiB of populated (ID index, score) pairs plus IDs
+// and head links for a multi-embedding comparison. No embeddings are kept.
+priv const MAX_REUSED_SCORES: u64 = 131072
+
+priv struct PreviousChannels {
+    heads: Vec<Entry> = []
+    ids: Vec<str> = []
+    scores: Vec<Vec<VectorScore>> = []
+}
+
+priv fn reuse_channels(mut entries: Vec<Entry>, mut c: Corpus, mut plan: RankPlan) -> bool {
+    // Metadata can change vector membership independently of a vector
+    // rewrite. Single-channel comparisons already reuse individual scores.
+    if plan.hybrids.len() < 2 || !plan.filters.is_empty() { return false }
+    if plan.remember {
+        let n = std.num.min(MAX_REUSED_ROWS, MAX_REUSED_SCORES / plan.hybrids.len())
+        for e in entries {
+            if !std.text.starts_with(e.key, VECTOR_PREFIX) { continue }
+            if plan.channels.heads.len() == n { plan.channels.heads.clear(); break }
+            plan.channels.heads.push(e.clone())
+        }
+        return false
+    }
+    if plan.channels.heads.is_empty() { return false }
+    let prior = PreviousChannels {}
+    std.mem.swap(mut prior, mut plan.channels)
+    if prior.scores.len() != plan.hybrids.len() { return false }
+    // Compare the entire ordered vector range, including tombstones and
+    // dimension misses. Any added, removed or rewritten key invalidates it.
+    let i: u64 = 0
+    for e in entries {
+        if !std.text.starts_with(e.key, VECTOR_PREFIX) { continue }
+        if i >= prior.heads.len() || !same_link(e.link, prior.heads[i].link) || e.key != prior.heads[i].key { return false }
+        i += 1
+    }
+    if i != prior.heads.len() { return false }
+    entries.retain(|e: Entry| -> bool { !std.text.starts_with(e.key, VECTOR_PREFIX) })
+    std.mem.swap(mut c.vector_ids, mut prior.ids)
+    std.mem.swap(mut c.scores, mut prior.scores)
+    true
+}
 
 priv fn reuse_doc(mut c: Corpus, doc: MatchDoc, order: u64) {
     c.n += 1
@@ -153,6 +196,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             entries.append_move(move more)
         }
     }
+    let ranked = reuse_channels(mut entries, mut c, mut plan)
     let w = window()
     let order = physical_order(entries)
     let prior: Vec<PreviousDoc> = []
@@ -250,6 +294,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
         c.vector_docs = Vec.with_capacity(c.vector_ids.len())
         for id in c.vector_ids { c.vector_docs.push(docs.get_cloned_str(id) ?? c.docs.len()) }
     }
+    if ranked { return c }
     for scores in mut c.scores {
         if multiple { scores.retain(|v: VectorScore| -> bool { included[v.id] }) }
         else if filtered { keep_eligible(mut scores, c.vector_ids, eligible) }
