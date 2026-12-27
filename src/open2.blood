@@ -108,13 +108,14 @@ priv fn fill_delta(b: [u8], s: State, mut delta: std.SecureMap<str, Link>) fails
     if std.hash.crc32c(b) != s.logical || h.seq != s.gen || h.before + h.count != s.latest ||
         h.count != s.count || h.op != EDIT || s.rows - s.start != TX_HEADER + h.name + h.source ||
         h.size != s.limit - s.rows { fail err("ERR_CORRUPT") }
+    let first = delta.len() == 0
     let i = s.rows - s.start
     for j in 0..s.count {
         let row = decode_record(b, i)?
         if row.h.rev != h.before + j + 1 || row.h.prev >= s.start + i { fail err("ERR_CORRUPT") }
-        // Duplicate keys inside one transaction must keep its last version.
-        let old = delta.get_cloned_str(row.id) ?? Link {}
-        if old.at < s.start + i {
+        // The first block has no newer rows to protect. Insertion order
+        // keeps the last version even if one transaction repeats an ID.
+        if first || (delta.get_cloned_str(row.id) ?? Link {}).at < s.start + i {
             let link = record_link(b, row, s.start)
             delta.insert(move row.id, link)
         }
