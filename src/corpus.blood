@@ -224,9 +224,12 @@ priv fn keep_eligible(mut scores: Vec<VectorScore>, ids: [str], eligible: std.Se
     scores.retain(|v: VectorScore| -> bool { eligible.contains_str(ids[v.id]) })
 }
 
+// Visible IDs are unique. Comparing the complete (score, ID) pair
+// defines a total order, so no sort stability or extra work array is needed.
 priv fn order_channel(mut scores: Vec<VectorScore>, ids: [str]) {
-    scores.sort_by(|x: VectorScore, y: VectorScore| -> Ordering {
-        compare_score(x.score, y.score, ids[x.id], ids[y.id])
+    std.slice.sort_unstable_by(mut scores, |x: VectorScore, y: VectorScore| -> Ordering {
+        if x.score > y.score { .Less } else if x.score < y.score { .Greater }
+        else { std.bytes.cmp(ids[x.id], ids[y.id]) }
     })
 }
 

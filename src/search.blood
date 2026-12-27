@@ -137,10 +137,6 @@ priv fn bm25(idf: f64, count: u64, norm: f64) -> f64 {
     idf * tf * 2.2 / (tf + norm)
 }
 
-priv fn compare_score(x: f64, y: f64, a: str, b: str) -> Ordering {
-    if x > y { .Less } else if x < y { .Greater } else { std.bytes.cmp(a, b) }
-}
-
 // Keep the denominator factored. Ranks index a resident Vec<Candidate>,
 // so even twice (len + 60) fits in u64 on both 32- and 64-bit targets.
 @derive(Copy)
