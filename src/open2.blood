@@ -139,8 +139,12 @@ priv fn load_view_window(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypt
 
 priv fn view_from_commit(fd: std.os.Fd, point: Link, move state: State, seed: std.crypto.SipKey, mut w: Window) -> View
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let view = View { point, state: state.clone(), delta: std.SecureMap.with_key(seed) }
     let n = state.pending
+    // A long tail can repeat a handful of IDs. Reserve up to 64 heads
+    // initially and let the keyed map grow only for distinct entries.
+    let delta: std.SecureMap<str, Link> = if n < 8 { std.SecureMap.with_key(seed) }
+        else { std.SecureMap.with_key_and_capacity(seed, std.num.min(n, 64)) }
+    let view = View { point, state: state.clone(), delta: move delta }
     let size = state.pending_bytes
     let tx = state.pending_tx
     let step = state
