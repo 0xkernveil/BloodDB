@@ -69,6 +69,7 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let common = choose_base(fd, db, db.view.point, point, .None)?
     let base = load_view(fd, common, db.slot.end, db.seed)?
     let other = load_view(fd, point, db.slot.end, db.seed)?
+    let at_base = same_link(common, db.view.point)
     let keys = candidate_keys(fd, db, common, point, "")?
     let changes = empty_changes()
     let protected: Vec<str> = []
@@ -81,11 +82,11 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
         let old = read_cell(fd, base, key, mut pc, mut x)?
         let theirs = read_cell(fd, other, key, mut pc, mut z)?
         if equal_cell(old, x, theirs, z) { continue }
-        let ours = read_cell(fd, db.view, key, mut pc, mut y)?
-        if equal_cell(ours, y, theirs, z) { continue }
+        let ours = if at_base { Cell {} } else { read_cell(fd, db.view, key, mut pc, mut y)? }
+        if !at_base && equal_cell(ours, y, theirs, z) { continue }
         record_change(mut changes, key, db.memory, old.row.is_some(), theirs.row.is_none())
         if protected_key(key, db.memory, prefixes)? { protected.push(key.clone()) }
-        if !equal_cell(ours, y, old, x) {
+        if !at_base && !equal_cell(ours, y, old, x) {
             let fields: Vec<str> = []
             let reason = ""
             let merged = reconcile_json(old, x, ours, y, theirs, z, db.seed, mut fields) catch {
@@ -105,8 +106,13 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
             let vector = "$VECTOR_PREFIX$key"
             let prior = find_link(fd, base, vector, mut pc)?
             let next = find_link(fd, other, vector, mut pc)?
-            if same_link(prior, next) && read_cell(fd, db.view, vector, mut pc, mut y)?.row.is_some() {
-                stale.push(key.clone())
+            if same_link(prior, next) {
+                // Vector offsets can be unrelated to document order. Read
+                // just the indexed record, preserving tag and ID checks.
+                let ours_link = if at_base { prior } else { find_link(fd, db.view, vector, mut pc)? }
+                if ours_link.at != 0 && !read_link(fd, mut y, ours_link, db.view.point.at, vector, db.view.state.latest, false)?.h.deleted {
+                    stale.push(key.clone())
+                }
             }
         }
     }
