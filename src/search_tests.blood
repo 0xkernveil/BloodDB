@@ -91,3 +91,27 @@ test "one physical corpus pass per view regardless of query count" {
         }
     }
 }
+
+test "context ranks and follows versioned edges under one shared file lock" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed, Counting } {
+        command(["init", "/graph", "--memory"], true)?
+        command(["put", "/graph", "a", "{\"text\":\"needle\",\"live\":true}"], true)?
+        command(["put", "/graph", "b", "{\"text\":\"neighbor\",\"live\":true}"], true)?
+        command(["vector", "/graph", "put", "a", "[1,0]"], true)?
+        command(["edge", "/graph", "add", "b", "ref", "a", "{}"], true)?
+        command(["snapshot", "/graph", "create", "base"], true)?
+        command(["delete", "/graph", "b"], true)?
+        std.sys.Stdio.Capture.clear_stdout()
+        Cut.reset(0)
+        // PointReadFs rejects any second open or lock, or a read before locking.
+        provide { PointReadFs } {
+            command(["context", "/graph", "--text", "needle", "--id", "a", "--limit", "1",
+                "--direction", "both", "--snapshot", "base", "--where", "live=true", "--explain"], true)?
+        }
+        let output = std.sys.Stdio.Capture.stdout_text()?
+        assert Cut.count() >= 2
+        assert output.contains("\"seeds\":[{\"id\":\"a\"") && output.contains("\"explain\":")
+        assert output.contains("\"id\":\"b\",\"hop\":1,\"found\":true")
+        assert output.contains("\"from\":\"b\",\"relation\":\"ref\",\"to\":\"a\"")
+    }
+}

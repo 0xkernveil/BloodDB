@@ -83,3 +83,24 @@ class RetrievalSDK(StoreCase):
                 db.context(text="hit", **kwargs)
         db.put("sentinel", "AFTER")
         self.assertEqual(Database(self.db).get("sentinel"), b"AFTER")
+
+    def test_scoped_reads_cannot_redirect_a_subsequent_unscoped_write(self):
+        db = self.reader
+        db.execute("branch", "create", "agent", "--snapshot", "base")
+        db.put("a", {"name": "hit", "n": 9}, "--branch", "agent")
+        head = db.result("status")
+        self.assertEqual(head["branch"], "main")
+        views = ["branch:main", "branch:agent"]
+        suite = [{"id": "test", "text": "hit", "vector": [1, 0], "relevant": ["a"]}]
+        self.assertEqual(db.context(text="hit", branch="agent", where="n=9")["nodes"][0]["doc"]["n"], 9)
+        db.blame("a", branch="agent")
+        db.eval(suite, compare=views, where="n>=2")
+        db.search_diff(*views, text="hit", where="n>=2")
+        db.bisect(text="hit", branch="agent", expect="a", top=1, where="n>=2")
+        db.review("main", into="agent")
+        self.assertEqual(db.result("status"), head)
+        db.put("a", {"name": "main", "n": 10})
+        independent = Database(self.db)
+        self.assertEqual(independent.result("get", "a")["doc"]["n"], 10)
+        self.assertEqual(independent.result("get", "a", "--branch", "agent")["doc"]["n"], 9)
+        self.assertEqual(independent.result("get", "a", "--snapshot", "base")["doc"]["n"], 2)
