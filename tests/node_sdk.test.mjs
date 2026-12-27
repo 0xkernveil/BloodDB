@@ -94,6 +94,49 @@ for (const backend of ["cli", "wasm"]) {
     assert.throws(() => db.search(query, {at: 1, branch: "draft"}), TypeError);
   });
 
+  test(backend + " / scoped explanations, graph context and retrieval regression", async t => {
+    const db = await fresh(t, true);
+    db.batchAtomic([
+      {op: "vector", id: "a", vector: [1, 0]},
+      {op: "put", id: "a", doc: {text: "hit", meta: {n: 2}, tags: ["red"]}},
+      {op: "put", id: "b", doc: {text: "next", meta: {n: 3}, tags: ["red"]}},
+      {op: "edge", from: "a", relation: "link", to: "b", doc: {active: true}},
+      {op: "edge", from: "b", relation: "link", to: "a"}
+    ]);
+    db.snapshot("base");
+    db.put("a", {text: "hit", meta: {n: 0}, tags: ["red"]});
+    const before = db.status();
+    const where = ["meta.n>=2", "tags~=red"];
+    const opts = {snapshot: "base", where, explain: true};
+    const query = {text: "hit", vector: [1, 0]};
+    const {hits} = db.search(query, opts);
+    assert.equal(hits[0].explain.bm25.terms[0].tf, 1);
+    assert.equal(hits[0].explain.cosine, 1);
+    assert.equal(hits[0].explain.rrf.text, 1 / 61);
+    assert.equal(db.search("a", {rev: 5, where: "meta.n=2", explain: true}).hits[0].explain.cosine, 1);
+    assert.deepEqual(db.search(query, {where}).hits, []);
+    const graph = db.context({text: "hit", vectorId: "a"},
+      {...opts, relation: "link", direction: "both", maxNodes: 2, maxEdges: 2, hops: 2});
+    assert.deepEqual(graph.seeds, hits);
+    assert.deepEqual(graph.nodes.map(n => [n.id, n.hop]), [["a", 0], ["b", 1]]);
+    assert.equal(graph.nodes[1].doc.text, "next");
+    assert.equal(graph.edges.length, 2);
+    assert.equal(graph.truncated, false);
+    assert.equal(db.context({vector: new Float32Array([1, 0])}, {at: 4, limit: 1}).edges.length, 1);
+    const compare = ["snapshot:base", "branch:main"];
+    assert.equal(db.searchDiff(...compare, query, {where}).summary.exited, 1);
+    assert.equal(db.bisect(query, {where, expect: "a", top: 1}).culprit_rev, 6);
+    assert.ok(db.eval([{id: "q", text: "hit", relevant: ["a"]}], {compare, where}).regressed);
+    for (const bad of [{where: []}, {where: [1]}, {where: Array(17).fill("a?")}, {where: "x".repeat(4097)},
+      {explain: "yes"}, {rev: 4, at: 5}, {rev: 4, branch: "main"}]) {
+      assert.throws(() => db.context(query, bad), TypeError);
+    }
+    assert.throws(() => db.context({}), TypeError);
+    assert.throws(() => db.context({...query, vectorId: "a"}), TypeError);
+    assert.throws(() => db.context(query, {where: "bad"}), error("ERR_INVALID_ARG", 2));
+    assert.deepEqual(db.status(), before);
+  });
+
   test(backend + " / review, guarded field merge and append-only restore", async t => {
     const db = await fresh(t);
     const task = {state: "queued", owner: "Jo"};

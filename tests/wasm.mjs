@@ -76,6 +76,23 @@ try {
   assert.equal(ranked.hits[0].score, 2 / 61);
   assert.deepEqual(JSON.parse(native(...hybrid)), ranked);
   assert.equal(JSON.parse(native("edge", "list", "b", "--incoming")).from, "a");
+  const pristine = mem.image();
+  const commands = [
+    [...hybrid, "--where", "value>=1", "--where", "title?", "--explain"],
+    ["vector", ...search, "--rev", "3", "--where", "value=1", "--explain"],
+    ["context", "--id", "a", "--text", "blooddb_exec", "--hops", "2", "--direction", "both", "--explain"],
+    ["context", "--text", "blooddb_exec", "--where", "value=1", "--snapshot", "vectors"],
+    ["search-diff", "--text", "blooddb_exec", "--from", "rev:1", "--to", "rev:4", "--where", "value?"],
+    ["bisect", "--text", "blooddb_exec", "--expect", "a", "--top", "1", "--where", "value<2"]
+  ];
+  for (const argv of commands) assert.deepEqual(JSON.parse(native(...argv)), mem.json(argv));
+  const graph = mem.json(commands[2]);
+  assert.equal(graph.edges[0].properties.count, 1);
+  assert.equal(graph.nodes[1].found, false);
+  assert.equal(mem.json(commands[3]).edges.length, 0);
+  assert.equal(mem.json([...hybrid, "--where", "value=1.00"]).hits.length, 1);
+  assert.throws(() => mem.json([...hybrid, "--where", "value==1"]), {code: "ERR_INVALID_ARG"});
+  assert.deepEqual(mem.image(), pristine);
   native("vector", "delete", "b");
   const fresh = await createBloodDB(module, readFileSync(path));
   assert.equal(fresh.json(["vector", ...search]).hits.length, 1);
