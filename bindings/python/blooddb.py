@@ -262,6 +262,7 @@ class Session(Database):
             raise RuntimeError("This BloodDB library does not export session handles")
         self.handle = 0
         self._lock = threading.Lock()
+        self._output = None
         out = c.create_string_buffer(4096)
         encoded = self.path.encode()
         rc = _invoke(self.lib, lambda: self.lib.blooddb_open(
@@ -280,7 +281,15 @@ class Session(Database):
             if self.lock_timeout_ms:
                 argv_items = ["--lock-timeout-ms", str(self.lock_timeout_ms), *argv_items]
             argv = json.dumps(argv_items, ensure_ascii=False).encode()
-            out = c.create_string_buffer(capacity)
+            if type(capacity) is not int or capacity < 0:
+                raise ValueError("capacity must be a nonnegative integer")
+            # The lock covers both the ABI call and the copy in _decode.
+            # Honor a smaller requested capacity even with a larger buffer.
+            out = self._output
+            if out is None or c.sizeof(out) < capacity:
+                out = c.create_string_buffer(capacity)
+                if capacity <= 2 * 1024 * 1024:
+                    self._output = out
             rc = _invoke(self.lib, lambda: self.lib.blooddb_handle_exec(
                 self.handle, argv, len(argv), data, len(data), out, capacity))
             return _decode(rc, out, capacity)
@@ -288,6 +297,7 @@ class Session(Database):
     def close(self):
         with self._lock:
             handle, self.handle = getattr(self, "handle", 0), 0
+            self._output = None
             if not handle:
                 return
             out = c.create_string_buffer(4096)

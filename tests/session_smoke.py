@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-from blooddb import BloodDBError, Database, Session
+from blooddb import BloodDBError, Database, ResponseTooLarge, Session
 
 
 CLI = Path(__file__).resolve().parents[1] / "build" / "blooddb"
@@ -139,6 +139,26 @@ def smoke(path):
         os.replace(dest, indexed)
         assert json.loads(db.get("k/0001", "--branch", "peer")) == {"n": 77}
         assert db.result("verify")["ok"]
+
+    sized = path.with_name("capacity.bdb")
+    with Session(sized, buffered=True) as db:
+        db.result("init", capacity=2 * 1024 * 1024)
+        for capacity in (0, 1):
+            try:
+                db.execute("put", "once", "{}", capacity=capacity)
+            except ResponseTooLarge as exc:
+                assert exc.status == 0 and exc.size > capacity
+            else:
+                raise AssertionError("Session ignored a smaller output capacity")
+        assert db.result("verify")["latest_rev"] == 2
+        for invalid in (-1, True):
+            try:
+                db.execute("put", "never", "{}", capacity=invalid)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Invalid capacity reached the ABI")
+        assert Database(sized).result("verify")["latest_rev"] == 2
 
     leftover = path.with_name("stdin.bdb")
     with Session(leftover, buffered=True) as db:
