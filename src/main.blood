@@ -8,6 +8,7 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
   get ID [--rev N] [--raw] [--snapshot NAME | --branch NAME]
   get-many (--branches NAME[,NAME...] | --branches-prefix PREFIX) --keys KEY[,KEY...] [--limit N]
   delete ID | history ID | restore ID --rev N
+  blame ID [--rev N] [--branch NAME | --snapshot NAME | --commit N]
   import JSONL --id-field FIELD
   export --format jsonl [--all-revisions] [--prefix KEY]
   scan [--keys] [--prefix KEY] [--snapshot NAME | --branch NAME]

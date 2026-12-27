@@ -92,6 +92,14 @@ Use repeated `--only ID` to admit matches or repeated `--exclude ID` to skip the
 
 Matching includes the exact stored key and, in memory databases, the vector for a selected ID and any edge incident to it. An edge matches either endpoint. Excluding one endpoint excludes the whole edge. This never selects the document at the opposite end implicitly. A filtered merge stages selected keys together, aborts on any unresolved selected conflict, and publishes one ordinary first-parent edit if anything changed. It leaves the merge base intact so later reviews can still see omitted changes. Further edits to copied keys may require explicit resolution. `--preview` aliases `--dry-run` and `--if-source-head` aliases `--if-source`.
 
+## Field provenance
+
+`blame DB ID [--branch NAME | --snapshot NAME | --commit N] [--rev R]` traces the top-level fields of a live JSON object along the selected branch’s first-parent history. The result names the `id`, selected tip `commit`, visible document `rev` and an array of `fields` in UTF-8 byte order. Each entry has `field`, `rev`, `commit` and `truncated`. A missing or deleted document returns `ERR_NOT_FOUND`. Text and byte documents return `ERR_INVALID_ARG`.
+
+The field revision identifies the start of the current uninterrupted run of that exact JSON value. An equal rewrite or top-level key reorder preserves the earlier origin. Keys are escape-decoded. As in a field merge, comparisons use raw value tokens, including number spelling, string escapes and whitespace inside nested values. A missing field differs from null. Removing and restoring a key or field starts a new run. Repeated edits inside one batch can share a commit and have different revisions. A value accepted through a merge is attributed to the merge on the target branch. Dropped fields are absent from this report.
+
+Commit IDs are local to the current file. Normal compaction can regroup edits. For rows synthesized by retention, the original publication ID is unavailable, so `commit` is null. A surviving anchor with unknown earlier history has `truncated: true` and its `rev` gives only the oldest confirmed observation. The command walks backward through relevant row versions and first-parent publications without writing an index. The field parser accepts up to 65,536 keys per version.
+
 ## Compaction and retention
 
 `compact DB --output NEW_DB` verifies the source, combines adjacent edit groups on the same branch, rebuilds derived pages, then verifies and publishes a new file under an unused name. The original is unchanged. The new UUID and commit IDs are local to the result. Named snapshots, branches, merges, original revisions and the visible content of each named history survive. Saved commit IDs and prior transaction boundaries need not survive. Size can increase. Use `dump` and `load` when precise commit numbers matter.
