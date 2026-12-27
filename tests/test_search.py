@@ -82,6 +82,22 @@ class Search(StoreCase):
         self.assertEqual(first[0]["score"], first[1]["score"])
         self.assertAlmostEqual(first[0]["score"], reference(docs, {}, query)[0]["score"])
 
+    def test_byte_filters_keep_token_lengths_escapes_and_mask_collisions(self):
+        # The 1-, 65- and 129-byte words share one length-mask bit.
+        long_token = "e" * 129
+        words = ["étoile", "ёж", long_token, "z", "z" * 65, "a" * 129, "x" * 40]
+        doc = {"ignored": ["ÉTOILE", {"key": "ЁЖ"}, long_token.upper(), *words[3:]]}
+        self.raw("put", "a", json.dumps(doc, ensure_ascii=True))
+        self.raw("put", "b", " ".join(words), "--type", "text")
+        self.raw("put", "c", '{"x":"z"}')
+        docs = {"a": " ".join(words), "b": " ".join(words), "c": "z"}
+        for q in ["étoile ёж", "e", long_token, "z", "z" * 65, "z " + long_token]:
+            hits = self.result("search", "--text", q)["hits"]
+            expected = reference(docs, {}, q)
+            self.assertEqual([x["id"] for x in hits], [x["id"] for x in expected])
+            for hit, ref in zip(hits, expected):
+                self.assertAlmostEqual(hit["score"], ref["score"], places=14)
+
     def test_packed_rows_and_ties_in_utf8_key_order(self):
         keys = [f"note/{i}" for i in range(1200)] + ["note/é", "note/λ"]
         self.atomic(*(dict(op="put", id=k, text="word") for k in reversed(keys)))

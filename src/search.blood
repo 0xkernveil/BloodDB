@@ -1,20 +1,22 @@
 namespace blooddb
 
-// Only query terms enter the dictionary. Positions follow first occurrence,
-// never hash-table iteration order.
+// Only query terms enter the dictionary. SecureMap's entry indices preserve
+// first occurrence order. Document lookups borrow bytes, including long words.
 priv struct Terms {
-    index: std.SecureMap<str, u64>
-    counts: Vec<u64>
+    index: std.SecureMap<Vec<u8>, bool>
+    counts: Vec<u64> = []
+    touched: Vec<u64> = []
     length: u64 = 0
+    lengths: u64 = 0
+    initials: u64 = 0
 }
 
-priv fn tokenize(mut terms: Terms, raw: [u8], query: bool) fails { Error } {
-    let token = std.bytes.Bytes.new()
+priv fn folded(mut token: std.bytes.Bytes, raw: [u8]) {
+    token.clear()
     let i: u64 = 0
-    while i <= raw.len {
-        let c: u8 = if i < raw.len { raw[i] } else { 0 }
+    while i < raw.len {
+        let c = raw[i]
         i += 1
-        // UTF-8 input is validated at ingestion. Preserve all other bytes.
         if (c == 0xc3 || c == 0xd0) && i < raw.len {
             let b = raw[i]
             if c == 0xc3 && b >= 0x80 && b <= 0x9e && b != 0x97 {
@@ -31,29 +33,62 @@ priv fn tokenize(mut terms: Terms, raw: [u8], query: bool) fails { Error } {
                 continue
             }
         }
-        if c >= 'A' && c <= 'Z' { token.push_byte(c + 32); continue }
-        if c >= 128 || c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-            token.push_byte(c)
-            continue
+        token.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+    }
+}
+
+priv fn count_token(mut terms: Terms, word: [u8], query: bool) fails { Error } {
+    if terms.index.index_of_slice_opt(word) is .Some(pos) {
+        if !query {
+            if terms.counts[pos] == 0 { terms.touched.push(pos) }
+            terms.counts[pos] += 1
         }
-        if token.is_empty() { continue }
-        let word = checked_utf8(token)?
+    } else if query {
+        if terms.counts.len() >= 256 { fail err("ERR_LIMIT_EXCEEDED") }
+        terms.index.insert(std.slice.to_vec(word), true)
+        terms.counts.push(0)
+        terms.lengths = terms.lengths | (1u64 << (word.len & 63))
+        terms.initials = terms.initials | (1u64 << (word[0].to_u64() & 63))
+    }
+}
+
+priv fn tokenize(mut terms: Terms, raw: [u8], query: bool) fails { Error } {
+    let scratch = std.bytes.Bytes.new()
+    let start: u64 = 0
+    let fold = false
+    for i in 0..raw.len + 1 {
+        let c: u8 = if i < raw.len { raw[i] } else { 0 }
+        if (c >= 'A' && c <= 'Z') || c == 0xc3 || c == 0xd0 { fold = true; continue }
+        if c >= 128 || c == '_' || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { continue }
+        let from = start
+        start = i + 1
+        if from == i { continue }
         terms.length += 1
-        if terms.index.get_cloned_str(word) is .Some(pos) {
-            if !query { terms.counts[pos] += 1 }
-        } else if query {
-            if terms.counts.len() >= 256 { fail err("ERR_LIMIT_EXCEEDED") }
-            terms.index.insert(move word, terms.counts.len())
-            terms.counts.push(0)
+        let needs_fold = fold
+        fold = false
+        // Every supported fold preserves byte length. Collisions in either
+        // mask only cost a lookup. Cyrillic can change the lead byte.
+        if !query {
+            if (terms.lengths & (1u64 << ((i - from) & 63))) == 0 { continue }
+            let first = raw[from]
+            let initial = if first >= 'A' && first <= 'Z' { first + 32 } else { first }
+            if first != 0xd0 && (terms.initials & (1u64 << (initial.to_u64() & 63))) == 0 { continue }
         }
-        token.truncate(0)
+        if needs_fold {
+            folded(mut scratch, raw[from..i])
+            count_token(mut terms, scratch, query)?
+        } else { count_token(mut terms, raw[from..i], query)? }
     }
 }
 
 priv fn json_terms(mut p: std.json.Pull, mut terms: Terms, depth: u64) fails { Error, std.json.Bad } {
     if depth > 64 { fail err("ERR_CORRUPT") }
     match p.peek_kind()? {
-        .Str => tokenize(mut terms, p.read_str()?, false)?
+        .Str => {
+            let raw = p.read_str_raw()?
+            if std.bytes.find_byte(raw, 0, raw.len, '\\') == raw.len { tokenize(mut terms, raw, false)? }
+            else { tokenize(mut terms, std.json.key_str(raw)?, false)? }
+        }
         .Object => {
             p.enter_object()?
             while p.next_field_key()? is .Some(_) { json_terms(mut p, mut terms, depth + 1)? }
@@ -105,7 +140,10 @@ priv fn lexical(fd: std.os.Fd, db: Database, target: u64, prefix: str, query: st
         if row.h.kind != 1 && row.h.kind != 3 { continue }
         terms.length = 0
         let raw = payload(w, row)
-        if row.h.kind == 3 { tokenize(mut terms, raw, false)? }
+        if row.h.kind == 3 {
+            std.bytes.validate_utf8(raw) catch { std.Malformed { .. } => fail err("ERR_CORRUPT") }
+            tokenize(mut terms, raw, false)?
+        }
         else {
             let p = std.json.Pull.with_surrogates(raw, .Reject)
             json_terms(mut p, mut terms, 0) catch { std.json.Bad { .. } => fail err("ERR_CORRUPT"), _ => ? }
@@ -114,12 +152,12 @@ priv fn lexical(fd: std.os.Fd, db: Database, target: u64, prefix: str, query: st
         n += 1
         total += terms.length
         let matches: Vec<Frequency> = []
-        for j in 0..df.len() {
-            if terms.counts[j] == 0 { continue }
+        for j in terms.touched {
             matches.push(Frequency { term: j, count: terms.counts[j] })
             df[j] += 1
             terms.counts[j] = 0
         }
+        terms.touched.clear()
         if !matches.is_empty() { docs.push(MatchDoc { id: e.key.clone(), length: terms.length, matches: move matches }) }
     }
     let hits: Vec<Candidate> = []
