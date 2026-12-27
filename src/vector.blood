@@ -28,8 +28,12 @@ priv fn physical_order(entries: [Entry]) -> Vec<Located> {
     order
 }
 
-priv fn stored_vector(row: Row, w: Window) fails { Error } {
+priv fn check_vector_kind(row: Row) fails { Error } {
     if row.h.kind != 4 || row.id == VECTOR_PREFIX { fail err("ERR_CORRUPT") }
+}
+
+priv fn stored_vector(row: Row, w: Window) fails { Error } {
+    check_vector_kind(row)?
     check_vector(payload(w, row)) catch { Error { .. } => fail err("ERR_CORRUPT") }
 }
 
@@ -38,7 +42,7 @@ priv fn stored_vector(row: Row, w: Window) fails { Error } {
 priv fn stored_score(row: Row, w: Window, query: [u8], bb: f64) -> Option<f64> fails { Error } {
     let raw = payload(w, row)
     if raw.len != query.len { stored_vector(row, w)?; return .None }
-    if row.h.kind != 4 || row.id == VECTOR_PREFIX { fail err("ERR_CORRUPT") }
+    check_vector_kind(row)?
     let score = cosine(raw, query, bb)
     if !score.is_finite() { fail err("ERR_CORRUPT") }
     .Some(score)

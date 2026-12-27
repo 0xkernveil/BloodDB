@@ -96,12 +96,21 @@ priv fn collect_doc(mut c: Corpus, mut terms: Terms, key: str, kind: u8, raw: [u
 }
 
 priv fn collect_vector(mut c: Corpus, plan: RankPlan, row: Row, w: Window) fails { Error } {
-    let size = payload(w, row).len
+    let raw = payload(w, row)
     let matched = false
+    let energy: f64 = 0.0
     for i in 0..plan.hybrids.len() {
         let q = plan.hybrids[i]
-        if q.vector.len() != size { continue }
-        let .Some(score) = stored_score(row, w, q.vector, q.energy)? else { fail err("ERR_INTERNAL") }
+        if q.vector.len() != raw.len { continue }
+        // The first matching channel validates the candidate and yields its
+        // squared norm. Reuse it only for this exact row under this window.
+        let score = if matched { cosine_known(raw, q.vector, energy, q.energy) } else {
+            check_vector_kind(row)?
+            let (first, aa) = cosine_and_energy(raw, q.vector, q.energy)
+            energy = aa
+            first
+        }
+        if !score.is_finite() { fail err("ERR_CORRUPT") }
         c.scores[i].push(VectorScore { id: c.vector_ids.len(), score })
         matched = true
     }
