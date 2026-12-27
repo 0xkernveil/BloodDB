@@ -1,12 +1,5 @@
 // Keep tour data separate from any file opened in the editor. All dynamic
 // content is inserted as text, including the command transcript.
-function setMode(guided) {
-  el("guide").hidden = !guided;
-  el("workbench").hidden = guided;
-  el("guide-tab").setAttribute("aria-pressed", String(guided));
-  el("workbench-tab").setAttribute("aria-pressed", String(!guided));
-}
-
 function setTheme(dark) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   el("theme").setAttribute("aria-pressed", String(dark));
@@ -187,13 +180,38 @@ function mountGuide(module) {
     panel.append(pair);
   }
 
+  function regressionView({key, diff, trace, review, merged, metrics}) {
+    const lost = diff.results.find(row => row.id === key);
+    if (!trace) {
+      headline("01 / Search diff", "The deployment guide vanished.",
+        "A deployment query used to return the guide first. Compare the top three hits on the baseline and the agent branch.");
+      panel.append(table(["Document", "Rank", "Change"], diff.results.map(r =>
+        [r.id, shift(r.from_rank, r.to_rank), r.status.toUpperCase()])));
+      actions.append(action("Bisect agent history →", tour.bisect, true));
+    } else if (!review) {
+      headline("02 / Bisect", "The break starts at rev " + trace.culprit_rev + ".",
+        "The guide changed before the final release notes edit. Inspect the proposal and measure both queries.");
+      panel.append(element("p", key + " · " + shift(lost.from_rank, lost.to_rank) + " · " + trace.steps + " commits"),
+        element("pre", JSON.stringify(trace.culprit_changes, null, 2)));
+      actions.append(action("Review agent changes →", tour.inspect, true));
+    } else {
+      headline(merged ? "04 / Guarded merge" : "03 / " + review.verdict,
+        merged ? "Release notes merged. The guide still ranks first." : "The text changed without a new vector.",
+        merged ? "Both head guards passed. Compare main against the original baseline below." :
+          "Stale embedding: " + review.vectors.stale_embeddings.join(", ") + ". Keep the release notes and leave the guide on the agent branch.");
+      panel.append(table(["Query", "Recall@3", "MRR@3", "NDCG@3"], metrics.queries.map(q =>
+        [q.id, q.to.recall, q.to.mrr, q.to.ndcg])));
+      if (!merged) actions.append(action("Merge release-notes only", tour.accept, true));
+    }
+  }
+
   function render() {
     el("demo-error").hidden = true;
     const scroll = panel.querySelector(".choices")?.scrollTop || 0;
     const view = tour.view();
     panel.replaceChildren();
     actions.replaceChildren();
-    ({agent: review, time: historyView, memory: memoryView})[tour.kind](view);
+    ({agent: review, time: historyView, memory: memoryView, rag: regressionView})[tour.kind](view);
     const list = panel.querySelector(".choices");
     if (list) list.scrollTop = scroll;
     const check = tour.verify();
@@ -208,10 +226,7 @@ function mountGuide(module) {
       if (!await ask("Replace the editor’s in-memory file and unsaved edits with a copy of this demo?", "Open copy")) return;
       const copy = await createBloodDB(module, volume.image());
       copy.json(["verify"]);
-      db = copy;
-      snapshot = null;
-      refresh({agent: "order/1042", time: "launch/banner", memory: "guide"}[tour.kind]);
-      setMode(false);
+      loadVolume(copy, demoKeys[tour.kind]);
       el("workbench-tab").focus();
     } catch (error) { guideError(error); }
   };

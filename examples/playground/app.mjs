@@ -12,8 +12,10 @@ function parseForDisplay(value) {
 }
 const src = el("content");
 let engine, db, current, snapshot, selected, original, originalKind, exactText;
-const getSelector = () => snapshot ? ["--snapshot", snapshot] : [];
-const dirty = () => current && !snapshot && (src.value !== original || el("type").value !== originalKind);
+let historical, timeline, records, memoryEnabled;
+const pinned = () => !!(snapshot || historical);
+const getSelector = () => historical ? ["--commit", String(historical.commit)] : snapshot ? ["--snapshot", snapshot] : [];
+const dirty = () => current && !pinned() && (src.value !== original || el("type").value !== originalKind);
 
 function syntax(node, value, json = true) {
   // Never interpret stored values as HTML. Limit visual tokenization to
@@ -56,6 +58,7 @@ function updateEditor() {
 }
 
 function report(context, value, failure = false) {
+  el("restores").replaceChildren();
   el("output").classList.toggle("error", failure);
   show("context", context);
   if (typeof value === "string") show("result", value);
@@ -64,6 +67,8 @@ function report(context, value, failure = false) {
 }
 
 function complain(error) {
+  show("notice", [error.code, error.message].filter(Boolean).join(" · "));
+  el("notice").hidden = false;
   report(error.code || "Unable to complete command", error.conflicts ? {
     message: error.message, conflicts: error.conflicts
   } : error.message, true);
@@ -71,6 +76,7 @@ function complain(error) {
 
 function on(id, event, fn) {
   el(id).addEventListener(event, async e => {
+    el("notice").hidden = true;
     try { await fn(e); } catch (error) { complain(error); }
   });
 }
@@ -157,37 +163,73 @@ function selectDoc(key, preview = true) {
   src.value = contents;
   original = src.value;
   src.scrollTop = src.scrollLeft = 0;
-  src.readOnly = !row || !!snapshot;
+  src.readOnly = !row || pinned();
   el("type").disabled = src.readOnly;
-  el("save").disabled = !row && !snapshot;
-  show("save", snapshot ? "Back to branch" : "Save revision");
+  el("save").disabled = !row && !pinned();
+  show("save", pinned() ? "Back to branch" : "Save revision");
   el("history").disabled = !row;
   el("delete").disabled = src.readOnly;
   for (const b of el("keys").querySelectorAll("[aria-current]")) b.setAttribute("aria-current", String(b.title === key));
   updateEditor();
   if (preview) {
-    el("query").value = key ? "get " + quoted(key) + (snapshot ? " --snapshot " + quoted(snapshot) : "") :
+    el("query").value = key ? ["get", key, ...getSelector()].map(quoted).join(" ") :
       `put task/1 '{"title":"First task"}'`;
     if (row) showRow(row);
     else report("", "Run a put command to create a key.");
   }
 }
 
+function filterKeys() {
+  const match = el("filter").value?.toLowerCase() || "";
+  const keys = records.map(row => row.id).filter(id => id.toLowerCase().includes(match));
+  nav("keys", keys, current, key => selectDoc(key));
+  if (!keys.length) show("keys", "No matching keys");
+}
+
 function refresh(prefer, preview = true) {
+  const info = db.json(["status"]);
+  memoryEnabled = info.memory;
+  selected = info.branch;
   const branches = db.json(["branch", "list"]).branches;
-  selected = branches.find(x => x.active).name;
-  const options = document.createDocumentFragment();
-  for (const b of branches) options.append(new Option(b.name, b.name, false, !!b.active));
-  el("branch").replaceChildren(options);
+  options("branch", branches.map(b => b.name), selected);
   const snaps = db.json(["snapshot", "list"]).snapshots.map(x => x.name);
   if (!snaps.includes(snapshot)) snapshot = null;
-  const keys = db.rows(["scan", "--keys", ...getSelector()]).map(x => x.id);
-  nav("keys", keys, prefer, key => selectDoc(key));
+  timeline = db.rows(["log"]).reverse();
+  const index = historical ? timeline.findIndex(c => c.commit === historical.commit) : timeline.length - 1;
+  el("timeline").max = Math.max(0, timeline.length - 1);
+  el("timeline").value = Math.max(0, index);
+  el("timeline").disabled = timeline.length < 2;
+  el("latest").disabled = !pinned();
+  el("new").disabled = el("snap").disabled = pinned();
+  el("fork").disabled = !!historical;
+  show("position", snapshot ? "Snapshot · " + snapshot : selected + " · rev " +
+    (historical?.rev ?? info.head_rev) + " · commit #" + (historical?.commit ?? info.commit));
+  show("status", "format " + info.format + " · rev " + info.head_rev + " · " + selected +
+    " · " + (db.size / 1024).toFixed(1) + " KiB");
+  records = db.rows(["scan", "--keys", ...getSelector()]);
   nav("snapshots", snaps, snapshot, name => {
+    historical = null;
     snapshot = snapshot === name ? null : name;
     refresh(current);
   });
-  selectDoc(keys.includes(prefer) ? prefer : keys[0], preview);
+  const first = records.find(r => !memoryEnabled || !/^@(edge|vector)\//.test(r.id));
+  selectDoc(records.some(r => r.id === prefer) ? prefer : (first ?? records[0])?.id, preview);
+  filterKeys();
+  updateViews(branches, snaps, timeline);
+}
+
+const demoKeys = {agent: "order/1042", time: "launch/banner", memory: "guide", rag: "deployment-guide"};
+
+function loadVolume(volume, key) {
+  db = volume;
+  snapshot = historical = null;
+  el("filter").value = el("protect").value = el("vector").value = "";
+  el("terms").value = "deployment";
+  el("expected").value = "deployment-guide";
+  el("top").value = "3";
+  el("suite").value = regressionSuite;
+  refresh(key);
+  workspace("workbench");
 }
 
 async function reset() {
@@ -198,9 +240,7 @@ async function reset() {
   fresh.json(["put", "task/42", '{\n  "title": "Ship offline demo",\n  "status": "queued"\n}']);
   fresh.json(["snapshot", "create", "baseline"]);
   fresh.json(["put", "task/42", '{\n  "title": "Ship offline demo",\n  "status": "in progress",\n  "priority": 2\n}']);
-  db = fresh;
-  snapshot = null;
-  refresh("task/42");
+  loadVolume(fresh, "task/42");
 }
 
 function parseCommand(line) {
@@ -231,11 +271,11 @@ async function run(e) {
   const args = parseCommand(el("query").value.trim());
   const op = args[0];
   const readMemory = op === "search" || op === "vector" && ["get", "search"].includes(args[1]) || op === "edge" && args[1] === "list";
-  const readonly = ["get", "get-many", "status", "history", "scan", "export", "log", "find", "diff", "verify"].includes(op)
+  const readonly = ["get", "get-many", "status", "history", "scan", "export", "log", "find", "diff", "verify", "review", "search-diff", "bisect", "eval"].includes(op)
     || (["snapshot", "branch"].includes(op) && args[1] === "list") || readMemory
     || op === "merge" && args[2] === "--dry-run";
-  if (snapshot && !readonly) throw new Error("Return to the branch before editing");
-  if (snapshot && (readMemory || ["get", "history", "scan", "export", "find", "log"].includes(op)) &&
+  if (pinned() && !readonly) throw new Error("Return to the branch before editing");
+  if (pinned() && !(historical && op === "log") && (readMemory || ["get", "history", "scan", "export", "find", "log"].includes(op)) &&
       !(op === "search" ? args.filter((_, i) => i % 2 === 1) : args)
         .some(x => ["--commit", "--branch", "--snapshot", "--at"].includes(x))) {
     args.push(...getSelector());
@@ -283,7 +323,7 @@ on("branch", "change", async () => {
   el("branch").value = selected;
   if (!await canLeave()) return;
   db.json(["use", target]);
-  snapshot = null;
+  snapshot = historical = null;
   refresh(current);
 });
 on("fork", "click", async () => {
@@ -292,7 +332,7 @@ on("fork", "click", async () => {
   if (!name) return;
   db.json(["branch", "create", name, ...getSelector()]);
   db.json(["use", name]);
-  snapshot = null;
+  snapshot = historical = null;
   refresh(current);
 });
 on("snap", "click", async () => {
@@ -307,7 +347,23 @@ on("snap", "click", async () => {
 on("history", "click", () => {
   const args = ["history", current, ...getSelector()];
   el("query").value = args.map(quoted).join(" ");
-  report("", parseForDisplay(text(db.execute(args))));
+  const history = parseForDisplay(text(db.execute(args)));
+  report("", history);
+  const head = db.json(["status"]).commit;
+  const branchHistory = pinned() ? db.json(["history", current]).revisions : history.revisions;
+  // A sibling or second parent may have a different value at the same
+  // revision ceiling. Offer only exact revisions reachable on this branch.
+  const restorable = new Set(branchHistory.slice(0, -1).filter(r => r.op !== "delete").map(r => r.rev));
+  for (const {rev} of history.revisions.slice().reverse()) {
+    if (!restorable.has(rev)) continue;
+    el("restores").append(control("Restore rev " + rev + " on " + selected, async () => {
+      if (!await canLeave()) return;
+      const result = db.json(["restore", current, "--rev", String(rev), "--if-head", String(head)]);
+      historical = snapshot = null;
+      refresh(current, false);
+      report("Restored as rev " + result.rev, result);
+    }));
+  }
 });
 on("delete", "click", async () => {
   if (await ask("Delete “" + current + "” from this branch?", "Delete")) {
@@ -317,29 +373,62 @@ on("delete", "click", async () => {
   }
 });
 on("save", "click", () => {
-  if (snapshot) { snapshot = null; refresh(current); return; }
+  if (pinned()) { snapshot = historical = null; refresh(current); return; }
   const kind = el("type").value;
   const data = kind === "bytes" ? Uint8Array.from(atob(src.value), c => c.charCodeAt(0)) : dirty() ? src.value : exactText;
   db.json(["put", current, "--type", kind, "--stdin"], data);
-  selectDoc(current);
+  refresh(current);
 });
 on("open", "click", () => el("file").click());
 on("file", "change", async () => {
   const [file] = el("file").files;
   el("file").value = "";
-  if (!file || !await ask("Replace the in-memory database with “" + file.name + "”?", "Open")) return;
-  if (file.size < 64 || file.size > 64 * 1024 * 1024) throw new Error("Use a format 2 file up to 64 MiB");
-  const opened = await createBloodDB(engine, new Uint8Array(await file.arrayBuffer()));
-  if (opened.json(["verify"]).format !== 2) throw new Error("Migrate format 1 using dump and load first");
-  db = opened;
-  snapshot = null;
-  refresh(current);
+  if (file) await openImage(file);
 });
+
+async function openImage(file) {
+  if (file.size > limit) throw new Error("File exceeds the 64 MiB limit. The current database is unchanged.");
+  if (!await ask("Replace the in-memory database and unsaved edits with “" + file.name + "”?", "Open")) return;
+  let opened;
+  try {
+    opened = await createBloodDB(engine, new Uint8Array(await file.arrayBuffer()));
+    const check = opened.json(["verify"]);
+    if (!check.ok || check.format !== 2) throw new Error("Expected format 2. Migrate older files using dump and load.");
+  } catch (error) {
+    throw Object.assign(new Error("File verification failed. " + error.message), {code: error.code});
+  }
+  loadVolume(opened);
+}
+
+const root = document.documentElement;
+let depth = 0;
+root.addEventListener("dragenter", e => {
+  e.preventDefault();
+  if (e.dataTransfer.types.includes("Files")) {
+    depth++;
+    el("drop").hidden = false;
+  }
+});
+root.addEventListener("dragover", e => e.preventDefault());
+root.addEventListener("dragleave", () => {
+  depth = Math.max(0, depth - 1);
+  if (!depth) el("drop").hidden = true;
+});
+root.addEventListener("drop", async e => {
+  e.preventDefault();
+  depth = 0;
+  el("drop").hidden = el("notice").hidden = true;
+  try {
+    if (e.dataTransfer.files.length !== 1) throw new Error("Drop one .bdb file at a time.");
+    await openImage(e.dataTransfer.files[0]);
+  } catch (error) { complain(error); }
+});
+
 on("download", "click", () => {
   if (dirty()) throw new Error("Save the revision before downloading the file");
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([db.image()], {type: "application/octet-stream"}));
-  link.download = "playground.bdb";
+  link.download = "studio.bdb";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 });
@@ -347,10 +436,51 @@ on("reset", "click", async () => {
   if (await ask("Replace all in-memory data with the original example?", "Reset")) await reset();
 });
 
-setTheme(matchMedia("(prefers-color-scheme: dark)").matches);
+on("scenario", "change", async () => {
+  const kind = el("scenario").value;
+  el("scenario").value = "";
+  if (!kind || !await ask("Replace all in-memory data and edits with this demo?", "Load demo")) return;
+  const volume = await createBloodDB(engine);
+  startScenario(kind, volume);
+  loadVolume(volume, demoKeys[kind]);
+});
+on("filter", "input", filterKeys);
+on("new", "click", async () => {
+  if (!await canLeave()) return;
+  const key = await ask("New JSON document key", "Create", true);
+  if (!key) return;
+  if (records.some(row => row.id === key)) throw new Error("That key already exists.");
+  db.json(["put", key, "{}"]);
+  el("filter").value = "";
+  refresh(key);
+  src.focus();
+});
+on("timeline", "input", async () => {
+  const index = Number(el("timeline").value);
+  if (!await canLeave()) {
+    el("timeline").value = timeline.length - 1;
+    return;
+  }
+  snapshot = null;
+  historical = index === timeline.length - 1 ? null : timeline[index];
+  refresh(current);
+});
+on("latest", "click", () => {
+  snapshot = historical = null;
+  refresh(current);
+});
+for (const id of ["workbench", "guide", "search", "review", "graph"]) on(id + "-tab", "click", () => workspace(id));
+for (const id of ["source", "target", "protect"]) on(id, "input", clearReview);
+for (const id of ["terms", "vector", "top", "from", "to", "track", "expected", "suite"]) on(id, "input", clearAnalysis);
+on("compare", "click", reviewBranches);
+on("selection", "change", previewMerge);
+on("merge", "click", mergeProposal);
+on("find", "click", () => rankings(false));
+on("shift", "click", () => rankings(true));
+on("bisect", "click", bisectSearch);
+on("evaluate", "click", evaluateSuite);
+setTheme(true);
 on("theme", "click", () => setTheme(document.documentElement.dataset.theme !== "dark"));
-on("guide-tab", "click", () => setMode(true));
-on("workbench-tab", "click", () => setMode(false));
 
 try {
   engine = await WebAssembly.compile(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));

@@ -1,7 +1,7 @@
 // No browser or server needed. Run the exact engine bundled into the Pages artifact.
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
-import {readFileSync} from "node:fs";
+import {readdirSync, readFileSync} from "node:fs";
 import test from "node:test";
 import {createBloodDB} from "../bindings/wasm/volume.mjs";
 import {startScenario} from "../examples/playground/scenarios.mjs";
@@ -19,7 +19,7 @@ test("offline and Pages artifacts contain the same local code, CSS and WASM", ()
   assert.ok(html.includes("connect-src 'none'"));
   assert.ok(!/<(?:script|link|img)[^>]+(?:src|href)=/i.test(html));
   for (const file of ["bindings/wasm/volume.mjs", "examples/playground/scenarios.mjs",
-    "examples/playground/guide.mjs", "examples/playground/app.mjs", "examples/playground/style.css",
+    "examples/playground/guide.mjs", "examples/playground/studio.mjs", "examples/playground/app.mjs", "examples/playground/style.css",
     "examples/playground/guide.css"]) {
     assert.ok(html.includes(readFileSync(file, "utf8")), file);
   }
@@ -34,7 +34,7 @@ test("offline and Pages artifacts contain the same local code, CSS and WASM", ()
 
 // Exercise the published module and its event handlers with small stand-ins for
 // the controls. This does not test browser rendering, focus order or CSP enforcement.
-test("the bundled controls switch demos and require confirmation to replace the editor", async t => {
+async function mount(t) {
   class Control {
     children = [];
     dataset = {};
@@ -68,6 +68,7 @@ test("the bundled controls switch demos and require confirmation to replace the 
     documentElement: new Control("html"),
     getElementById: id => controls[id],
     createElement: tag => new Control(tag),
+    createElementNS: (_, tag) => new Control(tag),
     createDocumentFragment: () => new Control("fragment"),
     querySelectorAll: selector => selector === "[data-demo]" ? demos : []
   };
@@ -76,7 +77,12 @@ test("the bundled controls switch demos and require confirmation to replace the 
     t.after(() => old ? Object.defineProperty(globalThis, key, old) : delete globalThis[key]);
     Object.defineProperty(globalThis, key, {configurable: true, value});
   }
-  await import("data:text/javascript;base64," + Buffer.from(inline).toString("base64"));
+  await import("data:text/javascript;base64," + Buffer.from(inline).toString("base64") + "#" + encodeURIComponent(t.name));
+  return {controls, demos, root: document.documentElement};
+}
+
+test("the bundled controls switch demos and require confirmation to replace the editor", async t => {
+  const {controls, demos} = await mount(t);
   const view = controls["demo-view"], actions = controls["demo-actions"];
   assert.match(controls.proof.textContent, /Verified/);
   assert.equal(view.children[0].tag, "table");
@@ -94,6 +100,9 @@ test("the bundled controls switch demos and require confirmation to replace the 
   await Promise.all([demos[0].click(), demos[2].click()]);
   view.children[0].children[1].click();
   assert.match(controls.trace.textContent, /vector search/);
+  assert.equal(document.documentElement.dataset.theme, "dark");
+  await controls.theme.click();
+  assert.equal(document.documentElement.dataset.theme, "light");
   await controls.theme.click();
   assert.equal(document.documentElement.dataset.theme, "dark");
   const original = controls.key.textContent;
@@ -205,4 +214,177 @@ test("atomic document, vector and graph edits stay isolated across queries", asy
   copy.json(["delete", "guide"]);
   assert.equal(tour.view().views[0].title, main.title);
   assert.equal(tour.verify().transactions, 3);
+});
+
+test("RAG regression, review and selective merge operate on actual WASM history", async () => {
+  const volume = await createBloodDB(engine);
+  const tour = startScenario("rag", volume);
+  const before = volume.image();
+  tour.bisect();
+  tour.inspect();
+  const {key, diff, review, trace, metrics} = tour.view();
+  const lost = diff.results.find(r => r.id === key);
+  assert.deepEqual([lost.from_rank, lost.to_rank, lost.status], [1, null, "exited"]);
+  assert.equal(trace.monotonic, true);
+  assert.deepEqual(trace.transitions.map(t => [t.from_rev, t.to_rev]), [[9, 10]]);
+  assert.equal(trace.culprit_rev, 10);
+  assert.equal(volume.json(["get", key, "--branch", "agent-rag"]).rev, trace.culprit_rev);
+  assert.deepEqual(trace.culprit_changes.documents.updated, [key]);
+  assert.equal(review.verdict, "REVIEW_REQUIRED");
+  assert.deepEqual(review.vectors.stale_embeddings, [key]);
+  assert.equal(volume.json(["review", "agent-rag", "--protect", "deployment"]).verdict, "BLOCKED");
+  for (const metric of ["recall", "mrr", "ndcg"]) {
+    assert.equal(metrics.aggregate["delta_" + metric], -0.5);
+    assert.equal(metrics.queries[0]["delta_" + metric], -1);
+  }
+  assert.deepEqual(volume.image(), before);
+  tour.accept();
+  assert.equal(tour.view().merged.changes, 1);
+  assert.deepEqual(tour.view().metrics.aggregate.to, {recall: 1, mrr: 1, ndcg: 1});
+  assert.equal(volume.json(["get", "release-notes"]).doc.owner, "Ops");
+  assert.equal(volume.json(["get", key]).doc.title, "Deployment");
+  assert.deepEqual(volume.json(["review", "agent-rag"]).documents.updated, [key]);
+  assert.ok(tour.verify().ok);
+});
+
+test("exported .bdb images reload byte for byte and remain independent", async () => {
+  const volume = await createBloodDB(engine);
+  startScenario("rag", volume);
+  const image = volume.image();
+  const reopened = await createBloodDB(engine, image);
+  assert.deepEqual(reopened.json(["verify"]), volume.json(["verify"]));
+  assert.deepEqual(reopened.image(), image);
+  assert.deepEqual(reopened.json(["review", "agent-rag"]), volume.json(["review", "agent-rag"]));
+  reopened.json(["delete", "deployment-guide"]);
+  assert.deepEqual(volume.image(), image);
+  assert.notDeepEqual(reopened.image(), image);
+});
+
+test("all three Studio pages are byte-identical and the UI has no HTML injection sinks", () => {
+  const page = readFileSync("build/playground.html");
+  for (const path of ["site/index.html", "docs/playground/index.html"]) assert.ok(page.equals(readFileSync(path)));
+  for (const file of readdirSync("examples/playground").filter(f => f.endsWith(".mjs"))) {
+    assert.doesNotMatch(readFileSync("examples/playground/" + file, "utf8"),
+      /innerHTML|outerHTML|insertAdjacentHTML|document\.write\b/i, file);
+  }
+});
+
+const renderText = node => typeof node === "string" ? node :
+  (node.textContent || "") + node.children.map(renderText).join("");
+
+test("Studio drives the walkthrough, hybrid search, bisect jump, timeline, graph and protected merge", async t => {
+  const {controls: ui, demos} = await mount(t);
+  await demos[3].click();
+  for (let i = 0; i < 3; i++) ui["demo-actions"].children[0].click();
+  assert.match(ui["demo-title"].textContent, /Release notes merged/);
+  ui.scenario.value = "rag";
+  const loading = ui.scenario.listeners.change();
+  ui.dialog.close("ok");
+  await loading;
+  assert.equal(ui.key.textContent, "deployment-guide");
+  await ui["search-tab"].click();
+  ui.vector.value = "[1,0]";
+  await ui.find.click();
+  assert.match(renderText(ui.ranks), /deployment-guide/);
+  ui.vector.value = "";
+  await ui.shift.click();
+  assert.match(renderText(ui.ranks), /EXITED/);
+  await ui.evaluate.click();
+  assert.match(renderText(ui.metrics), /-0.500/);
+  await ui.bisect.click();
+  assert.match(renderText(ui.transitions), /Monotonic.*rev 10/);
+  await ui.transitions.children.find(c => c.tag === "button").click();
+  assert.match(ui.position.textContent, /agent-rag · rev 10/);
+  assert.ok(ui.content.readOnly);
+  ui.timeline.value = "1";
+  await ui.timeline.listeners.input();
+  assert.match(ui.content.value, /Deployment/);
+  await ui["graph-tab"].click();
+  assert.equal(ui.drawing.children[0].tag, "svg");
+  assert.match(renderText(ui.inspector), /requires → staging/);
+  ui.drawing.children[0].children.filter(c => c.tag === "g")[1].click();
+  assert.match(renderText(ui.inspector), /requires ← deployment-guide/);
+  await ui["review-tab"].click();
+  assert.equal(ui.source.value, "agent-rag");
+  assert.equal(ui.target.value, "main");
+  ui.protect.value = "deployment";
+  await ui.compare.click();
+  assert.match(renderText(ui.summary), /BLOCKED/);
+  assert.ok(ui.changes.children[0].children[0].disabled);
+  ui.selection.value = "exclude";
+  await ui.selection.listeners.change();
+  assert.match(ui.preview.textContent, /1 write/);
+  await ui.merge.click();
+  assert.match(ui.summary.textContent, /Merged 1 changes into main/);
+  assert.ok(ui.notice.hidden);
+});
+
+test("drop validates size before reading and preserves the editor on failed verification", async t => {
+  const {controls: ui, root} = await mount(t);
+  const drop = file => root.listeners.drop({preventDefault() {}, dataTransfer: {files: [file]}});
+  const original = ui.content.value;
+  await drop({size: 64 * 1024 * 1024 + 1});
+  assert.match(ui.notice.textContent, /64 MiB/);
+  assert.ok(!ui.dialog.open);
+  const broken = drop(new File([new Uint8Array(12000)], "bad.bdb"));
+  ui.dialog.close("ok");
+  await broken;
+  assert.match(ui.notice.textContent, /verification failed/);
+  assert.equal(ui.content.value, original);
+  const volume = await createBloodDB(engine);
+  volume.json(["init", "--memory"]);
+  const key = "<img onerror=alert(1)>";
+  volume.json(["put", key, "--type", "text", "<script>1</script>"]);
+  const valid = drop(new File([volume.image()], "copy.bdb"));
+  ui.dialog.close("ok");
+  await valid;
+  assert.equal(ui.key.textContent, key);
+  assert.equal(ui.content.value, "<script>1</script>");
+  assert.ok(ui.notice.hidden);
+});
+
+test("Explorer restores a deleted key from the timeline without replacing history", async t => {
+  const {controls: ui} = await mount(t);
+  const old = ui.content.value;
+  const remove = ui.delete.click();
+  ui.dialog.close("ok");
+  await remove;
+  ui.timeline.value = "3";
+  await ui.timeline.listeners.input();
+  ui.filter.value = "TASK";
+  await ui.filter.listeners.input();
+  await ui.keys.children[0].children[0].click();
+  assert.equal(ui.key.textContent, "task/42");
+  await ui.history.click();
+  assert.equal(ui.restores.children.length, 2);
+  await ui.restores.children[0].click();
+  assert.equal(ui.content.value, old);
+  assert.equal(ui.rev.textContent, "rev 6");
+  assert.equal(ui.content.readOnly, false);
+  await ui.history.click();
+  assert.match(renderText(ui.result), /delete/);
+});
+
+test("linked edges cannot silently bypass a Memory Review exclusion", async t => {
+  const {controls: ui} = await mount(t);
+  ui.scenario.value = "memory";
+  const loading = ui.scenario.listeners.change();
+  ui.dialog.close("ok");
+  await loading;
+  await ui["review-tab"].click();
+  assert.equal(ui.merge.disabled, false);
+  const labels = ui.changes.children.filter(c => c.tag === "label");
+  const edge = labels.find(c => c.children[1].textContent === "@edge/guide/links/faq").children[0];
+  edge.checked = false;
+  edge.onchange();
+  assert.equal(ui.merge.disabled, true);
+  assert.match(ui.preview.textContent, /linked selections/);
+  ui.selection.value = "exclude";
+  await ui.selection.listeners.change();
+  assert.equal(ui.merge.disabled, false);
+  await ui.merge.click();
+  assert.match(ui.summary.textContent, /Merged 3 changes/);
+  await ui.compare.click();
+  assert.equal(ui.changes.children.length, 2);
+  assert.match(renderText(ui.changes), /@edge\/guide\/links\/faq/);
 });

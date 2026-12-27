@@ -1,0 +1,338 @@
+// Shared by the inline module. Keep DOM construction separate from the engine's
+// structured results, even for names and keys that look like markup.
+function workspace(name) {
+  for (const id of ["workbench", "review", "search", "graph", "guide"]) {
+    el(id).hidden = id !== name;
+    el(id + "-tab").setAttribute("aria-pressed", String(id === name));
+  }
+  if (name === "graph") graph();
+  if (name === "review" && el("proposal").hidden) reviewBranches();
+}
+
+function control(label, callback) {
+  const button = element("button", label);
+  button.onclick = async () => {
+    el("notice").hidden = true;
+    try { await callback(); } catch (error) { complain(error); }
+  };
+  return button;
+}
+
+function table(columns, rows) {
+  const grid = element("table");
+  const head = grid.createTHead().insertRow();
+  for (const name of columns) head.append(element("th", name));
+  const body = grid.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    for (const value of row) tr.append(element("td", value ?? "—"));
+  }
+  return grid;
+}
+
+function options(id, values, active) {
+  const choices = document.createDocumentFragment();
+  for (const value of values) choices.append(new Option(value, value));
+  el(id).replaceChildren(choices);
+  el(id).value = active;
+}
+
+const badge = (value, style = "") => element("span", value, "badge " + style);
+const rank = n => n ? "#" + n : "—";
+const shift = (a, b) => rank(a) + " → " + rank(b);
+
+function updateViews(branches, snaps, log) {
+  const names = branches.map(b => b.name);
+  // Keep the proposal direction stable after jumping into the agent's log.
+  const target = names.includes("main") ? "main" : selected;
+  const source = selected !== target ? selected : names.find(name => name !== target) || target;
+  options("target", names, target);
+  options("source", names, source);
+  options("track", names, source);
+  const views = [...names.map(n => "branch:" + n), ...snaps.map(n => "snapshot:" + n),
+    ...log.slice(-100).filter(c => c.rev).map(c => "rev:" + c.rev)];
+  options("views", views, "");
+  el("from").value = snaps.length ? "snapshot:" + snaps[0] : "branch:" + target;
+  el("to").value = "branch:" + source;
+  show("scope", "Choose branch:name, snapshot:name or rev:N. Revision ceilings apply to " + selected + ".");
+  clearAnalysis();
+  clearReview();
+}
+
+function clearAnalysis() {
+  for (const id of ["ranks", "transitions", "metrics"]) el(id).replaceChildren();
+}
+
+let proposal;
+function clearReview() {
+  proposal = null;
+  el("proposal").hidden = true;
+  el("summary").replaceChildren();
+  el("changes").replaceChildren();
+}
+
+function fields(before, after) {
+  const object = row => row && row.doc !== null && typeof row.doc === "object" && !Array.isArray(row.doc);
+  const value = row => row ? JSON.stringify(row.type ? row.text ?? row.base64 : row.doc) : "—";
+  if ((before && !object(before)) || (after && !object(after))) {
+    return [["Value", value(before), value(after)]];
+  }
+  const left = before?.doc ?? {}, right = after?.doc ?? {};
+  const field = (obj, key) => Object.hasOwn(obj, key) ? JSON.stringify(obj[key]) : "—";
+  const rows = [...new Set([...Object.keys(left), ...Object.keys(right)])]
+    .map(key => [key, field(left, key), field(right, key)]).filter(([, a, b]) => a !== b);
+  return rows.length ? rows : [["Value", value(before), value(after)]];
+}
+
+function reviewBranches() {
+  clearReview();
+  const source = el("source").value, target = el("target").value;
+  if (source === target) {
+    show("summary", "Choose two different branches. Fork in Explorer or load the RAG demo to try a review.");
+    return;
+  }
+  const prefixes = el("protect").value.split(",").map(x => x.trim()).filter(Boolean);
+  const report = db.json(["review", source, "--into", target, ...prefixes.flatMap(p => ["--protect", p])]);
+  const {documents: docs, vectors, edges, protected_modifications: locked, verdict} = report;
+  const counts = ["added", "updated", "deleted"].map((kind, i) => {
+    const total = docs[kind].length + vectors[kind].length + (edges[kind] ?? edges.removed).length;
+    return badge(["+ ", "~ ", "− "][i] + total + " " + kind);
+  });
+  el("summary").replaceChildren(badge(verdict, verdict === "CLEAN" ? "good" : verdict === "BLOCKED" ? "bad" : "warn"),
+    ...counts, badge(docs.conflicts.length + " conflicts"), badge(vectors.stale_embeddings.length + " stale embeddings"),
+    badge(locked.length + " protected modifications"), badge(target + " #" + report.ours + " ← " + source + " #" + report.theirs));
+  // The target may have unrelated edits that are absent from this proposal.
+  const keys = new Set();
+  for (const kind of ["added", "updated", "deleted"]) {
+    for (const id of docs[kind]) keys.add(id);
+    for (const id of vectors[kind]) keys.add("@vector/" + id);
+    for (const id of edges[kind] ?? edges.removed) keys.add(id);
+  }
+  if (!keys.size) return;
+  const diff = parseForDisplay(text(db.execute(["diff", "branch:" + target, "branch:" + source, "--values"])));
+  const entries = [];
+  const conflicts = new Map(docs.conflicts.map(c => [c.id, c]));
+  const staleIds = new Set(vectors.stale_embeddings);
+  const protectedIds = new Set(locked);
+  for (const {id, change, before, after} of diff.changes) {
+    if (!keys.has(id)) continue;
+    const conflict = conflicts.get(id);
+    const stale = staleIds.has(id);
+    const box = element("input");
+    box.type = "checkbox";
+    box.checked = !protectedIds.has(id) && !stale && (!conflict || conflict.auto_mergeable);
+    box.disabled = protectedIds.has(id);
+    box.onchange = previewMerge;
+    const label = element("label", undefined, "change");
+    const effective = badge("");
+    label.append(box, element("strong", id), badge(change), effective);
+    if (box.disabled) label.append(badge("Protected", "bad"));
+    if (stale) label.append(badge("Stale embedding", "warn"));
+    if (conflict) label.append(badge(conflict.auto_mergeable ? "Auto-mergeable" :
+      "Conflict " + conflict.fields.join(", "), "bad"));
+    entries.push({box, id, effective});
+    el("changes").append(label, table(["Field", target, source], fields(before, after)));
+  }
+  if (entries.length !== keys.size) throw new Error("Incomplete comparison. Merge disabled.");
+  proposal = {report, entries};
+  el("proposal").hidden = false;
+  previewMerge();
+}
+
+function edgeParts(key) {
+  return key.slice(6).split("/").map(s => s.replaceAll("%2F", "/").replaceAll("%25", "%"));
+}
+
+// Mirror the engine's endpoint matching for display. Always ask WASM for
+// the guarded dry run as well, including conflicts and the actual write count.
+function previewMerge() {
+  el("merge").disabled = true;
+  if (!proposal) return;
+  const {report, entries} = proposal;
+  const only = el("selection").value !== "exclude";
+  const ids = new Set(entries.filter(e => e.box.checked === only).map(e => e.id));
+  let blocked = false;
+  for (const {id, effective, box} of entries) {
+    const related = memoryEnabled && (id.startsWith("@vector/") && ids.has(id.slice(8)) ||
+      id.startsWith("@edge/") && edgeParts(id).some((part, i) => i !== 1 && ids.has(part)));
+    const included = (ids.has(id) || related) === only;
+    effective.textContent = included ? "Included" : "Skipped";
+    if (included !== box.checked) blocked = true;
+  }
+  if (blocked) return show("preview", "Resolve linked selections. Match the Included / Skipped labels or switch mode.");
+  if (!entries.some(e => e.box.checked)) return show("preview", "Select at least one change.");
+  const args = ["merge", report.source, "--branch", report.target, "--json-fields",
+    "--if-head", String(report.ours), "--if-source-head", String(report.theirs),
+    ...[...ids].flatMap(id => [only ? "--only" : "--exclude", id])];
+  try {
+    const plan = db.json([...args, "--preview"]);
+    show("preview", plan.changes + (plan.changes === 1 ? " write · " : " writes · ") + plan.resolved + " resolved · " + plan.conflicts.length + " conflicts");
+    proposal.args = args;
+    el("merge").disabled = !plan.changes || !!plan.conflicts.length;
+  } catch (error) { show("preview", error.message); }
+}
+
+function mergeProposal() {
+  if (dirty()) throw new Error("Save or discard your editor changes first.");
+  const {args, report} = proposal;
+  const result = db.json(args);
+  refresh(current);
+  show("summary", "Merged " + result.changes + " changes into " + report.target + " · commit #" + result.commit);
+}
+
+function searchArgs() {
+  const vector = el("vector").value.trim();
+  return ["--text", el("terms").value, ...(vector ? ["--vector", vector] : [])];
+}
+
+function rankings(compare) {
+  const dest = el("to").value;
+  const args = [...searchArgs(), "--limit", el("top").value];
+  const output = el("ranks");
+  output.replaceChildren();
+  if (compare) {
+    const result = db.json(["search-diff", "--from", el("from").value, "--to", dest, ...args]);
+    output.append(table(["Document", "Rank", "Change", "Text", "Vector"], result.results.map(r =>
+      [r.id, shift(r.from_rank, r.to_rank), r.rank_delta === null ? r.status.toUpperCase() :
+        (r.rank_delta > 0 ? "+" : "") + r.rank_delta, shift(r.from_text_rank, r.to_text_rank),
+        shift(r.from_vector_rank, r.to_vector_rank)])));
+  } else {
+    const view = /^(branch|snapshot|rev):(.+)$/.exec(dest);
+    if (!view) throw new Error("Use branch:name, snapshot:name or rev:N.");
+    const result = db.json(["search", ...args, view[1] === "rev" ? "--at" : "--" + view[1], view[2]]);
+    output.append(table(["Rank", "Document", "Score", "Text", "Vector"], result.hits.map((h, i) =>
+      [rank(i + 1), h.id, h.score.toFixed(5), rank(h.text_rank), rank(h.vector_rank)])));
+    if (!result.hits.length) output.append(element("p", "No hits in this view."));
+  }
+}
+
+function bisectSearch() {
+  const output = el("transitions");
+  output.replaceChildren();
+  const branch = el("track").value;
+  const expected = el("expected").value;
+  const result = db.json(["bisect", ...searchArgs(), "--branch", branch, "--expect", expected, "--top", el("top").value]);
+  output.append(badge(result.monotonic ? "Monotonic" : "Non-monotonic", result.monotonic ? "good" : "warn"),
+    badge(result.steps + " commits" + (result.truncated ? " · truncated" : "")),
+    badge(result.passing ? "Passing" : "Outside top K", result.passing ? "good" : "bad"));
+  for (const step of result.transitions) {
+    output.append(element("p", "rev " + step.from_rev + " → " + step.to_rev + " · " + step.type +
+      " · " + shift(step.from_rank, step.to_rank), "transition"));
+  }
+  const rev = result.culprit_rev;
+  if (!rev) return output.append(element("p", "No final regression located in this window."));
+  const changes = result.culprit_changes;
+  output.append(control("Inspect culprit · rev " + rev + " →", async () => {
+    if (!await canLeave()) return;
+    const commit = db.rows(["log", "--branch", branch]).find(c => c.rev === rev);
+    if (!commit) throw new Error("Revision missing from the branch log.");
+    if (branch !== selected) db.json(["use", branch]);
+    snapshot = null;
+    historical = commit;
+    refresh(changes.documents.updated[0] ?? changes.documents.added[0] ?? expected, false);
+    report("Culprit changes · rev " + rev, changes);
+    workspace("workbench");
+  }), element("pre", JSON.stringify(changes, null, 2)));
+}
+
+function evaluateSuite() {
+  const output = el("metrics");
+  output.replaceChildren();
+  const r = db.json(["eval", "--suite-stdin", "--compare", el("from").value, el("to").value,
+    "--k", el("top").value], el("suite").value);
+  const delta = n => (n > 0 ? "+" : "") + n.toFixed(3);
+  const metrics = ["recall", "mrr", "ndcg"];
+  output.append(badge(r.regressed ? "Regression" : "No aggregate regression", r.regressed ? "bad" : "good"),
+    table(["Metric", "From", "To", "Delta"], metrics.map((m, i) =>
+      [["Recall@K", "MRR@K", "NDCG@K"][i], r.aggregate.from[m].toFixed(3), r.aggregate.to[m].toFixed(3),
+        delta(r.aggregate["delta_" + m])])),
+    table(["Query", "K", "Δ Recall", "Δ MRR", "Δ NDCG", "Result"], r.queries.map(q =>
+      [q.id, q.k, ...metrics.map(m => delta(q["delta_" + m])), q.regressed ? "Regressed" : q.improved ? "Improved" : "Stable"])));
+}
+
+function svgElement(tag, attributes) {
+  const part = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attributes)) part.setAttribute(k, String(v));
+  return part;
+}
+
+function graph() {
+  const docs = new Set(), nodes = new Set(), links = [];
+  for (const {id} of records) {
+    if (memoryEnabled && id.startsWith("@edge/")) {
+      const [from, relation, to] = edgeParts(id);
+      links.push({from, relation, to});
+      nodes.add(from).add(to);
+    } else if (memoryEnabled && id.startsWith("@vector/")) nodes.add(id.slice(8));
+    else { docs.add(id); nodes.add(id); }
+  }
+  show("graph-view", "Explorer / " + el("position").textContent);
+  const ids = [...nodes].sort();
+  options("focus-node", ids, nodes.has(current) ? current : links[0]?.from ?? ids[0] ?? "");
+  function draw(id) {
+    const inspector = el("inspector");
+    const drawing = el("drawing");
+    inspector.replaceChildren();
+    drawing.replaceChildren();
+    if (!id) return show("graph-size", "No nodes in this view.");
+    el("focus-node").value = id;
+    const adjacent = links.filter(e => e.from === id || e.to === id);
+    const neighbors = adjacent.map(e => e.from === id ? e.to : e.from);
+    const visible = [...new Set([id, ...neighbors, ...ids])].slice(0, 9);
+    show("graph-size", visible.length + " of " + ids.length + " nodes · " + links.length + " edges · focus to explore");
+    const svg = svgElement("svg", {viewBox: "0 0 760 490", "aria-label": "Directed relationships"});
+    const marker = svgElement("marker", {id: "arrow", markerWidth: 7, markerHeight: 7, refX: 6, refY: 3, orient: "auto"});
+    marker.append(svgElement("path", {d: "M0 0L6 3L0 6Z", fill: "var(--good)"}));
+    svg.append(marker);
+    const positions = new Map(visible.map((key, i) => {
+      const t = (i - 1) * 2 * Math.PI / (visible.length - 1);
+      return [key, i ? [380 + 290 * Math.cos(t), 238 + 188 * Math.sin(t)] : [380, 238]];
+    }));
+    for (const {from, to, relation} of links) {
+      if (!positions.has(from) || !positions.has(to)) continue;
+      const [x, y] = positions.get(from), [u, v] = positions.get(to);
+      const length = Math.hypot(u - x, v - y);
+      const a = (u - x) / length, b = (v - y) / length;
+      const d = length ? `M${x} ${y}Q${(x+u)/2-b*22} ${(y+v)/2+a*22} ${u-a*17} ${v-b*17}`
+        : `M${x-10} ${y}c-50 -54 70 -54 22 -10`;
+      const path = svgElement("path", {d, fill: "none", stroke: "var(--good)", "stroke-width": 2, "marker-end": "url(#arrow)"});
+      const title = svgElement("title", {});
+      title.textContent = from + " → " + relation + " → " + to;
+      path.append(title);
+      svg.append(path);
+    }
+    for (const [key, [x, y]] of positions) {
+      const node = svgElement("g", {transform: `translate(${x} ${y})`, tabindex: 0, role: "button", "aria-label": key});
+      node.append(svgElement("circle", {r: 12, fill: key === id ? "var(--accent)" : "var(--ink)"}));
+      const label = svgElement("text", {y: 36, "text-anchor": "middle"});
+      label.textContent = key.length > 18 ? key.slice(0, 16) + "…" : key;
+      node.append(label);
+      node.onclick = () => draw(key);
+      node.onkeydown = e => {
+        if (["Enter", " "].includes(e.key)) { e.preventDefault(); draw(key); el("focus-node").focus(); }
+      };
+      svg.append(node);
+    }
+    drawing.append(svg);
+    inspector.append(element("h2", id));
+    if (docs.has(id)) {
+      const row = parseForDisplay(text(db.execute(["get", id, ...getSelector()])));
+      inspector.append(element("pre", JSON.stringify(row, null, 2)), control("Open in Explorer →", async () => {
+        if (!await canLeave()) return;
+        el("filter").value = "";
+        refresh(id);
+        workspace("workbench");
+      }));
+    } else inspector.append(element("p", "No live document for this endpoint."));
+    for (const outgoing of [true, false]) {
+      const list = adjacent.filter(e => (outgoing ? e.from : e.to) === id);
+      inspector.append(element("h3", (outgoing ? "Outgoing" : "Incoming") + " · " + list.length));
+      for (const e of list) {
+        const key = outgoing ? e.to : e.from;
+        inspector.append(control(e.relation + (outgoing ? " → " : " ← ") + key, () => draw(key)));
+      }
+    }
+  }
+  el("focus-node").onchange = () => draw(el("focus-node").value);
+  draw(el("focus-node").value);
+}

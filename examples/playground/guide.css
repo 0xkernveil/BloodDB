@@ -3,23 +3,26 @@
   display: flex;
   align-items: center;
 }
-.topbar {
-  height: var(--bar);
-  gap: 1.4rem;
-  padding-inline: max(4%, (100vw - 1140px) / 2);
+.topbar, .mode {
+  padding: 0 clamp(16px, 2.4vw, 48px);
+  gap: 10px;
+  min-height: 66px;
   background: var(--paper);
   border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
 }
-.brand { font-size: 1.63rem; font-weight: 780; letter-spacing: -.05em; line-height: 1 }
-.brand span, .brand svg { color: var(--accent) }
-.brand svg { margin-right: .55rem; width: 1.55rem }
-.topbar button, #guide button { font: inherit; font-size: 14px; font-weight: 600; line-height: 1.35; padding: 10px 15px }
-.mode { background: var(--pale); border-radius: 9px; gap: 2px; padding: 3px }
-.mode button { border-color: transparent; padding: 7px 14px; background: transparent; color: var(--muted) }
-.mode [aria-pressed="true"] { color: var(--ink); background: var(--paper); border-color: var(--line); box-shadow: 0 1px 3px #1011140c }
+.brand { font-size: 21px; font-weight: 730; letter-spacing: -.05em; line-height: 1; white-space: nowrap }
+.brand svg { color: #e63946; margin-right: 9px; width: 23px }
+.version { font: 11px var(--mono); color: var(--muted); padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px }
+.topbar button, #guide button { font: inherit; font-size: 14px; font-weight: 600; line-height: 1.35; padding: 9px 13px }
+#scenario { width: 166px; padding: 9px 11px; appearance: auto; background: var(--canvas) }
+.mode { min-height: 46px; gap: clamp(12px, 2.2vw, 36px); background: var(--canvas) }
+.mode button { border: 0; border-radius: 0; padding: 12px 0; background: transparent; color: var(--muted); font-weight: 560 }
+.mode [aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 -2px #e63946 }
+.mode button:hover:not(:disabled) { color: var(--ink); background: transparent }
 #theme { display: grid; place-items: center; padding: 8px; border-radius: 50% }
 #theme[aria-pressed="true"] .moon, #theme[aria-pressed="false"] .sun { display: none }
-.runtime { margin-left: auto; font-size: 13px; color: var(--muted) }
+.runtime { margin-right: auto; font: 12px var(--mono); overflow-wrap: anywhere; color: var(--muted) }
 .runtime::before, #proof:not(:empty)::before {
   display: inline-block;
   content: "";
@@ -35,10 +38,10 @@
 .intro em { font-style: normal; color: var(--accent) }
 .intro p, #demo-copy { color: var(--muted); margin-top: 9px }
 .rail { width: 23%; flex-shrink: 0 }
-.scenarios { display: grid; grid-template-columns: 1fr 1.1fr 1.34fr; gap: 12px; margin-bottom: 16px }
+.scenarios { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px }
 #guide .scenarios button {
   text-align: left;
-  border-radius: 13px;
+  border-radius: 7px;
   display: flex;
   gap: 14px;
   align-items: center;
@@ -62,7 +65,7 @@
 .lab {
   --pad: clamp(18px, 2.7vw, 36px);
   background: var(--paper);
-  border-radius: 18px;
+  border-radius: 8px;
   border: 1px solid var(--line);
   padding: 16px var(--pad) 0;
   box-shadow: 0 5px 16px #0f101607;
@@ -117,14 +120,17 @@
 #trace { font: 13px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 340px; overflow: auto; margin: 14px 0 18px }
 .fineprint { padding: 20px 0 32px; text-align: center }
 @media (max-width: 930px) {
-  .scenarios { gap: 8px }
+  .scenarios { grid-template-columns: repeat(2, 1fr); gap: 8px }
   #guide .scenarios button { gap: 9px }
   .scenarios svg { width: 20px }
   .scenarios small { font-size: 10px }
   .rail { width: 20% }
 }
 @media (max-width: 720px) {
-  .runtime, .rail { display: none }
+  .rail { display: none }
+  .runtime { order: 2; width: 100%; padding: 5px 0 }
+  #scenario { width: 100% }
+  .mode { gap: 0 16px }
   .topbar { justify-content: space-between; gap: 6px }
   .brand { font-size: 20px }
   .brand svg { width: 17px; margin-right: 5px }

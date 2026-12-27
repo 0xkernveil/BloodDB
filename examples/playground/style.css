@@ -10,32 +10,34 @@
   --lavender: #7855ba;
   --success: #e7f8f2;
   --button: #bc1436;
-  --bar: 4.65rem;
+  --bar: 112px;
+  --amber: #855300;
   --accent: #bd0023;
   --line: #c9c9cd;
   --pale: #f1f1f3;
   --muted: #69696e;
   --mono: "SFMono-Regular", Menlo, Consolas, monospace;
-  font: clamp(12px, min(1.042vw, 1.5625vh), 17px)/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   color: var(--ink);
   background: var(--paper);
 }
 [data-theme="dark"] {
   color-scheme: dark;
-  --paper: #191b22;
-  --canvas: #101117;
-  --ink: #f4f4f7;
-  --line: #383b47;
-  --pale: #232630;
-  --muted: #afb3c2;
-  --hover: #2c2f3c;
-  --tint: #39232c;
-  --success: #15362f;
-  --good: #6de0b0;
-  --accent: #ff7587;
-  --cool: #91bbff;
-  --lavender: #b7a4fc;
-  --button: #bf1b3b;
+  --paper: #161a20;
+  --canvas: #0e1116;
+  --ink: #f5f1e8;
+  --line: #333a43;
+  --pale: #11151a;
+  --muted: #a4acb5;
+  --hover: #252b33;
+  --tint: #371e25;
+  --success: #142e27;
+  --good: #69d6aa;
+  --accent: #ff6c73;
+  --cool: #97d9c5;
+  --lavender: #e7bb76;
+  --amber: #edbe75;
+  --button: #c62838;
 }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
@@ -46,14 +48,14 @@ body { background: var(--canvas) }
   height: calc(100dvh - var(--bar));
   min-height: 47rem;
   display: grid;
-  grid-template: 5.125rem minmax(0, 1fr) 2.75rem / clamp(18rem, 21.6vw, 26rem) minmax(0, 1fr);
+  grid-template: 4.25rem minmax(0, 1fr) 2.75rem / clamp(18rem, 21.6vw, 26rem) minmax(0, 1fr);
 }
 button, input, select {
   font: inherit;
-  font-size: 1.25rem;
+  font-size: 1.08rem;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: .48rem;
+  border-radius: 5px;
   color: inherit;
   padding: .38rem 1.25rem;
   min-width: 0;
@@ -98,14 +100,14 @@ aside {
 select { appearance: none; width: 100%; padding: .36rem 2.45rem .36rem .9rem; text-overflow: ellipsis }
 .add { display: grid; place-items: center; padding: 0; width: 2.32rem; height: 2.32rem; font-size: 1.82rem; line-height: 1; font-weight: 400 }
 aside section { margin-top: 1.6rem }
-aside h2 { justify-content: space-between; padding: 0 .34rem; min-height: 2.16rem; font-size: 1.22rem; letter-spacing: .03rem; color: var(--muted); text-transform: uppercase }
+aside h2 { justify-content: space-between; padding: 0 .34rem; min-height: 2.16rem; font-size: .88rem; letter-spacing: .09em; color: var(--muted); text-transform: uppercase }
 aside h2 button { color: var(--ink) }
 nav { margin-top: .2rem }
 nav button {
   display: block;
   width: 100%;
   border: 0;
-  font: 1.29rem/1.45 var(--mono);
+  font: 1.04rem/1.45 var(--mono);
   text-align: left;
   padding: .32rem 1rem;
   margin-top: .28rem;
@@ -120,15 +122,15 @@ nav button[aria-current="true"], nav button[aria-current="true"]:hover:not(:disa
   color: var(--accent);
   font-weight: 600;
 }
-#workbench main { min-height: 0; display: grid; grid-template-rows: 5.38rem minmax(12rem, 1fr) 5.5rem minmax(17rem, 39.4%); min-width: 0 }
+#workbench main { min-height: 0; display: grid; grid-template-rows: 4.7rem minmax(12rem, 1fr) 4.7rem minmax(17rem, 40%); min-width: 0 }
 .document { gap: 1.6rem }
 .document button { padding-inline: 1rem }
-#workbench h1 { font: 700 2.15rem/1.15 var(--mono); overflow: hidden; white-space: pre; text-overflow: ellipsis }
-#rev { color: var(--muted); font: 1.55rem/1 var(--mono); white-space: nowrap }
+#workbench h1 { font: 700 1.55rem/1.15 var(--mono); overflow: hidden; white-space: pre; text-overflow: ellipsis }
+#rev { color: var(--muted); font: 1.05rem/1 var(--mono); white-space: nowrap }
 .source { display: grid; grid-template-columns: 3.75rem minmax(0, 1fr); min-height: 0; border-bottom: 1px solid var(--line) }
 .editor, .gutter { position: relative; overflow: hidden }
 .gutter { background: var(--canvas); color: var(--muted); text-align: right; border-right: 1px solid var(--line) }
-.editor pre, .gutter pre, textarea {
+.editor pre, .gutter pre, .editor textarea {
   position: absolute;
   inset: 0;
   padding: 1.05rem .85rem;
@@ -136,19 +138,19 @@ nav button[aria-current="true"], nav button[aria-current="true"]:hover:not(:disa
   overflow: auto;
   white-space: pre;
   margin: 0;
-  font: 1.42rem/1.41 var(--mono);
+  font: 1.14rem/1.55 var(--mono);
   tab-size: 2;
   letter-spacing: 0;
 }
 .editor pre, .gutter pre { overflow: hidden; pointer-events: none }
-textarea { resize: none; background: transparent; color: transparent; caret-color: var(--ink); -webkit-text-fill-color: transparent; border-radius: 0 }
-textarea:focus { outline: none; box-shadow: inset 0 0 0 2px #bd00232b }
-textarea::selection { background: #acc9ff91 }
+.editor textarea { resize: none; background: transparent; color: transparent; caret-color: var(--ink); -webkit-text-fill-color: transparent; border-radius: 0 }
+.editor textarea:focus { outline: none; box-shadow: inset 0 0 0 2px #bd00232b }
+.editor textarea::selection { background: #acc9ff91 }
 .field { color: var(--accent) }
 .literal { color: var(--cool) }
 .tools, .console-title, footer { justify-content: space-between }
 .tools .picker { width: 11.3rem }
-#save, #ok { font-weight: 550; color: #fff; background: var(--button); border: 1px solid var(--button); padding: .56rem 1.95rem; font-size: 1.4rem }
+#save, #ok { font-weight: 550; color: #fff; background: var(--button); border: 1px solid var(--button); padding: .56rem 1.95rem; font-size: 1.07rem }
 #save:hover:not(:disabled), #ok:hover { background: #9f001e }
 .console {
   display: flex;
@@ -157,20 +159,20 @@ textarea::selection { background: #acc9ff91 }
   padding: .84rem 1rem 1rem 1.4rem;
   border-top: 1px solid var(--line);
 }
-.console h2 { font-size: 1.82rem; letter-spacing: -.055rem }
-#examples { color: var(--accent); text-decoration: underline; padding: .24rem .12rem; border: 0; font-size: 1.32rem }
+.console h2 { font-size: 1.32rem; letter-spacing: -.03em }
+#examples { color: var(--accent); text-decoration: underline; padding: .24rem .12rem; border: 0; font-size: 1rem }
 #command { margin-top: 1.05rem; padding: .37rem .55rem .37rem 1.04rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--pale); gap: 1rem }
 #command:focus-within { border-color: var(--accent) }
 #command i { flex: none; width: .66rem; height: .66rem; border-top: .16rem solid var(--accent); border-right: .16rem solid var(--accent); transform: rotate(45deg) }
-#query { font: 1.38rem/1.33 var(--mono); border: 0; flex: 1; padding: 0; outline: 0; background: transparent }
+#query { font: 1.08rem/1.4 var(--mono); border: 0; flex: 1; padding: 0; outline: 0; background: transparent }
 #run { background: #303035; color: #fff; font-weight: 500; border: none; padding: .36rem 1.5rem }
 #run:hover { background: #121214 }
-#output { margin-top: 1rem; overflow: auto; font: 1.32rem/1.37 var(--mono); overflow-wrap: anywhere }
+#output { margin-top: 1rem; overflow: auto; font: 1.03rem/1.55 var(--mono); overflow-wrap: anywhere }
 #context { color: var(--muted) }
 #result, #context { font: inherit; white-space: pre-wrap }
 #output.error pre { color: var(--accent) }
-footer { border-top: 1px solid var(--line); padding: 0 1rem 0 1.45rem; font-size: 1.17rem }
-#state:before { content: ""; display: inline-block; width: .9rem; height: .9rem; margin-right: .85rem; border-radius: 50%; background: #15932c; vertical-align: -.03em }
+footer { border-top: 1px solid var(--line); padding: 0 1rem 0 1.45rem; font-size: .96rem }
+#state:before { content: ""; display: inline-block; width: .9rem; height: .9rem; margin-right: .85rem; border-radius: 50%; background: var(--good); vertical-align: -.03em }
 #state.error:before { background: var(--accent) }
 dialog { background: var(--paper); width: min(36rem, 92vw); border-radius: .85rem; border: 1px solid var(--line); padding: 1.5rem; color: var(--ink) }
 dialog::backdrop { background: #14141c54 }
@@ -200,7 +202,7 @@ dialog .actions { justify-content: flex-end; margin-top: 1.5rem }
   #workbench h1 { font-size: 1.25rem }
   #rev { font-size: 1rem }
   .source { grid-template-columns: 2.8rem auto }
-  .editor pre, .gutter pre, textarea { font-size: 1.13rem; padding: .8rem .55rem }
+  .editor pre, .gutter pre, .editor textarea { font-size: 1.13rem; padding: .8rem .55rem }
   #command { margin-top: 0 }
   .console h2 { font-size: 1.45rem }
   #query, #output, #examples, #save { font-size: 1.13rem }
@@ -208,3 +210,86 @@ dialog .actions { justify-content: flex-end; margin-top: 1.5rem }
   #output { margin-top: .2rem }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none } }
+
+/* Studio chrome and analysis workspaces */
+body { min-height: 100dvh; accent-color: #e63946 }
+#timeline { padding: 0; flex: 1; cursor: ew-resize; min-width: 80px }
+#position { color: var(--muted); font: 1rem var(--mono); overflow-wrap: anywhere }
+#filter { width: 100%; padding: .6rem; margin: .55rem 0 }
+#restores, .strip, .change, .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+#restores:not(:empty) { margin-bottom: 12px }
+#drop {
+  position: fixed; inset: 0; z-index: 20; pointer-events: none; background: #101318f5;
+  display: grid; place-items: center; padding: 10vw; text-align: center; color: #f5f1e8;
+  outline: 2px dashed #e63946; outline-offset: -24px; font-size: clamp(21px, 3vw, 44px);
+}
+#notice { padding: 12px 4%; background: var(--tint); color: var(--accent); overflow-wrap: anywhere }
+.primary { color: #fff; background: var(--button); border-color: var(--button); font-weight: 600 }
+.primary:hover:not(:disabled) { background: #a11b29 }
+.workspace { width: min(94%, 1220px); margin: 0 auto; padding: 40px 0 72px; font-size: 15px; overflow-wrap: anywhere }
+.workspace small, .controls label {
+  text-transform: uppercase; font: 600 11px/1.4 var(--mono); letter-spacing: .07em; color: var(--muted);
+}
+.workspace small { color: var(--accent) }
+.workspace h1 { margin: 5px 0 26px; letter-spacing: -.055em; font-size: clamp(32px, 4vw, 48px) }
+.workspace h2 { font-size: 21px; margin-right: auto; letter-spacing: -.035em }
+.workspace h3 { font-size: 14px; color: var(--muted) }
+.workspace p { font-size: 14px; line-height: 1.55; color: var(--muted); margin: 14px 0 }
+.workspace section { margin-top: 20px; padding: clamp(14px, 2vw, 28px); background: var(--paper); border: 1px solid var(--line); border-radius: 7px }
+.controls { align-items: end; gap: 14px }
+.controls label { display: grid; gap: 7px; flex: 1 1 154px; min-width: 0 }
+.controls label:has(#top) { flex: 0 0 76px }
+.controls span { font-size: 14px; color: var(--muted); padding-bottom: 8px }
+.controls input, .controls select, #suite {
+  padding: 10px; height: 40px; width: 100%; font: 14px var(--mono); background: var(--canvas);
+  border: 1px solid var(--line); color: var(--ink); border-radius: 5px; appearance: auto;
+}
+.controls button { min-height: 40px }
+#suite { line-height: 1.65; height: auto; resize: vertical; margin-top: 16px }
+.workspace table, #demo-view table:not(.demo-table) {
+  width: 100%; table-layout: fixed; border-collapse: collapse; margin: 14px 0; font: 13px/1.55 var(--mono);
+}
+.workspace :is(td, th), #demo-view table:not(.demo-table) :is(td, th) {
+  padding: 11px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; white-space: pre-wrap;
+}
+.workspace th, #demo-view table:not(.demo-table) th { color: var(--muted); background: var(--canvas); font-size: 12px }
+.workspace pre, #demo-view pre {
+  padding: 16px; max-height: 290px; overflow: auto; font: 13px/1.55 var(--mono); background: var(--canvas);
+  white-space: pre-wrap; margin: 12px 0;
+}
+.strip, .change, #metrics:not(:empty), #transitions:not(:empty) { margin-top: 24px }
+.change { cursor: pointer; font-family: var(--mono) }
+.change input { width: 17px; height: 17px }
+.badge { display: inline-block; font: 12px/1.6 var(--mono); background: var(--hover); padding: 4px 8px; border-radius: 4px }
+.badge.good { color: var(--good); background: var(--success) }
+.badge.warn { color: var(--amber) }
+.badge.bad { color: var(--accent); background: var(--tint) }
+#changes td:last-child { color: var(--good) }
+#transitions .badge { margin: 0 8px 8px 0 }
+.transition { border-left: 2px solid var(--amber); padding-left: 12px; font-family: var(--mono) }
+.network { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 22px }
+#drawing { align-self: center; background: radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 20px 20px }
+#drawing svg { width: 100%; display: block }
+#drawing g { cursor: pointer }
+#drawing g:hover circle, #drawing g:focus circle { fill: var(--good) }
+#drawing text { fill: var(--ink); font: 14px var(--mono); stroke: var(--paper); stroke-width: 6px; paint-order: stroke }
+#inspector { overflow: auto; max-height: 580px }
+#inspector button { display: block; margin-top: 5px; text-align: left; padding: 8px; max-width: 100% }
+@media (max-width: 1100px) {
+  body .topbar { padding-block: 10px }
+  .runtime { order: 2; width: 100% }
+  #workbench { height: auto; min-height: 50rem }
+}
+@media (max-width: 720px) {
+  .network { grid-template-columns: minmax(0, 1fr) }
+  .workspace { padding-top: 24px }
+  .workspace :is(td, th), #demo-view table:not(.demo-table) :is(td, th) { padding: 7px 3px; font-size: 11px }
+  .controls { gap: 10px }
+  .controls h2 { width: 100% }
+  #position { order: 1; width: 100% }
+  #filter { width: 82px; flex: none }
+  aside nav { min-width: 0 }
+  #workbench .document { gap: .45rem }
+  .document .actions { flex-shrink: 0 }
+  footer { font-size: .8rem }
+}

@@ -24,7 +24,8 @@ Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1
 
 ## Try BloodDB v0.7.0
 
-- **Run the [offline playground](docs/embedding.md#offline-playground).** After bootstrap, run `make wasm` and open `site/index.html`. Discard a rogue agent's changes, restore a past revision or compare vector search across branches. Each demo uses the real Blood engine and disposable data.
+- **[Open BloodDB Studio](https://0xkernveil.github.io/BloodDB/)** or [build a single offline HTML file](docs/embedding.md#offline-playground). Drop a format 2 `.bdb` into the tab, scrub its timeline and inspect directed links in Knowledge Graph. The WASM engine works on a local copy. Download the file to keep edits.
+- **Try RAG Regression & Memory Review.** In Search Lab, bisect the loss of `deployment-guide` from the top three. In Memory Review, check the stale embedding and merge only the release notes.
 - **[Connect an agent over MCP](mcp/README.md).** Copy the local stdio configuration for OpenCode, Claude Code, Codex or Cursor. Start with one private database and ask your agent to preview a merge.
 - **[Use Node.js or TypeScript](bindings/node/README.md).** Import the local ES module and choose a file-backed CLI or a WASM volume. No npm dependencies.
 
@@ -38,13 +39,13 @@ Modern local apps and AI agents share the same failure mode: **one bad write sil
 
 [LanceDB supports writable table branches](https://docs.lancedb.com/oss/v0-42-0/tables/branching), including isolated backfills and index experiments. BloodDB keeps documents, embeddings, directed edges and their histories together in one embedded `.bdb` file. It runs without a daemon and supports native three-way merging of top-level JSON fields.
 
-Use [`review`](docs/branches.md#review-and-selective-merge) to flag protected changes and stale embeddings. Use [`search-diff`, `bisect` and `eval`](docs/query-engine.md#retrieval-regression) to trace a lost hit and measure retrieval quality before merging. The same engine runs without a server in WebAssembly. The [offline playground](docs/embedding.md#offline-playground) is the current UI for the planned WASM Studio.
+Use [`review`](docs/branches.md#review-and-selective-merge) to flag protected changes and stale embeddings. Use [`search-diff`, `bisect` and `eval`](docs/query-engine.md#retrieval-regression) to trace a lost hit and measure retrieval quality before merging. The same engine runs without a server in WebAssembly. Explore these commands in [BloodDB Studio](https://0xkernveil.github.io/BloodDB/).
 
 - **Fork before you trust:** Give every AI agent or risky job its own branch (`branch create agent-1`). If it hallucinates 50 bad edits, drop the branch — `main` never flinched.
 - **Review & merge safely:** Inspect changes (`diff --values`), preview conflicts (`merge --dry-run`), merge non-overlapping JSON fields (`--json-fields`), and enforce optimistic concurrency (`--if-head` / `--if-source`).
 - **Time-travel everything:** Restore any key to any prior revision without destroying history, or pin instant O(1) snapshots (`4.5 KiB` overhead on a `1 GiB` file).
 - **Documents + Vectors + Graph in one atomic commit:** Store JSON, UTF-8 text, raw bytes, `f32` embeddings, and directed edges together in `batch --atomic` — and run exact cosine search on `main`, a draft branch, or a historical snapshot.
-- **Agent integrations** include a [drop-in skill](skills/blooddb/SKILL.md), scoped MCP tools, a structured CLI, native C and Python bindings, a Node SDK and an offline WebAssembly playground.
+- **Agent integrations** include a [drop-in skill](skills/blooddb/SKILL.md), scoped MCP tools, a structured CLI, native C and Python bindings, a Node SDK and BloodDB Studio for offline WebAssembly.
 
 <p align="center">
   <img src="docs/assets/blooddb-workflow.jpg" alt="BloodDB branching, diff, merge and verify workflow" width="100%" />
@@ -192,7 +193,7 @@ JSONL
 | :--- | :--- | :--- |
 | **Native CLI** | `make build` | Standalone `./build/blooddb` |
 | **C & Python** | `make bindings` | C header, `libblooddb.a`, `.dylib` on macOS or `.so` on Linux, [Python client](bindings/python/blooddb.py) |
-| **Browser / Node WASM** | `make wasm` | `build/blooddb.wasm` and identical offline `build/playground.html` and `site/index.html` |
+| **Browser / Node WASM** | `make wasm` | `build/blooddb.wasm` and identical Studio pages at `build/playground.html`, `site/index.html` and `docs/playground/index.html` |
 | **[Agent tools](mcp/README.md)** | `make build bindings` | `python3 mcp/blooddb_mcp.py --db /absolute/data/agent.bdb` |
 | **[Node ESM + types](bindings/node/README.md)** | `make build` or `make wasm` | `openCli(path)` or `await openWasm()` from `./bindings/node/blooddb.mjs` |
 

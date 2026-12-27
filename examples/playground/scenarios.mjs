@@ -3,8 +3,8 @@
 export function startScenario(kind, volume) {
   const commands = [];
   function run(args, edits) {
-    const data = edits?.map(row => JSON.stringify(row)).join("\n");
-    const result = edits || args[0] === "edge" ? volume.rows(args, data) : volume.json(args);
+    const data = typeof edits === "string" ? edits : edits?.map(row => JSON.stringify(row)).join("\n");
+    const result = Array.isArray(edits) || args[0] === "edge" ? volume.rows(args, data) : volume.json(args, data);
     const line = args.map(s => /^[\w:/@.-]+$/.test(s) ? s : JSON.stringify(s)).join(" ");
     commands.push(data ? line + "\n" + data : line);
     // Keep an interactive session bounded even if the user explores for hours.
@@ -12,7 +12,7 @@ export function startScenario(kind, volume) {
     return result;
   }
   run(["init", "--memory"]);
-  const scenario = {agent: agentReview, time: revisionBrowser, memory: memoryComparison}[kind];
+  const scenario = {agent: agentReview, time: revisionBrowser, memory: memoryComparison, rag: regressionReview}[kind];
   if (!scenario) throw new RangeError("Unknown demo");
   const steps = scenario(run);
   return {kind, commands, ...steps, verify: () => volume.json(["verify"])};
@@ -122,4 +122,46 @@ function memoryComparison(run) {
     return {views, queries, index, edits: batch.length, commit: base.commit};
   }
   return {view, select(i) { index = i; }};
+}
+
+export const regressionSuite = [
+  {id: "deploy", text: "deployment", relevant: ["deployment-guide"]},
+  {id: "rollback", text: "rollback", relevant: ["rollback-plan"]}
+].map(row => JSON.stringify(row)).join("\n");
+
+function regressionReview(run) {
+  const key = "deployment-guide";
+  const branch = "agent-rag";
+  run(["batch", "--atomic"], [
+    {op: "put", id: key, doc: {title: "Deployment", steps: "Deployment checklist"}},
+    {op: "vector", id: key, vector: [1, 0]},
+    {op: "put", id: "rollback-plan", doc: {title: "Rollback after a failed deployment"}},
+    {op: "put", id: "canary", doc: {title: "Monitor a canary deployment"}},
+    {op: "put", id: "staging", doc: {title: "Prepare staging before a deployment"}},
+    {op: "edge", from: key, relation: "requires", to: "staging"},
+    {op: "edge", from: "staging", relation: "precedes", to: "canary"},
+    {op: "edge", from: "canary", relation: "fallback", to: "rollback-plan"}
+  ]);
+  run(["snapshot", "create", "baseline"]);
+  run(["branch", "create", branch]);
+  const put = (id, doc) => run(["put", id, JSON.stringify(doc), "--branch", branch]);
+  put("release-notes", {title: "Release checklist"});
+  put(key, {title: "Archive", steps: "See the old runbook"});
+  put("release-notes", {title: "Release checklist", owner: "Ops"});
+  const views = ["snapshot:baseline", "branch:" + branch];
+  const diff = run(["search-diff", "--from", views[0], "--to", views[1], "--text", "deployment", "--limit", "3"]);
+  let trace, review, merged, metrics;
+  function bisect() {
+    trace = run(["bisect", "--branch", branch, "--text", "deployment", "--expect", key, "--top", "3"]);
+  }
+  function inspect() {
+    review = run(["review", branch, "--into", "main"]);
+    metrics = run(["eval", "--suite-stdin", "--compare", ...views, "--k", "3"], regressionSuite);
+  }
+  function accept() {
+    merged = run(["merge", branch, "--branch", "main", "--only", "release-notes", "--json-fields",
+      "--if-head", String(review.ours), "--if-source-head", String(review.theirs)]);
+    metrics = run(["eval", "--suite-stdin", "--compare", views[0], "branch:main", "--k", "3"], regressionSuite);
+  }
+  return {bisect, inspect, accept, view: () => ({key, diff, trace, review, merged, metrics})};
 }

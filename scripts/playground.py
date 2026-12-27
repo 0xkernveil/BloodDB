@@ -1,4 +1,4 @@
-"""Package the WASM engine and UI as one offline page and a Pages artifact."""
+"""Package BloodDB Studio and the WASM engine as one offline page and a Pages artifact."""
 from base64 import b64encode
 from pathlib import Path
 
@@ -19,6 +19,7 @@ def page():
         "/* VOLUME */": (ROOT / "bindings/wasm/volume.mjs").read_text(encoding="utf-8"),
         "/* SCENARIOS */": (SRC / "scenarios.mjs").read_text(encoding="utf-8"),
         "/* GUIDE */": (SRC / "guide.mjs").read_text(encoding="utf-8"),
+        "/* STUDIO */": (SRC / "studio.mjs").read_text(encoding="utf-8"),
         "/* APP */": (SRC / "app.mjs").read_text(encoding="utf-8"),
         "WASM_BASE64": b64encode(module).decode("ascii"),
     }.items():

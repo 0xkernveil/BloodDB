@@ -68,19 +68,28 @@ console.log(copy.json(["verify"]), copy.rows(["scan"]));
 
 The [Blood memory layer](../bindings/blood/memory.blood) addresses one in-memory file. The stock threaded MemFs/Capture combination reached a `pthread_self` dependency on this wasm32 target. The replacement needs only six host hooks for file size, reads, writes, stdin, stdout and random bytes. The [JS adapter](../bindings/wasm/volume.mjs) owns a private byte array, supplies the implicit path, and reverts volume writes when a call throws. Successful calls have in-memory semantics only. There are no disk syncs, durable writes or cross-instance locks. Each image, input and aggregate output is limited to 64 MiB. A transaction can have lower limits. Memory usage can exceed the image size. Commands needing a second file, such as dump, load, compact and repair, belong on the native side.
 
-## Offline playground
+<a id="offline-playground"></a>
+## BloodDB Studio
 
-Run `make wasm`, then open `build/playground.html`, `docs/playground/index.html` or `site/index.html` directly in a modern browser. All three files include the same engine, CSS, JavaScript and synthetic data. No local server is needed. The [Pages workflow](../.github/workflows/pages.yml) publishes only the generated page after its tests pass.
+[Open BloodDB Studio](https://0xkernveil.github.io/BloodDB/) or build a local copy. Run `make wasm`, then open `build/playground.html`, `docs/playground/index.html` or `site/index.html` directly in a modern browser. All three files include the same engine, CSS, JavaScript and synthetic data. No local server is needed. The [Pages workflow](../.github/workflows/pages.yml) publishes only the generated page after its tests pass.
 
-Each demo starts in its own WASM volume. Switch between light and dark modes, inspect the commands, or copy a demo into the editor after confirming replacement of its current contents.
+Open or drop a format 2 `.bdb` file of up to 64 MiB. The engine verifies a copy in this tab. The page makes no network requests for data or dependencies. Save revision updates the in-memory image. Use **Download .bdb** to keep changes before closing the tab, resetting or loading another scenario.
+
+- **Explorer & Timeline** filters keys, shows branch heads and snapshots, and scrubs complete commits by their ending revision. Historical views are read-only. Open History to append an earlier value reachable on the active branch as a new revision, even if the key was later deleted.
+- **Memory Review** compares source and target branches, with optional comma-separated protected prefixes. Inspect the field changes and preview the selected IDs. Document filters also match vectors and incident edges. Studio checks both reviewed heads and requests JSON field resolution on merge. The protection list applies to this review in Studio. It does not impose a database access policy.
+- **Search Lab** runs BM25 or hybrid queries in the To view. Compare `branch:name`, `snapshot:name` or `rev:N` views, including partial batches on the active branch. Bisect uses a separate branch picker and the engine's first-parent window. Inspect the reported changes to investigate a transition. Eval compares the same two views using an editable [JSONL suite](query-engine.md#retrieval-regression) and reports Recall@K, MRR@K and NDCG@K.
+- **Knowledge Graph** follows the Explorer view. The SVG shows up to nine nodes at once, prioritizing neighbors. Focus any node to inspect its document and all incoming and outgoing links.
+
+The demo switcher replaces the Studio image after confirmation. **Guided Walkthroughs** runs each demo in its own WASM volume. Switch between light and dark modes, inspect the commands, or copy a demo into the editor after confirming replacement of its current contents.
 
 - **AI Agent Gone Rogue** shows a fabricated receipt and refund. Drop the fork or remove the false data, review a JSON field merge and preserve an independent change on main.
 - **Time-Travel & Key Restore** lets you select an earlier banner and append its value as a new revision. History remains available.
 - **Branchable Vector + Graph Memory** changes a document, its vector and its links together. Compare exact cosine rankings and directed edges on two branches with different queries.
+- **Time-Travel Search Bisect & Memory Review** uses the RAG Regression & Memory Review scenario. Follow the `deployment` query from rank one to a missing guide at revision 10. Detect a stale embedding, then merge only `release-notes` and check both queries again.
 
-`make test-wasm` checks native file interchange, the embedded module and all three [scenario implementations](../tests/playground_guides.test.mjs) in Node. It exercises the bundled event handlers with simulated controls. Browser rendering is a separate check.
+`make test-wasm` checks native file interchange, the embedded module and all four [scenario implementations](../tests/playground_guides.test.mjs) in Node. It exercises the bundled event handlers with simulated controls. Browser rendering is a separate check.
 
-In the editor, Open file reads a copy. Save revision changes that copy. Save file downloads a database. Closing or resetting the page discards unsaved work. The console accepts a command without a database path. Quote JSON arguments using single quotes. The editor supports text, JSON and base64 for binary data. The lists page through 100 names at a time. Saving an unedited text value preserves a leading BOM and CRLF bytes. Edited text uses the textarea's normalized line endings. On Chrome with source-aware JSON parsing the console retains large integers and decimal spellings. Use `execute(["get", key, "--raw"])` to preserve original JSON bytes in JavaScript. `json` and `rows` decode numbers as standard JavaScript numbers. Use the CLI for large datasets and exact byte-oriented editing.
+The console accepts a command without a database path. Quote JSON arguments using single quotes. The editor supports text, JSON and base64 for binary data. The lists page through 100 names at a time. Saving an unedited text value preserves a leading BOM and CRLF bytes. Edited text uses the textarea's normalized line endings. On Chrome with source-aware JSON parsing the console retains large integers and decimal spellings. Use `execute(["get", key, "--raw"])` to preserve original JSON bytes in JavaScript. `json` and `rows` decode numbers as standard JavaScript numbers. Use the CLI for large datasets and exact byte-oriented editing.
 
 Optional browser acceptance uses a disposable Chrome profile, local files and no server.
 
@@ -91,7 +100,7 @@ make test-playground
 
 [The check](../tests/playground.mjs) exercises the real embedded module, navigation, editing, read-only snapshots, branches, history, diff, HTML escaping, reset, download, independent native verification and reopen. It fails on page errors, non-local requests or horizontal page overflow. It writes screenshots to `build/qa/view-{1536,1366,390}.png`.
 
-The following Chrome results apply only to the **v0.4.1 editor** tested on 2026-12-23. Browser acceptance of the v0.5.0 layout and guides remains pending.
+The following Chrome results apply only to the **v0.4.1 editor** tested on 2026-12-23. Browser acceptance of the Studio layout remains pending.
 
 | Area | Observed result |
 | --- | --- |
