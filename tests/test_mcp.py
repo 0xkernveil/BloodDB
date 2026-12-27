@@ -526,6 +526,53 @@ class SessionCacheTests(unittest.TestCase):
         engine.close()
         self.assertEqual(engine.sessions, {})
 
+    def test_uncertain_reply_drops_handle_without_replaying_a_write(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "mcp"))
+        import blooddb_mcp as server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "once.bdb"
+            engine = server.Engine("native", CLI, LIB)
+            self.addCleanup(engine.close)
+            engine.execute(db, ["init"], b"")
+            with patch.object(server, "MAX_OUTPUT", 1):
+                with self.assertRaises(server.ResponseTooLarge) as err:
+                    engine.execute(db, ["put", "k", "{}"], b"")
+                self.assertEqual(err.exception.status, 0)
+                self.assertNotIn(str(db), engine.sessions)
+            self.assertEqual(json.loads(engine.execute(db, ["verify"], b""))["latest_rev"], 1)
+            session = engine.sessions[str(db)]
+            execute = session.execute
+
+            def trap_after_write(*args, **kwargs):
+                execute(*args, **kwargs)
+                raise RuntimeError("simulated lost reply")
+
+            with patch.object(session, "execute", side_effect=trap_after_write) as call:
+                with self.assertRaisesRegex(RuntimeError, "lost reply"):
+                    engine.execute(db, ["put", "k", '{"n":2}'], b"")
+                call.assert_called_once()
+            self.assertFalse(session.handle)
+            self.assertNotIn(str(db), engine.sessions)
+            self.assertEqual(json.loads(engine.execute(db, ["verify"], b""))["latest_rev"], 2)
+
+    def test_pooled_session_refreshes_after_a_different_writer(self):
+        sys.path.insert(0, str(ROOT / "mcp"))
+        from blooddb_mcp import Engine, Database
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "shared.bdb"
+            engine = Engine("native", CLI, LIB)
+            self.addCleanup(engine.close)
+            engine.execute(db, ["init"], b"")
+            engine.execute(db, ["put", "k", '{"n":1}'], b"")
+            self.assertEqual(json.loads(engine.execute(db, ["get", "k"], b""))["doc"], {"n": 1})
+            session = engine.sessions[str(db)]
+            Database(db, library=LIB).put("k", {"n": 2})
+            self.assertEqual(json.loads(engine.execute(db, ["get", "k"], b""))["doc"], {"n": 2})
+            self.assertIs(session, engine.sessions[str(db)])
+
     def test_failed_stdin_write_does_not_leak_into_the_next_command(self):
         sys.path.insert(0, str(ROOT / "mcp"))
         sys.path.insert(0, str(ROOT / "bindings/python"))

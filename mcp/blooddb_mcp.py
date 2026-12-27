@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from blooddb_tools import InvalidInput, NegativeZero, NumberToken, catalog, command, encode, validate
@@ -97,6 +98,7 @@ class Engine:
         self.lock_timeout_ms = lock_timeout_ms
         self.native = mode != "cli"
         self.sessions = OrderedDict()
+        self._pool_lock = threading.Lock()
         if self.native:
             try:
                 # The constructor binds symbols only. No database is opened.
@@ -110,12 +112,9 @@ class Engine:
         atexit.register(self.close)
 
     def close(self):
-        while self.sessions:
-            _, session = self.sessions.popitem(last=False)
-            try:
-                session.close()
-            except (BloodDBError, OSError, RuntimeError):
-                pass
+        with self._pool_lock:
+            while self.sessions:
+                self._drop(next(iter(self.sessions)))
 
     def _session(self, path):
         key = str(path)
@@ -124,8 +123,7 @@ class Engine:
             self.sessions.move_to_end(key)
             return session
         if len(self.sessions) >= self.MAX_SESSIONS:
-            _, stale = self.sessions.popitem(last=False)
-            stale.close()
+            self._drop(next(iter(self.sessions)))
         session = Session(path, library=self.library, lock_timeout_ms=self.lock_timeout_ms)
         self.sessions[key] = session
         return session
@@ -141,13 +139,16 @@ class Engine:
     def execute(self, path, argv, data):
         op, *args = argv
         if self.native:
-            session = self._session(path)
-            try:
-                return session.execute(op, *args, data=data, capacity=MAX_OUTPUT)
-            except BloodDBError as exc:
-                if exc.code == "ERR_IO":
+            # A handle must not be evicted during a call. Even if the worker
+            # committed before a trap or an oversized reply, never replay it.
+            # Only a subsequent client operation may open a fresh handle.
+            with self._pool_lock:
+                session = self._session(path)
+                try:
+                    return session.execute(op, *args, data=data, capacity=MAX_OUTPUT)
+                except Exception:
                     self._drop(path)
-                raise
+                    raise
         # Bound Python memory even for a long history. TemporaryFile is private
         # and unlinked on POSIX. Keep diagnostics separate from partial results.
         cli = [self.cli]
