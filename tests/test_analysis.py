@@ -91,6 +91,18 @@ class Analysis(StoreCase):
         self.assertEqual(report["culprit_rev"], 604)
         self.assertEqual(report["culprit_changes"]["documents"]["deleted"], ["p/002"])
 
+    def test_bisect_recomputes_tie_positions_when_earlier_keys_appear(self):
+        # The older "b" row acquires a different key position without changing
+        # its checksum, term frequency, document length or revision.
+        self.atomic(*(dict(op="put", id=f"z/{i:03}", text="word") for i in reversed(range(512))),
+                    dict(op="put", id="b", text="word"))
+        self.raw("put", "a", "word", "--type", "text")
+        self.raw("delete", "a")
+        report = self.result("bisect", "--text", "word", "--expect", "b", "--top", "1")
+        self.assertEqual([(t["type"], t["from_commit"], t["to_commit"]) for t in report["transitions"]],
+                         [("regressed", 1, 2), ("recovered", 2, 3)])
+        self.assertEqual(report["rank"], 1)
+
     def test_bisect_identifies_merge_before_same_revision_index(self):
         self.raw("put", "a", "hit", "--type", "text")
         self.raw("branch", "create", "test")

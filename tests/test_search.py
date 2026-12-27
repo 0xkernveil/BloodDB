@@ -108,6 +108,15 @@ class Search(StoreCase):
         self.raw("compact", "--output", packed)
         self.assertEqual(json.loads(self.call("search", packed, *args))["hits"], before)
 
+    def test_dense_lexical_cutoff_matches_full_sort_at_both_sides_of_heap_threshold(self):
+        docs = {f"x/{i:03}": "word " * (1 + (i % 7)) + "end " * (i % 5) for i in range(512)}
+        self.atomic(*(dict(op="put", id=k, text=docs[k]) for k in reversed(docs)))
+        args = ["--text", "word", "--prefix", "x/", "--limit"]
+        full = self.result("search", *args, "512")["hits"]
+        self.assertEqual([x["id"] for x in full], [x["id"] for x in reference(docs, {}, "word")])
+        for k in (1, 10, 63, 64, 65, 256):
+            self.assertEqual(self.result("search", *args, str(k))["hits"], full[:k])
+
     def test_plain_file_and_validation(self):
         self.raw("put", "a", r'{"ignored":["Bl\u006fodDB_EXEC",{"n":123}]}')
         self.assertEqual(self.result("search", "--text", "blooddb_exec")["hits"][0]["id"], "a")

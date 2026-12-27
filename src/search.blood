@@ -114,7 +114,7 @@ priv fn json_terms(mut p: std.json.Pull, mut terms: Terms, depth: u64) fails { E
 @derive(Copy)
 priv struct Frequency { term: u64, count: u64 }
 
-priv struct MatchDoc { id: str, length: u64, matches: Vec<Frequency> }
+priv struct MatchDoc { id: str, order: u64, length: u64, matches: Vec<Frequency> }
 
 priv struct Candidate {
     id: str

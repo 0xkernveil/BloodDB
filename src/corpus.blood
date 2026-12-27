@@ -64,15 +64,17 @@ priv struct Corpus {
 // row offset, tag or key forces normal checksum and token validation.
 priv struct PreviousDoc { link: Link, doc: MatchDoc }
 
-priv fn reuse_doc(mut c: Corpus, doc: MatchDoc) {
+priv fn reuse_doc(mut c: Corpus, doc: MatchDoc, order: u64) {
     c.n += 1
     c.total += doc.length
     if doc.matches.is_empty() { return }
     for f in doc.matches { c.df[f.term] += 1 }
-    c.docs.push(doc.clone())
+    let copy = doc.clone()
+    copy.order = order
+    c.docs.push(move copy)
 }
 
-priv fn collect_doc(mut c: Corpus, mut terms: Terms, key: str, kind: u8, raw: [u8]) fails { Error } {
+priv fn collect_doc(mut c: Corpus, mut terms: Terms, key: str, order: u64, kind: u8, raw: [u8]) fails { Error } {
     terms.length = 0
     if kind == 3 {
         std.bytes.validate_utf8(raw) catch { std.Malformed { .. } => fail err("ERR_CORRUPT") }
@@ -92,7 +94,7 @@ priv fn collect_doc(mut c: Corpus, mut terms: Terms, key: str, kind: u8, raw: [u
         terms.counts[j] = 0
     }
     terms.touched.clear()
-    c.docs.push(MatchDoc { id: key.clone(), length: terms.length, matches: move matches })
+    c.docs.push(MatchDoc { id: key.clone(), order, length: terms.length, matches: move matches })
 }
 
 priv fn collect_vector(mut c: Corpus, plan: RankPlan, row: Row, w: Window) fails { Error } {
@@ -152,7 +154,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             while cursor < prior.len() && prior[cursor].link.at < e.link.at { cursor += 1 }
             if cursor < prior.len() && same_link(prior[cursor].link, e.link) && prior[cursor].doc.id == e.key {
                 if filtered && hybrid { eligible.insert(e.key.clone(), true) }
-                reuse_doc(mut c, prior[cursor].doc)
+                reuse_doc(mut c, prior[cursor].doc, loc.rank)
                 if plan.previous.len() < 8192 { plan.previous.push(prior[cursor].clone()) }
                 continue
             }
@@ -174,13 +176,13 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
                 if !allowed { continue }
             }
             let before = c.docs.len()
-            collect_doc(mut c, mut plan.terms, e.key, row.h.kind, payload(w, row))?
+            collect_doc(mut c, mut plan.terms, e.key, loc.rank, row.h.kind, payload(w, row))?
             if plan.explain && hybrid && c.docs.len() == before {
-                c.docs.push(MatchDoc { id: e.key.clone(), length: plan.terms.length, matches: [] })
+                c.docs.push(MatchDoc { id: e.key.clone(), order: loc.rank, length: plan.terms.length, matches: [] })
             }
             if plan.remember && plan.previous.len() < 8192 {
                 if c.docs.len() == before {
-                    let doc = MatchDoc { id: e.key.clone(), length: plan.terms.length, matches: [] }
+                    let doc = MatchDoc { id: e.key.clone(), order: loc.rank, length: plan.terms.length, matches: [] }
                     plan.previous.push(PreviousDoc { link: e.link, doc: move doc })
                 } else if c.docs[before].matches.len() <= 16 {
                     plan.previous.push(PreviousDoc { link: e.link, doc: c.docs[before].clone() })
@@ -217,16 +219,33 @@ priv fn order_channel(mut scores: Vec<VectorScore>, ids: [str]) {
     })
 }
 
+// Lexical results use the original UTF-8 entry order for ties. The
+// order is refreshed on each view, including reused bisect documents.
+@derive(Copy)
+priv struct TextScore { doc: u64, order: u64, score: f64 }
+
+// The best hit sorts greatest for extraction from a max heap.
+impl std.Ord for TextScore {
+    fn cmp(a: Self, b: Self) -> Ordering {
+        if a.score > b.score { .Greater } else if a.score < b.score { .Less }
+        else { std.Ord.cmp(b.order, a.order) }
+    }
+    fn unordered(_a: Self) -> bool { false }
+}
+
 priv fn score_query(c: Corpus, mut plan: RankPlan, which: u64, k: u64, seed: std.crypto.SipKey) -> Vec<Candidate> {
     let q = plan.queries[which]
     let hits: Vec<Candidate> = []
+    let lexical = q.channel.is_none()
+    let text: Vec<TextScore> = []
     let all = q.words.len() == c.df.len()
     // Reuse the zeroed counters as a membership mask while scoring the
     // resident union. Keep only one query's full ranking at a time.
     if !all { for j in q.words { plan.terms.counts[j] = 1 } }
     let parts: Vec<f64> = Vec.with_capacity(q.words.len())
     let average = if c.n == 0 { 0.0 } else { c.total.to_f64() / c.n.to_f64() }
-    for doc in c.docs {
+    for i in 0..c.docs.len() {
+        let doc = c.docs[i]
         if doc.matches.is_empty() { continue }
         parts.clear()
         let norm = length_norm(doc.length, average)
@@ -240,9 +259,29 @@ priv fn score_query(c: Corpus, mut plan: RankPlan, which: u64, k: u64, seed: std
         parts.sort()
         let score: f64 = 0.0
         for part in parts { score += part }
-        hits.push(Candidate { id: doc.id.clone(), text: score })
+        if lexical { text.push(TextScore { doc: i, order: doc.order, score }) }
+        else { hits.push(Candidate { id: doc.id.clone(), text: score }) }
     }
     if !all { for j in q.words { plan.terms.counts[j] = 0 } }
+    if lexical {
+        let n = std.num.min(k, text.len())
+        // Heapify once to avoid reinserting every reversed tie. Near
+        // the size of the full ranking, the ordinary sort costs less.
+        if text.len() > n * 8 {
+            let best = std.BinaryHeap.from_vec(move text)
+            for i in 0..n {
+                let .Some(t) = best.pop() else { break }
+                hits.push(Candidate { id: c.docs[t.doc].id.clone(), text: t.score, text_rank: i + 1 })
+            }
+        } else {
+            text.sort_by(|x: TextScore, y: TextScore| -> Ordering { std.Ord.cmp(y, x) })
+            for i in 0..n {
+                let t = text[i]
+                hits.push(Candidate { id: c.docs[t.doc].id.clone(), text: t.score, text_rank: i + 1 })
+            }
+        }
+        return hits
+    }
     rank_text(mut hits)
     if q.channel is .Some(channel) {
         let ids: std.SecureMap<str, u64> = std.SecureMap.with_key_and_capacity(seed, hits.len())
