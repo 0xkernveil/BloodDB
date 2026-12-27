@@ -29,9 +29,10 @@ test "exact RRF tie at the limit of 19 favors ID a over z" {
             if v == 28 { v += 1 }
         }
         let rank: u64 = if i == 6 { 39 } else if i == 12 { 28 } else { v }
-        hits.push(Candidate { id, text: (40 - i).to_f64(), vector: (40 - rank).to_f64(), has_vector: true })
+        hits.push(Candidate { id, text: (40 - i).to_f64(), vector: (40 - rank).to_f64(), vector_rank: rank })
     }
-    rank_candidates(mut hits, true)
+    rank_text(mut hits)
+    rank_fused(mut hits)
     // 1/72 + 1/88 == 1/66 + 1/99 == 5/198. Only a fits in the first 19.
     assert hits[18].id == "a" && hits[18].text_rank == 12 && hits[18].vector_rank == 28
     assert hits[19].id == "z" && hits[19].text_rank == 6 && hits[19].vector_rank == 39
@@ -78,7 +79,7 @@ test "one physical corpus pass per view regardless of query count" {
             for i in 0..n { plan_query(mut plan, "token$i", vector_input("[1,0]")?)? }
             Cut.reset(0)
             let c = provide { FaultFs } { read_corpus(fd, db, db.current.latest, "d/", mut plan)? }
-            assert c.n == 600 && c.vector_ids.len() == 1
+            assert c.n == 600 && c.vector_ids.len() == 1 && c.scores.len() == 1
             if n == 1 { expected = Cut.count(); assert expected > 0 }
             else { assert Cut.count() == expected }
             for i in 0..n {

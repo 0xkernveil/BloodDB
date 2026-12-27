@@ -120,7 +120,6 @@ priv struct Candidate {
     id: str
     text: f64 = 0.0
     vector: f64 = 0.0
-    has_vector: bool = false
     text_rank: u64 = 0
     vector_rank: u64 = 0
 }
@@ -175,19 +174,12 @@ priv fn output_score(h: Candidate, hybrid: bool) -> f64 {
     r.numerator.to_f64() / (r.a.to_f64() * r.b.to_f64())
 }
 
-priv fn rank_candidates(mut hits: Vec<Candidate>, hybrid: bool) {
+priv fn rank_text(mut hits: Vec<Candidate>) {
     hits.sort_by(|x: Candidate, y: Candidate| -> Ordering { compare_score(x.text, y.text, x.id, y.id) })
-    for i in 0..hits.len() {
-        if hits[i].text > 0.0 { hits[i].text_rank = i + 1 }
-    }
-    if !hybrid { return }
-    hits.sort_by(|x: Candidate, y: Candidate| -> Ordering {
-        if x.has_vector != y.has_vector { if x.has_vector { .Less } else { .Greater } }
-        else { compare_score(x.vector, y.vector, x.id, y.id) }
-    })
-    for i in 0..hits.len() {
-        if hits[i].has_vector { hits[i].vector_rank = i + 1 }
-    }
+    for i in 0..hits.len() { hits[i].text_rank = i + 1 }
+}
+
+priv fn rank_fused(mut hits: Vec<Candidate>) {
     hits.sort_by(|x: Candidate, y: Candidate| -> Ordering { compare_rrf(x, y) })
 }
 

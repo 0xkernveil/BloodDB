@@ -4,6 +4,10 @@ namespace blooddb
 // query. Repeated terms and the 256-word limit are local to each query.
 priv struct RankQuery {
     words: Vec<u64>
+    channel: Option<u64>
+}
+
+priv struct VectorQuery {
     vector: Vec<u8>
     energy: f64
 }
@@ -11,7 +15,7 @@ priv struct RankQuery {
 priv struct RankPlan {
     terms: Terms
     queries: Vec<RankQuery> = []
-    hybrids: Vec<u64> = []
+    hybrids: Vec<VectorQuery> = []
 }
 
 priv fn rank_plan(seed: std.crypto.SipKey) -> RankPlan {
@@ -20,8 +24,19 @@ priv fn rank_plan(seed: std.crypto.SipKey) -> RankPlan {
 
 priv fn plan_query(mut plan: RankPlan, text: str, vector: [u8]) fails { Error } {
     let words = query_terms(mut plan.terms, text)?
-    if vector.len != 0 { plan.hybrids.push(plan.queries.len()) }
-    plan.queries.push(RankQuery { words: move words, vector: std.slice.to_vec(vector), energy: query_energy(vector) })
+    let channel: Option<u64> = .None
+    if vector.len != 0 {
+        // Equal f32 bytes imply equal dimension, scores and UTF-8 tie order.
+        // Compare the bytes themselves, never a hash or rounded score.
+        for i in 0..plan.hybrids.len() {
+            if std.bytes.eq(plan.hybrids[i].vector, vector) { channel = .Some(i); break }
+        }
+        if channel.is_none() {
+            channel = .Some(plan.hybrids.len())
+            plan.hybrids.push(VectorQuery { vector: std.slice.to_vec(vector), energy: query_energy(vector) })
+        }
+    }
+    plan.queries.push(RankQuery { words: move words, channel })
 }
 
 @derive(Copy)
@@ -65,8 +80,8 @@ priv fn collect_doc(mut c: Corpus, mut terms: Terms, key: str, kind: u8, raw: [u
 priv fn collect_vector(mut c: Corpus, plan: RankPlan, row: Row, w: Window) fails { Error } {
     let size = payload(w, row).len
     let matched = false
-    for i in plan.hybrids {
-        let q = plan.queries[i]
+    for i in 0..plan.hybrids.len() {
+        let q = plan.hybrids[i]
         if q.vector.len() != size { continue }
         let .Some(score) = stored_score(row, w, q.vector, q.energy)? else { fail err("ERR_INTERNAL") }
         c.scores[i].push(VectorScore { id: c.vector_ids.len(), score })
@@ -81,7 +96,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
     let hybrid = !plan.hybrids.is_empty()
     if hybrid && !db.memory { fail err("ERR_MEMORY_DISABLED") }
     let c = Corpus { df: plan.terms.counts.clone() }
-    for _ in plan.queries { c.scores.push([]) }
+    for _ in plan.hybrids { c.scores.push([]) }
     let entries = tree_entries(fd, db.view, prefix)?
     if db.memory {
         // The global scan already includes reserved rows. For a scoped
@@ -106,7 +121,14 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             collect_doc(mut c, mut plan.terms, e.key, row.h.kind, payload(w, row))?
         }
     }
+    for scores in mut c.scores { order_channel(mut scores, c.vector_ids) }
     c
+}
+
+priv fn order_channel(mut scores: Vec<VectorScore>, ids: [str]) {
+    scores.sort_by(|x: VectorScore, y: VectorScore| -> Ordering {
+        compare_score(x.score, y.score, ids[x.id], ids[y.id])
+    })
 }
 
 priv fn score_query(c: Corpus, mut plan: RankPlan, which: u64, seed: std.crypto.SipKey) -> Vec<Candidate> {
@@ -133,17 +155,20 @@ priv fn score_query(c: Corpus, mut plan: RankPlan, which: u64, seed: std.crypto.
         hits.push(Candidate { id: doc.id.clone(), text: score })
     }
     if !all { for j in q.words { plan.terms.counts[j] = 0 } }
-    if !q.vector.is_empty() {
+    rank_text(mut hits)
+    if q.channel is .Some(channel) {
         let ids: std.SecureMap<str, u64> = std.SecureMap.with_key_and_capacity(seed, hits.len())
         for i in 0..hits.len() { ids.insert(hits[i].id.clone(), i) }
-        for v in c.scores[which] {
+        let scores = c.scores[channel]
+        for j in 0..scores.len() {
+            let v = scores[j]
             let id = c.vector_ids[v.id]
             if ids.get_cloned_str(id) is .Some(i) {
                 hits[i].vector = v.score
-                hits[i].has_vector = true
-            } else { hits.push(Candidate { id: id.clone(), vector: v.score, has_vector: true }) }
+                hits[i].vector_rank = j + 1
+            } else { hits.push(Candidate { id: id.clone(), vector: v.score, vector_rank: j + 1 }) }
         }
+        rank_fused(mut hits)
     }
-    rank_candidates(mut hits, !q.vector.is_empty())
     hits
 }
