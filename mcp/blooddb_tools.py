@@ -121,6 +121,8 @@ def catalog(pinned):
         "Returns rows including misses. Limit counts all rows.",
         {"keys": POINT_KEYS, "branches": POINT_BRANCHES, "branches_prefix": BRANCH_PREFIX,
          "limit": {**REV, "maximum": 65536}}, "keys", read=True, exclusive=("branches", "branches_prefix"))
+    add("blame", "Trace current top-level JSON fields on the first-parent history. "
+        "Check truncated and nullable commit IDs after retention.", {"id": ID, "rev": REV, **VIEW}, "id", read=True)
     add("history", "List a key's first-parent revisions, oldest first, in one view.",
         {"id": ID, **VIEW}, "id", read=True)
     add("delete", "Append a tombstone. History remains.", {"id": ID, **WRITE}, "id")
@@ -242,7 +244,7 @@ def command(name, args):
         raise InvalidInput("Choose from or snapshot")
     if op in ("status", "verify", "init"):
         argv = [op]
-    elif op in ("get", "delete", "restore", "history"):
+    elif op in ("get", "delete", "restore", "history", "blame"):
         argv = [op, args["id"]]
     elif op == "get_many":
         # JSON Schema maxLength counts characters. The engine bounds UTF-8 bytes.

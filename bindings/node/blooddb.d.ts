@@ -23,6 +23,10 @@ export type PreviewOptions = { branch?: string; jsonFields?: boolean; base?: num
   | { exclude: readonly string[]; only?: never });
 export type MergeOptions = PreviewOptions & { ifHead: number; ifSource: number };
 export interface TextQuery { text: string; vector?: Embedding }
+export interface BlameResult {
+  id: string; commit: number; rev: number;
+  fields: Array<{ field: string; rev: number; commit: number | null; truncated: boolean }>;
+}
 export interface SearchView { selector: string; commit: number; rev: number }
 export interface SearchDiff {
   from: SearchView; to: SearchView;
@@ -200,6 +204,7 @@ export interface Database {
   get(id: string, options?: Read): Row;
   getMany(keys: readonly string[], options: GetManyOptions): GetManyRow[];
   getRaw(id: string, options?: Read): Uint8Array;
+  blame(id: string, options?: Read): BlameResult;
   history(id: string, options?: View): Revision[];
   delete(id: string, options?: Write): WriteResult;
   restore(id: string, rev: number, options?: Write): WriteResult & { restored_from_rev: number };

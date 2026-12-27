@@ -188,6 +188,7 @@ function database(backend, invoke) {
       return rows(["get-many", ...selector, "--keys", listed(keys, 256), ...flags(extra, ["limit"])]);
     },
     getRaw(id, options = {}) { return execute(["get", id, "--raw", ...flags(options, [...view, "rev"])]); },
+    blame(id, options = {}) { return json(["blame", id, ...flags(options, [...view, "rev"])]); },
     history(id, options = {}) { return json(["history", id, ...flags(options, view)]).revisions; },
     delete(id, options = {}) { return json(["delete", id, ...flags(options, write)]); },
     restore(id, rev, options = {}) {

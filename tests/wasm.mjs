@@ -78,6 +78,7 @@ try {
   assert.equal(JSON.parse(native("edge", "list", "b", "--incoming")).from, "a");
   const pristine = mem.image();
   const commands = [
+    ["blame", "a", "--snapshot", "vectors"],
     [...hybrid, "--where", "value>=1", "--where", "title?", "--explain"],
     ["vector", ...search, "--rev", "3", "--where", "value=1", "--explain"],
     ["context", "--id", "a", "--text", "blooddb_exec", "--hops", "2", "--direction", "both", "--explain"],
@@ -86,10 +87,10 @@ try {
     ["bisect", "--text", "blooddb_exec", "--expect", "a", "--top", "1", "--where", "value<2"]
   ];
   for (const argv of commands) assert.deepEqual(JSON.parse(native(...argv)), mem.json(argv));
-  const graph = mem.json(commands[2]);
+  const graph = mem.json(commands.find(args => args[0] === "context"));
   assert.equal(graph.edges[0].properties.count, 1);
   assert.equal(graph.nodes[1].found, false);
-  assert.equal(mem.json(commands[3]).edges.length, 0);
+  assert.equal(mem.json(commands.find(args => args[0] === "context" && args.includes("--where"))).edges.length, 0);
   assert.equal(mem.json([...hybrid, "--where", "value=1.00"]).hits.length, 1);
   assert.throws(() => mem.json([...hybrid, "--where", "value==1"]), {code: "ERR_INVALID_ARG"});
   assert.deepEqual(mem.image(), pristine);

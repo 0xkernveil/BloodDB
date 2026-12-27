@@ -34,6 +34,7 @@ function exercise(db: Database) {
   db.search({text: "first", vector: [1, 0]}, {at: 1}).hits[0].text_score?.toFixed();
   // @ts-expect-error Revision and snapshot are exclusive.
   db.search({text: "first"}, {at: 1, snapshot: "before"});
+  db.blame("guide", {branch: "agent", rev: 1}).fields[0].commit?.toFixed();
   const scoped = {where: ["active=true", "tags~=first"], explain: true, snapshot: "before"} as const;
   db.search("guide", scoped).hits[0].explain?.cosine?.toFixed();
   db.search({text: "first"}, scoped).hits[0].explain?.bm25?.terms[0].contribution.toFixed();

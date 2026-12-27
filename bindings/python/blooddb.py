@@ -116,6 +116,13 @@ class Database:
         except ResponseTooLarge as exc:
             return self.execute("get", key, "--raw", *options, capacity=exc.size)
 
+    def blame(self, key, *, branch=None, snapshot=None, commit=None, rev=None, capacity=2097152):
+        """Return first-parent provenance of the current top-level JSON fields."""
+        opts = self._retrieval(branch, snapshot, None, None, commit, None, False)
+        if rev is not None:
+            opts.extend(["--rev", rev])
+        return self.result("blame", key, *opts, capacity=capacity)
+
     def get_many(self, keys, *, branches=None, branches_prefix=None, limit=None, capacity=65536):
         """Read ordered keys at multiple branch heads in one call, without retries."""
         def listed(items, width):

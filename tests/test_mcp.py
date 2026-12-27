@@ -15,7 +15,7 @@ CLI = Path(os.environ.get("BLOODDB_BIN", ROOT / "build/blooddb")).resolve()
 LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/libblooddb.so")
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
-TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get get_many history "
+TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get get_many history blame "
          "delete batch_atomic diff review search_diff bisect eval merge restore vector_put vector_search search context edge_put edge_list verify")
 
 
@@ -449,6 +449,19 @@ class Workflows(StdioCase):
         self.call("put", id="x", text="a\x00b")
         self.assertEqual(self.call("get", id="x")["text"], "a\x00b")
         self.assertEqual(self.call("search", text="a\nb")["hits"][0]["id"], "x")
+
+    def test_field_blame_tool_preserves_view_and_document(self):
+        tool, = [t for t in self.rpc("tools/list")["tools"] if t["name"] == "blooddb_blame"]
+        self.assertTrue(tool["annotations"]["readOnlyHint"])
+        self.call("put", id="x", doc={"name": "a", "count": 1})
+        self.call("branch_create", name="edit")
+        self.call("put", id="x", branch="edit", doc={"name": "a", "count": 2})
+        before = self.db.read_bytes()
+        result = self.call("blame", id="x", branch="edit")
+        self.assertEqual([(r["field"], r["commit"]) for r in result["fields"]], [("count", 3), ("name", 1)])
+        self.assertEqual(self.call("blame", id="x", branch="edit", rev=1)["rev"], 1)
+        self.call("blame", id="x", file="other.bdb", error="ERR_INVALID_ARG")
+        self.assertEqual(before, self.db.read_bytes())
 
     def test_filtered_context_is_read_only_on_a_single_view(self):
         tool, = [t for t in self.rpc("tools/list")["tools"] if t["name"] == "blooddb_context"]

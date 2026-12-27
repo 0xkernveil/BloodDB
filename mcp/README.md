@@ -97,6 +97,7 @@ All names below have the `blooddb_` prefix. The default view is the file's activ
 | `branch_create` / `branch_list` / `branch_delete` | Fork `name` from the active view, `from` branch or `snapshot`. List heads. Drop an inactive branch by `name`. |
 | `put` / `get` / `delete` | `id` and, for put, exactly one of `doc` (object), `text`, `base64`. Get accepts optional `rev`. Delete appends a tombstone. |
 | `get_many` | Read `keys` across a `branches` array or a `branches_prefix` string. Optional `limit` counts all rows. Returns `rows`. |
+| `blame` | Read-only [field provenance](../docs/branches.md#field-provenance) for a JSON `id`, with optional `rev` and one read view. |
 | `history` / `restore` | List `id` revisions. Restore a live value by `id` and positive `rev` as a new revision. |
 | `batch_atomic` | `edits` is an array of 1–1,024 [batch objects](../docs/memory.md) with op `put`, `delete`, `restore`, `vector`, `unvector`, `edge` or `unedge`. Returns `rows`. |
 | `diff` | `to`, optional `from`, `prefix` and `values`. Endpoints accept a branch, `snapshot:NAME`, `commit:N` or `@`. |

@@ -107,6 +107,8 @@ for (const backend of ["cli", "wasm"]) {
     db.put("a", {text: "hit", meta: {n: 0}, tags: ["red"]});
     const before = db.status();
     const where = ["meta.n>=2", "tags~=red"];
+    assert.deepEqual(db.blame("a").fields.map(f => [f.field, f.rev]), [["meta", 6], ["tags", 2], ["text", 2]]);
+    assert.equal(db.blame("a", {snapshot: "base", rev: 4}).rev, 2);
     const opts = {snapshot: "base", where, explain: true};
     const query = {text: "hit", vector: [1, 0]};
     const {hits} = db.search(query, opts);

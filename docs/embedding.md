@@ -64,6 +64,8 @@ with Session("notes.bdb") as db:
 
 `Database` and `Session` accept a single predicate string or a list or tuple of 1–16 predicates in `search`, `context`, `search_diff`, `bisect` and `eval`. `rev=` and `at=` select a revision ceiling for all search modes and context. Use one view at a time. See [predicates and explanations](query-engine.md#filtering-by-metadata) and [graph budgets](memory.md#graph-context-in-one-call). A call to `context` defaults to a 2 MiB response buffer. Python does not retry it.
 
+Use `db.blame("guide", snapshot="base")` to inspect [field origins](branches.md#field-provenance). The same command works as `["blame","notes.bdb","guide","--snapshot","base"]` on the C ABI.
+
 Each native session caches up to 64 verified 4 KiB CoW pages, keyed by file tag, offset and page tag. Calls recheck file identity, metadata and publication slots under the command lock. A page hit still checks its expected depth and parent bounds. A session can also retain up to 2 MiB of Python response storage under the per-handle lock. Smaller requested capacities still apply. Larger responses use temporary storage. The cache and file checks assume cooperating writers and reliable filesystem metadata.
 
 ## WebAssembly

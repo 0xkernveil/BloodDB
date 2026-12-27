@@ -48,6 +48,13 @@ class RetrievalSDK(StoreCase):
             self.assertEqual(db.search(text="hit", where=where)["hits"], [])
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_field_origins_match_the_selected_cli_view(self):
+        for db in self.adapters:
+            self.assertEqual(db.blame("a", snapshot="base", rev=3),
+                             self.result("blame", "a", "--snapshot", "base", "--rev", "3"))
+            self.assertEqual(db.blame("a"), self.result("blame", "a"))
+            self.assertEqual([x["rev"] for x in db.blame("a")["fields"]], [6, 1])
+
     def test_filters_reach_all_analysis_calls(self):
         selectors = ("snapshot:base", "branch:main")
         where = ["n>=2", "name?"]

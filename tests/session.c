@@ -118,6 +118,7 @@ int main(int argc, char **argv) {
     expect(mem, "[\"vector\",\"memory.bdb\",\"search\",\"--id\",\"v\",\"--where\",\"n=3\","
            "\"--rev\",\"3\",\"--explain\"]", 0, "\"cosine\":1");
     expect(mem, "[\"verify\",\"memory.bdb\"]", 0, "\"latest_rev\":4");
+    expect(mem, "[\"blame\",\"memory.bdb\",\"v\"]", 0, "\"field\":\"n\",\"rev\":3,\"commit\":3");
     assert(blooddb_close(mem, output, sizeof output) == 0);
 
     assert(unlink("session.bdb") == 0);
