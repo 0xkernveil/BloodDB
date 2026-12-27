@@ -134,6 +134,11 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
         bench("hybrid", lambda: s.search(text=query, vector=embedding))
         bench("vector", lambda: s.search(embedding))
         bench("eval_32", lambda: s.eval(queries, compare=views))
+        distinct = [dict(q, vector=[1 if j == i else -1 for j in range(DIMS)]) for i, q in enumerate(queries)]
+        if not args.only or "eval_distinct_32" in args.only:
+            report["inputs"]["distinct"] = digest(canonical(distinct))
+            bench("eval_distinct_32", lambda: s.eval(distinct, compare=views))
+            report["distinct_ranking_sha256"] = check_suite(s, views, distinct)
         if not args.only or "eval_32" in args.only:
             report["ranking_sha256"] = check_suite(s, views, queries)
         bench("search_diff", lambda: s.search_diff(*views, text=query))
@@ -216,8 +221,9 @@ def history(tmp, report, args, sdk, lib):
 
 
 def compare(report, baseline):
-    if "ranking_sha256" in report and report["ranking_sha256"] != baseline["ranking_sha256"]:
-        raise RuntimeError("Single-query rankings changed")
+    for key in ("ranking_sha256", "distinct_ranking_sha256"):
+        if key in report and report[key] != baseline[key]:
+            raise RuntimeError("Single-query rankings changed")
     for group, value in report["inputs"].items():
         if baseline["inputs"][group] != value:
             raise RuntimeError(f"Different {group} corpus")
