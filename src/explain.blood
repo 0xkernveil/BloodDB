@@ -35,8 +35,8 @@ priv fn explain_hit(mut result: str, h: Candidate, index: u64, c: Corpus, plan: 
         let name = std.json.encode(checked_utf8(keys[term])?)
         let df = c.df[term]
         let tf = counts[term]
-        let idf = inverse_frequency(c.n, df)
-        let contribution = if tf == 0 { 0.0 } else { bm25(c.n, df, tf, length, average) }
+        let idf = c.idf[term]
+        let contribution = if tf == 0 { 0.0 } else { bm25(idf, tf, length_norm(length, average)) }
         if i != 0 { result.push(",") }
         result.push("{\"term\":$name,\"tf\":$tf,\"df\":$df,\"idf\":$idf,\"contribution\":$contribution}")
         if result.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }

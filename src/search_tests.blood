@@ -10,8 +10,8 @@ test "query tokens fold ASCII, deduplicate terms and preserve identifiers" {
 }
 
 test "BM25 length normalization and reciprocal rank missing side" {
-    assert bm25(3, 1, 1, 2, 2.0) > bm25(3, 1, 1, 4, 2.0)
-    assert bm25(3, 1, 1, 2, 2.0) > bm25(3, 2, 1, 2, 2.0)
+    assert bm25(inverse_frequency(3, 1), 1, length_norm(2, 2.0)) > bm25(inverse_frequency(3, 1), 1, length_norm(4, 2.0))
+    assert bm25(inverse_frequency(3, 1), 1, length_norm(2, 2.0)) > bm25(inverse_frequency(3, 2), 1, length_norm(2, 2.0))
     let single = Candidate { id: "a", vector_rank: 1 }
     let dual = Candidate { id: "z", text_rank: 62, vector_rank: 62 }
     assert output_score(single, true) == 1.0 / 61.0

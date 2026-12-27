@@ -53,6 +53,7 @@ priv struct Corpus {
     n: u64 = 0
     total: u64 = 0
     df: Vec<u64>
+    idf: Vec<f64> = []
     docs: Vec<MatchDoc> = []
     vector_ids: Vec<str> = []
     scores: Vec<Vec<VectorScore>> = []
@@ -168,6 +169,10 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             }
         }
     }
+    // Corpus statistics belong to the selected, filtered view. Evaluate
+    // the logarithm once per distinct term, including shared suite terms.
+    c.idf = Vec.with_capacity(c.df.len())
+    for df in c.df { c.idf.push(inverse_frequency(c.n, df)) }
     // A vector can physically precede its document. Intersect before any
     // ranking, including before RRF assigns a rank to either channel.
     for scores in mut c.scores {
@@ -197,10 +202,12 @@ priv fn score_query(c: Corpus, mut plan: RankPlan, which: u64, k: u64, seed: std
     let parts: Vec<f64> = Vec.with_capacity(q.words.len())
     let average = if c.n == 0 { 0.0 } else { c.total.to_f64() / c.n.to_f64() }
     for doc in c.docs {
+        if doc.matches.is_empty() { continue }
         parts.clear()
+        let norm = length_norm(doc.length, average)
         for f in doc.matches {
             if all || plan.terms.counts[f.term] != 0 {
-                parts.push(bm25(c.n, c.df[f.term], f.count, doc.length, average))
+                parts.push(bm25(c.idf[f.term], f.count, norm))
             }
         }
         if parts.is_empty() { continue }

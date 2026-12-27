@@ -128,10 +128,13 @@ priv fn inverse_frequency(n: u64, df: u64) -> f64 {
     (1.0 + ((n - df).to_f64() + 0.5) / (df.to_f64() + 0.5)).ln()
 }
 
-priv fn bm25(n: u64, df: u64, count: u64, length: u64, average: f64) -> f64 {
-    let idf = inverse_frequency(n, df)
+priv fn length_norm(length: u64, average: f64) -> f64 {
+    1.2 * (0.25 + 0.75 * length.to_f64() / average)
+}
+
+priv fn bm25(idf: f64, count: u64, norm: f64) -> f64 {
     let tf = count.to_f64()
-    idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * length.to_f64() / average))
+    idf * tf * 2.2 / (tf + norm)
 }
 
 priv fn compare_score(x: f64, y: f64, a: str, b: str) -> Ordering {
