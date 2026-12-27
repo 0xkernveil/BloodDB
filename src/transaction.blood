@@ -185,9 +185,13 @@ priv fn prepare_data(fd: std.os.Fd, db: Database, tx: Tx, mut s: State, mut run:
         s.pending_tx = old.pending_tx + 1
         return
     }
-    let delta = db.view.delta.clone()
-    union_delta(mut delta, tx.delta)
-    let changes = sorted_delta(delta, "")
+    let changes = if db.view.delta.len() == 0 {
+        sorted_delta(tx.delta, "")
+    } else {
+        let delta = db.view.delta.clone()
+        union_delta(mut delta, tx.delta)
+        sorted_delta(delta, "")
+    }
     s.root = patch_tree(fd, old.root, db.slot.end, changes, mut run)?
     if !s.field.is_empty() { s.scalar = scalar_index(fd, db, tx, s.field, mut run)? }
 }

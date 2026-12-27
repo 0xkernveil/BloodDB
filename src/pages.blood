@@ -249,19 +249,22 @@ priv fn pack_pages(mut run: PageRun, rows: [Entry], level: u64) -> Vec<Entry> fa
 }
 
 priv fn sorted_delta(delta: std.SecureMap<str, Link>, prefix: str) -> Vec<Entry> {
-    let keys = delta.keys()
-    keys.sort()
-    let result: Vec<Entry> = []
-    for key in keys {
-        if std.text.starts_with(key, prefix) {
-            result.push(Entry { key: key.clone(), link: delta.get_cloned_str(key) ?? Link {} })
+    // The aligned views avoid a second hash lookup and copy only keys
+    // selected by the prefix. Sort entries in canonical byte order.
+    let keys = delta.keys_view()
+    let values = delta.values_view()
+    let result: Vec<Entry> = Vec.with_capacity(if prefix.is_empty() { keys.len } else { 0 })
+    for i in 0..keys.len {
+        if std.text.starts_with(keys[i], prefix) {
+            result.push(Entry { key: keys[i].clone(), link: values[i] })
         }
     }
+    result.sort_by(|x: Entry, y: Entry| -> Ordering { std.bytes.cmp(x.key, y.key) })
     result
 }
 
 priv fn overlay(rows: [Entry], changes: [Entry]) -> Vec<Entry> {
-    let merged: Vec<Entry> = []
+    let merged: Vec<Entry> = Vec.with_capacity(rows.len + changes.len)
     let i: u64 = 0
     for change in changes {
         while i < rows.len && std.bytes.cmp(rows[i].key, change.key) is .Less {
@@ -275,12 +278,11 @@ priv fn overlay(rows: [Entry], changes: [Entry]) -> Vec<Entry> {
     merged
 }
 
-priv fn patch_page(fd: std.os.Fd, node: Link, upper: u64, level: u64, changes: [Entry], mut run: PageRun)
+// The caller passes a fully validated page for this node. Read the root
+// only once, and descend only into children with a nonempty change range.
+priv fn patch_page(fd: std.os.Fd, node: Link, b: [u8], changes: [Entry], mut run: PageRun)
     -> Vec<Entry> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let w = window()
-    read_page(fd, node, upper, level, mut w)?
-    let b = w.bytes.view_of()
-    let rows: Vec<Entry> = []
+    let rows: Vec<Entry> = Vec.with_capacity(page_count(b))
     if b[12] == 0 {
         for i in 0..page_count(b) { rows.push(entry_at(b, i)?) }
         let updated = overlay(rows, changes)
@@ -293,8 +295,10 @@ priv fn patch_page(fd: std.os.Fd, node: Link, upper: u64, level: u64, changes: [
             !(std.bytes.cmp(changes[j].key, page_key(b, i)) is .Greater)) { j += 1 }
         if j == start { rows.push(entry_at(b, i)?) }
         else {
-            let replaced = patch_page(fd, get_link(b, slot(b, i)), node.at, b[12].to_u64() - 1,
-                changes[start..j], mut run)?
+            let child = get_link(b, slot(b, i))
+            let w = window()
+            read_page(fd, child, node.at, b[12].to_u64() - 1, mut w)?
+            let replaced = patch_page(fd, child, w.bytes.view_of(), changes[start..j], mut run)?
             rows.append_move(move replaced)
         }
     }
@@ -316,7 +320,7 @@ priv fn patch_tree(fd: std.os.Fd, root: Link, upper: u64, changes: [Entry], mut 
         let w = window()
         read_page(fd, root, upper, MAX_DEPTH, mut w)?
         level = w.bytes.byte(12).to_u64()
-        rows = patch_page(fd, root, upper, level, changes, mut run)?
+        rows = patch_page(fd, root, w.bytes.view_of(), changes, mut run)?
     }
     while rows.len() > 1 {
         level += 1
