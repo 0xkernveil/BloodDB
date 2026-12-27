@@ -1,4 +1,5 @@
 """The high-level native adapters must preserve the CLI result at each view."""
+import os
 import struct
 import sys
 import unittest
@@ -9,6 +10,38 @@ sys.path.insert(0, str(ROOT / "bindings/python"))
 from blooddb import BloodDBError, Database, ResponseTooLarge, Session
 
 LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/libblooddb.so")
+
+
+@unittest.skipUnless(LIB.is_file(), "make bindings first")
+class LegacySessionRestore(StoreCase):
+    def setUp(self):
+        super().setUp()
+        self.db = self.dir / "legacy.bdb"
+        copy = self.dir / "recovered.bdb"
+        self.raw("init", "--format", "v0")
+        self.raw("recover", "--output", copy)
+        self.raw("put", "old", '{"n":1}')
+        self.call("put", copy, "new", '{"n":2}')
+        self.assertEqual(self.db.read_bytes()[:64], copy.read_bytes()[:64])
+        before = self.db.stat()
+        self.session = Session(self.db)
+        self.addCleanup(self.session.close)
+        self.assertEqual(self.session.result("get", "old")["doc"], {"n": 1})
+
+        # Replace the contents without changing inode, length, UUID or mtime.
+        self.db.write_bytes(copy.read_bytes())
+        os.utime(self.db, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = self.db.stat()
+        self.assertEqual((after.st_ino, after.st_size), (before.st_ino, before.st_size))
+
+    def test_read_restored_key(self):
+        self.assertEqual(self.session.result("get", "new")["doc"], {"n": 2})
+
+    def test_write_links_to_restored_head(self):
+        # No intervening read through the session before the write.
+        self.assertEqual(self.session.result("put", "new", '{"n":3}')["rev"], 2)
+        self.assertTrue(self.result("verify")["ok"])
+        self.assertEqual(self.result("get", "new")["doc"], {"n": 3})
 
 
 @unittest.skipUnless(LIB.is_file(), "make bindings first")
