@@ -187,7 +187,7 @@ priv fn order_channel(mut scores: Vec<VectorScore>, ids: [str]) {
     })
 }
 
-priv fn score_query(c: Corpus, mut plan: RankPlan, which: u64, seed: std.crypto.SipKey) -> Vec<Candidate> {
+priv fn score_query(c: Corpus, mut plan: RankPlan, which: u64, k: u64, seed: std.crypto.SipKey) -> Vec<Candidate> {
     let q = plan.queries[which]
     let hits: Vec<Candidate> = []
     let all = q.words.len() == c.df.len()
@@ -216,14 +216,25 @@ priv fn score_query(c: Corpus, mut plan: RankPlan, which: u64, seed: std.crypto.
         let ids: std.SecureMap<str, u64> = std.SecureMap.with_key_and_capacity(seed, hits.len())
         for i in 0..hits.len() { ids.insert(hits[i].id.clone(), i) }
         let scores = c.scores[channel]
-        for j in 0..scores.len() {
+        // A single-channel hit below K loses to all K leaders in that
+        // channel. Still look for overlaps at every rank. They can win
+        // even when neither individual rank reaches K.
+        let end = if hits.is_empty() { std.num.min(k, scores.len()) } else { scores.len() }
+        for j in 0..end {
             let v = scores[j]
             let id = c.vector_ids[v.id]
             if ids.get_cloned_str(id) is .Some(i) {
                 hits[i].vector = v.score
                 hits[i].vector_rank = j + 1
-            } else { hits.push(Candidate { id: id.clone(), vector: v.score, vector_rank: j + 1 }) }
+            } else if j < k { hits.push(Candidate { id: id.clone(), vector: v.score, vector_rank: j + 1 }) }
         }
+        // If both ranks exceed 60 + 2K the sum is strictly below 1/(60+K).
+        // Keep equality. Exact ties are settled by ID, never by scan order.
+        let bound = 60 + 2 * k
+        hits.retain(|h: Candidate| -> bool {
+            if h.vector_rank == 0 { return h.text_rank <= k }
+            h.text_rank <= bound || h.vector_rank <= bound
+        })
         rank_fused(mut hits)
     }
     hits

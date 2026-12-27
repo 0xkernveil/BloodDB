@@ -65,7 +65,7 @@ priv fn measure_suite(fd: std.os.Fd, db: Database, rev: u64, prefix: str, mut pl
     let corpus = read_corpus(fd, db, rev, prefix, mut plan, mut pc)?
     let metrics: Vec<Metrics> = Vec.with_capacity(queries.len)
     for i in 0..queries.len {
-        let hits = score_query(corpus, mut plan, i, db.seed)
+        let hits = score_query(corpus, mut plan, i, queries[i].k, db.seed)
         metrics.push(measure(hits, queries[i]))
     }
     metrics

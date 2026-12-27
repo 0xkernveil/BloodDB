@@ -199,10 +199,10 @@ priv fn search_revision(db: Database, arg: str) -> u64 fails { Error } {
     target
 }
 
-priv fn run_plan(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut plan: RankPlan, mut pc: PageCache)
+priv fn run_plan(fd: std.os.Fd, db: Database, target: u64, prefix: str, k: u64, mut plan: RankPlan, mut pc: PageCache)
     -> Vec<Candidate> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let corpus = read_corpus(fd, db, target, prefix, mut plan, mut pc)?
-    score_query(corpus, mut plan, 0, db.seed)
+    score_query(corpus, mut plan, 0, k, db.seed)
 }
 
 priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
@@ -275,7 +275,7 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
         plan_query(mut plan, query, embedding)?
         plan.explain = explain
         let corpus = read_corpus(fd, db, target, prefix, mut plan, mut pc)?
-        let hits = score_query(corpus, mut plan, 0, db.seed)
+        let hits = score_query(corpus, mut plan, 0, n, db.seed)
         rows = ranked_hits(hits, take, corpus, plan, db.seed)?
         if !expand { out("{\"commit\":${db.view.state.gen},\"hits\":$rows}")?; return }
         truncated = std.num.min(n, hits.len()) > take

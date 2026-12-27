@@ -69,7 +69,7 @@ priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vecto
         // declaration or zero-write merge leaves the visible corpus intact.
         let rank = previous
         if i == 0 || db.view.state.count != 0 {
-            let hits = run_plan(fd, db, current, o.prefix, mut plan, mut pc)?
+            let hits = run_plan(fd, db, current, o.prefix, o.k, mut plan, mut pc)?
             rank = find_rank(hits, o.k, o.expect)
         }
         if i == 0 { first = current }

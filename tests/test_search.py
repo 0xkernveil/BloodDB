@@ -153,6 +153,25 @@ class Hybrid(StoreCase):
                 else:
                     self.assertEqual(actual[key], value)
 
+    def test_two_deep_ranks_can_tie_or_beat_the_leading_single_channel_hit(self):
+        # 2 / (60 + 62) == 1 / (60 + 1). The tie goes to "a".
+        for position in (61, 62, 63):
+            with self.subTest(position=position):
+                self.db = self.dir / f"deep-{position}.bdb"
+                self.call("init", self.db, "--memory")
+                docs = {f"text-{i:04d}": "word word" for i in range(position - 1)}
+                docs["a"] = "word"
+                vectors = {f"vector-{i:04d}": [1, 0] for i in range(position - 1)}
+                vectors["a"] = [0, 1]
+                self.atomic(*(dict(op="put", id=k, text=v) for k, v in docs.items()),
+                            *(dict(op="vector", id=k, vector=v) for k, v in vectors.items()))
+                expected = reference(docs, vectors, "word", [1, 0])
+                self.assertEqual(expected[0]["id"], "a" if position <= 62 else "text-0000")
+                for limit in (1, 2, 8, 64, 256):
+                    hits = self.result("search", "--text", "word", "--vector", "[1,0]",
+                                       "--limit", str(limit))["hits"]
+                    self.compare(hits, expected[:limit])
+
     def test_exact_rrf_cutoff(self):
         self.db = self.dir / "cutoff.bdb"
         self.call("init", self.db, "--memory")

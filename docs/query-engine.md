@@ -24,7 +24,7 @@ Select at most one of `--branch B`, `--snapshot S`, `--commit N` or `--at R`. Th
 4. With `--vector`, require memory and rank all live embeddings of matching dimension by [exact SIMD cosine](memory.md), including negative scores. Supply a JSON array, or use `--vector --stdin` for JSON or `--vector --f32le` for packed bytes. Fuse the union of both rankings by logical ID. Each present, one-based rank contributes `1/(60 + rank)`. Vectors are independent records, so a deleted document can still have a vector hit.
 5. Sort descending by score, breaking every tie by ascending UTF-8 ID. Compare RRF sums as exact fractions, including single-channel hits. For example, ranks (12, 28) and (6, 39) both yield 5/198, so the smaller ID wins even at the cutoff. Only the returned RRF score uses floating point. Apply `--limit` last (1–1,024, default 10). Each entry in `hits` contains `id`, `score` (BM25 alone or fused RRF), `text_score`, `vector_score`, `text_rank` and `vector_rank`. A missing channel has null score and rank.
 
-[Search](../src/search.blood) scans matching rows on demand, retaining key offsets, matching term counts and candidate ranks in memory. A small limit bounds output only. No tokenizer data, new required features or indexes are written. Use the existing vector-only command when a bounded top-K heap is preferable.
+[Search](../src/search.blood) scans matching rows on demand, retaining key offsets, matching term counts and candidate ranks in memory. For Top K, the [fusion step](../src/corpus.blood) can omit single-channel hits below K from the final sort. A hit with **both** ranks above `60 + 2K` contributes strictly less than `1/(60+K)` and cannot outrank the K leaders of either channel. Equality stays eligible for the ID tie-break. Both channels still rank their entire input, so a small K does not cap scan memory. No tokenizer data, new required features or indexes are written. Use the existing vector-only command when a bounded top-K heap is preferable.
 
 ## Explaining a ranking
 
@@ -38,7 +38,7 @@ The serialized hit list is capped at 16 MiB. Use a smaller limit or fewer query 
 
 ## Filtering by metadata
 
-Any number from 1 to 16 of the following `--where` predicates can be combined with `--prefix` on `search`, `vector search`, `search-diff`, `bisect` and `eval`. Every predicate must match the **same live JSON document** in the selected view. No index or format change is required.
+Any number from 1 to 16 of the following `--where` predicates can be combined with `--prefix` on `search`, `vector search`, `context`, `search-diff`, `bisect` and `eval`. Every predicate must match the **same live JSON document** in the selected view. No index or format change is required.
 
 ```sh
 blooddb search notes.bdb --text install --where 'meta.priority>=3' --where 'tags~="guide"'
@@ -59,7 +59,7 @@ Missing paths fail every predicate, including `!=`. A filter excludes text and b
 
 ## Retrieval regression
 
-Each command runs under one read lock. Both views use the exact same ranking code as `search`. A view is `branch:NAME`, `snapshot:NAME` or `rev:N`. The last applies the active branch's `--at` ceiling, including partial atomic batches. The reported `commit` is the selected tip and `rev` is the ceiling or the tip's latest revision. Bare names, missing references, extra colons, zero and future revisions are invalid arguments. Retention still applies. These operations can be expensive because each search scans the selected corpus.
+Each command runs under one read lock. Both views use the exact same ranking code as `search`. A view is `branch:NAME`, `snapshot:NAME` or `rev:N`. The last applies the active branch's `--at` ceiling, including partial atomic batches. The reported `commit` is the selected tip and `rev` is the ceiling or the tip's latest revision. Bare names, missing references, extra colons, zero and future revisions are invalid arguments. Retention still applies. Eval scans the corpus once per distinct view, sharing term counts and the rankings of byte-identical f32 queries. Memory scales with matching document-term pairs and with the number of matching vectors per distinct embedding. Search diff and eval reuse rankings when both the commit and revision ceiling agree. Bisect can reuse up to 8,192 unchanged document rows with at most 16 matching terms each across consecutive first-parent commits within the same call.
 
 ```sh
 blooddb search-diff notes.bdb --from snapshot:base --to branch:draft --text guide --limit 5

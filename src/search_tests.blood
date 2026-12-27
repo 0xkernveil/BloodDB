@@ -84,7 +84,7 @@ test "one physical corpus pass per view regardless of query count" {
             if n == 1 { expected = Cut.count(); assert expected > 0 }
             else { assert Cut.count() == expected }
             for i in 0..n {
-                let hits = score_query(c, mut plan, i, db.seed)
+                let hits = score_query(c, mut plan, i, 2, db.seed)
                 assert hits[0].id == "d/0" && hits[0].vector_rank == 1
                 assert hits.len() == (if i == 0 { 1u64 } else { 2u64 })
             }

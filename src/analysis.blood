@@ -118,13 +118,13 @@ priv fn analysis_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: Page
     plan.filters = o.filters.clone()
     if !vec.is_empty() && !db.memory { fail err("ERR_MEMORY_DISABLED") }
     plan_query(mut plan, o.text, vec)?
-    let before = run_plan(fd, db, left.rev, o.prefix, mut plan, mut pc)?
+    let before = run_plan(fd, db, left.rev, o.prefix, o.k, mut plan, mut pc)?
     if left.rev == right.rev && same_link(db.view.point, right.view.point) {
         search_difference(before, before, views, o.k, !vec.is_empty(), db.seed)?
         return
     }
     std.mem.swap(mut db.view, mut right.view)
-    let after = run_plan(fd, db, right.rev, o.prefix, mut plan, mut pc)?
+    let after = run_plan(fd, db, right.rev, o.prefix, o.k, mut plan, mut pc)?
     search_difference(before, after, views, o.k, !vec.is_empty(), db.seed)?
 }
 
