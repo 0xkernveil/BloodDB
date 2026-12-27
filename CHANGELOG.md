@@ -1,15 +1,13 @@
 # Changelog
 
-## [0.7.0] - Unreleased
+## [0.7.0] - 2026-12-27
 
-- Added [retrieval regression tools](docs/query-engine.md#retrieval-regression). Compare ranked hits, scan a bounded first-parent history and evaluate JSONL suites with Recall, MRR and NDCG. An optional aggregate regression gate exits with status 1.
-- Added [branch review and selective merges](docs/branches.md#review-and-selective-merge) for documents, embeddings and graph edges. Filtered merges publish ordinary edits so omitted changes stay eligible for a later merge.
-- BM25 now folds uppercase Russian Cyrillic and Latin-1 letters. The ranking change requires no migration. Format 2 and required feature bits remain unchanged.
-- Exposed the new commands through the native ABI, sessions, Python, Node/TypeScript, WebAssembly and MCP. MCP accepts inline evaluation queries only.
-
-- Added optional `--lock-timeout-ms N` so a contended advisory lock can retry with bounded backoff instead of failing immediately. The default `0` keeps fail-fast `ERR_IO`. The CLI, C ABI, Python, Node CLI backend and MCP server share the same engine contract. The file format is unchanged.
-- Pinned Blood 0.0.23 and versioned the bootstrap cache.
-- Added [`get-many`](docs/branches.md#reading-keys-across-branches) for point reads across branch heads in one format 2 command. The CLI, C ABI, Python, Node/TypeScript, WASM and read-only MCP tool share the same engine. The file format is unchanged.
+- Added [retrieval regression tools](docs/query-engine.md#retrieval-regression) (`search-diff`, `bisect`, `eval`). Compare ranked hits across branches, snapshots, or revisions, trace first-parent history with exact culprit commit generations, and evaluate JSONL suites with Recall@K, MRR@K, and NDCG@K plus an optional `--fail-on-regression` gate (exit 1).
+- Added [branch review and selective merges](docs/branches.md#review-and-selective-merge) (`review`, `merge --only/--exclude`) covering documents, stale embeddings, graph edges, protected prefixes, and per-key conflict isolation.
+- Upgraded the offline/GitHub Pages WASM playground into **BloodDB Studio** with local drag-and-drop `.bdb` import/export, Explorer & Timeline scrubber, Memory Review with guarded selective merge, Search Lab (`search-diff` + `bisect` + `eval`), and an interactive SVG knowledge graph.
+- BM25 now folds uppercase Cyrillic and Latin-1 Supplement letters. Format 2 and required feature bits remain unchanged and compatible with `v0.6.0`.
+- Exposed the new commands through the native C ABI, reusable native session handles, Python, Node/TypeScript, WebAssembly, and read-only MCP tools (`blooddb_review`, `blooddb_search_diff`, `blooddb_bisect`, `blooddb_eval`).
+- Added reusable native session handles (`blooddb_open`, `blooddb_handle_exec`, `blooddb_close`), optional `--lock-timeout-ms` busy timeouts, `get-many` cross-branch point reads, Linux CI sanitizers, standalone release packaging workflow, and pinned Blood `0.0.23`.
 
 ## [0.6.0] - 2026-12-24
 
