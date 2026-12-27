@@ -49,20 +49,22 @@ priv fn stored_score(row: Row, w: Window, query: [u8], bb: f64) -> Option<f64> f
 }
 
 // A filtered vector search needs a live matching JSON document for each
-// logical ID. Scan that range once and keep the bounded top-K vector heap.
-priv fn matching_ids(fd: std.os.Fd, db: Database, target: u64, prefix: str, filters: [Predicate], mut pc: PageCache)
-    -> std.SecureMap<str, bool> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let ids: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
-    if filters.len == 0 { return ids }
-    let entries = entries_cached(fd, db.view, prefix, mut pc)?
-    let w = window()
-    for loc in physical_order(entries) {
-        let e = entries[loc.rank]
+// logical ID. Never sort edge and vector offsets into the document scan.
+priv fn matching_ids(fd: std.os.Fd, db: Database, target: u64, entries: [Entry], filters: [Predicate],
+    mut ids: std.SecureMap<str, bool>) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let order: Vec<Located> = []
+    for i in 0..entries.len {
+        let e = entries[i]
         if std.text.starts_with(e.key, VECTOR_PREFIX) || std.text.starts_with(e.key, EDGE_PREFIX) { continue }
+        order.push(Located { at: e.link.at, rank: i })
+    }
+    order.sort_by(|x: Located, y: Located| -> Ordering { std.Ord.cmp(x.at, y.at) })
+    let w = window()
+    for loc in order {
+        let e = entries[loc.rank]
         let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, target, true)? else { continue }
         if row.h.kind == 1 && matches_json(payload(w, row), filters)? { ids.insert(e.key.clone(), true) }
     }
-    ids
 }
 
 priv struct VectorHit { id: str, rev: u64, score: f64 }
@@ -74,10 +76,20 @@ priv fn top_vectors(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix
     -> VectorResults needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     check_vector(query)?
     if limit == 0 || limit > MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
-    let eligible = matching_ids(fd, db, target, prefix, filters, mut pc)?
+    let eligible: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
+    let entries: Vec<Entry> = []
+    if filters.len != 0 {
+        entries = entries_cached(fd, db.view, prefix, mut pc)?
+        matching_ids(fd, db, target, entries, filters, mut eligible)?
+    }
+    if filters.len != 0 && prefix.is_empty() {
+        // The global metadata scan already collected every vector key in
+        // tie-break order. Keep that range instead of walking the tree again.
+        entries.retain(|e: Entry| -> bool { std.text.starts_with(e.key, VECTOR_PREFIX) })
+    } else {
+        entries = entries_cached(fd, db.view, "$VECTOR_PREFIX$prefix", mut pc)?
+    }
     let bb = query_energy(query)
-    let view = db.view
-    let entries = entries_cached(fd, view, "$VECTOR_PREFIX$prefix", mut pc)?
     // Scan in physical order. Interleaved updates would otherwise cause a
     // fresh 256 KiB read per key. Hold just offsets, keys and a bounded heap.
     let order = physical_order(entries)

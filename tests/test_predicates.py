@@ -98,6 +98,28 @@ class FilteredMemory(StoreCase):
         self.assertIn("p/orphan", ids(self.result("search", *self.search)))
         self.assertEqual(ids(self.result("vector", "search", "--id", "p/orphan", *self.filters)), ids(vector))
 
+    def test_global_vector_filter_preserves_key_order_and_excludes_edge_properties(self):
+        # The global path can reuse one index traversal. The scoped path
+        # walks two disjoint ranges. Keep both equivalent across a fold.
+        rows = []
+        for i in reversed(range(265)):
+            key = f"p/tie-{i:03}"
+            rows.append(dict(op="vector", id=key, vector=[1, 0]))
+            rows.append(dict(op="put", id=key, doc=self.doc("hit", 2 if i % 2 == 0 else 0)))
+        self.atomic(*rows)
+        self.raw("edge", "add", "p/a", "link", "p/orphan", json.dumps(self.doc("hit", 2)))
+        self.raw("delete", "p/tie-000")
+        self.raw("vector", "delete", "p/tie-002")
+        before = self.db.read_bytes()
+        for view, expected in (((), ["p/tie-004", "p/tie-006", "p/tie-008"]),
+                               (("--snapshot", "base"), ["p/b", "p/a"])):
+            query = ("vector", "search", "[1,0]", "--limit", "3", "--explain", *view)
+            scoped = self.result(*query, *self.filters)
+            global_result = self.result(*query, *self.filters[2:])
+            self.assertEqual(global_result, scoped)
+            self.assertEqual(ids(global_result), expected)
+        self.assertEqual(before, self.db.read_bytes())
+
     def test_versioned_membership_and_historical_query_vector(self):
         self.raw("delete", "p/a")
         self.raw("vector", "put", "p/orphan", "[-1,0]")
