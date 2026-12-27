@@ -64,6 +64,27 @@ priv fn cosine(a: [u8], b: [u8], bb: f64) -> f64 {
         let end = std.num.min(at + 1024, a.len)
         let xx = std.simd.f32x4.splat(0.0)
         let xy = std.simd.f32x4.splat(0.0)
+        // Issue four loads per stream together. Accumulate in lane order to
+        // keep ties and returned scores bit-identical across the cutoff.
+        while at + 64 <= end {
+            let x0 = std.simd.f32x4.load(a, at)
+            let y0 = std.simd.f32x4.load(b, at)
+            let x1 = std.simd.f32x4.load(a, at + 16)
+            let y1 = std.simd.f32x4.load(b, at + 16)
+            let x2 = std.simd.f32x4.load(a, at + 32)
+            let y2 = std.simd.f32x4.load(b, at + 32)
+            let x3 = std.simd.f32x4.load(a, at + 48)
+            let y3 = std.simd.f32x4.load(b, at + 48)
+            xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x0, x0))
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x0, y0))
+            xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x1, x1))
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x1, y1))
+            xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x2, x2))
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x2, y2))
+            xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x3, x3))
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x3, y3))
+            at += 64
+        }
         while at + 16 <= end {
             let x = std.simd.f32x4.load(a, at)
             let y = std.simd.f32x4.load(b, at)
