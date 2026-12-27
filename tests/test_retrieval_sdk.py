@@ -105,6 +105,34 @@ class RetrievalSDK(StoreCase):
             self.assertEqual(db.context(vector=iter([1, 0]))["seeds"], db.search([1, 0])["hits"])
         self.assertEqual(self.db.read_bytes(), original)
 
+    def test_comparison_revision_always_uses_the_active_branch(self):
+        db = self.reader
+        db.execute("branch", "create", "worker", "--snapshot", "base")
+        db.put("a", {"name": "hit", "n": 9}, "--branch", "worker")
+        db.batch([dict(op="put", id="a", doc={"name": "hit", "n": 8}),
+                  dict(op="put", id="a", doc={"name": "other", "n": 0})])
+        head = db.result("status")
+        main = head["commit"]
+        previous = head["head_rev"] - 1
+        worker = db.search(text="hit", branch="worker")["commit"]
+        suite = [dict(id="q", text="hit", relevant=["a"])]
+        before = self.db.read_bytes()
+        for client in self.adapters:
+            for left, right, commits, recall in (
+                    ("branch:worker", f"rev:{previous}", (worker, main), (0, 1)),
+                    (f"rev:{previous}", "branch:worker", (main, worker), (1, 0)),
+                    ("branch:worker", "branch:worker", (worker, worker), (0, 0)),
+                    (f"rev:{previous}", "branch:main", (main, main), (1, 0))):
+                result = client.eval(suite, compare=(left, right), where="n=8")
+                diff = client.search_diff(left, right, text="hit", where="n=8")
+                for reply in (result, diff):
+                    self.assertEqual((reply["from"]["commit"], reply["to"]["commit"]), commits)
+                self.assertEqual(tuple(result["queries"][0][k]["recall"] for k in ("from", "to")), recall)
+                self.assertEqual(diff["summary"]["entered"], int(recall == (0, 1)))
+                self.assertEqual(diff["summary"]["exited"], int(recall == (1, 0)))
+                self.assertEqual(client.result("status"), head)
+        self.assertEqual(self.db.read_bytes(), before)
+
     def test_scoped_reads_cannot_redirect_a_subsequent_unscoped_write(self):
         db = self.reader
         db.execute("branch", "create", "agent", "--snapshot", "base")

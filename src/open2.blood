@@ -302,11 +302,15 @@ priv fn branch_refs(fd: std.os.Fd, db: Database, prefix: str, max: u64, mut cach
 // rows from different branches. Only full views enter this slot.
 priv fn read_point(fd: std.os.Fd, mut db: Database, point: Link)
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if db.keep_view { select_cached_view(fd, mut db, point)? }
+    else if !same_link(db.view.point, point) { db.view = load_view(fd, point, db.slot.end, db.seed)? }
+}
+
+// Comparisons can use the same two slots for the duration of a single
+// command, including on one-shot handles.
+priv fn select_cached_view(fd: std.os.Fd, mut db: Database, point: Link)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if same_link(db.view.point, point) { return }
-    if !db.keep_view {
-        db.view = load_view(fd, point, db.slot.end, db.seed)?
-        return
-    }
     if db.spare.take() is .Some(saved) && same_link(saved.point, point) {
         std.mem.swap(mut db.view, mut saved)
         db.spare = .Some(move saved)

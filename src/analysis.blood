@@ -75,13 +75,15 @@ priv fn analysis_options(a: [str]) -> AnalysisOptions fails { Error } {
     o
 }
 
-priv struct SearchView { view: View, rev: u64, description: str }
+priv struct SearchView { point: Link, rev: u64, full: bool, description: str }
 
-priv fn search_view(fd: std.os.Fd, db: Database, selector: str, mut pc: PageCache) -> SearchView
+priv fn search_view(fd: std.os.Fd, mut db: Database, selector: str, mut pc: PageCache) -> SearchView
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let parts = std.text.split(selector, ":")
     if parts.len() != 2 || !valid_name(parts[1]) { fail err("ERR_INVALID_ARG") }
-    let point = db.view.point
+    // A rev: selector always follows the active branch, even if a
+    // different branch was just selected on the other side.
+    let point = active_point(db)
     let rev: u64 = 0
     if parts[0] == "rev" {
         rev = parse_rev(parts[1])?
@@ -94,16 +96,16 @@ priv fn search_view(fd: std.os.Fd, db: Database, selector: str, mut pc: PageCach
             _ => ?
         }
     }
-    let view = load_view(fd, point, db.slot.end, db.seed)?
-    if rev == 0 { rev = view.state.latest }
-    let description = "{\"selector\":${std.json.encode(selector)},\"commit\":${view.state.gen},\"rev\":$rev}"
-    SearchView { view: move view, rev, description }
+    select_cached_view(fd, mut db, point)?
+    if rev == 0 { rev = db.view.state.latest }
+    let description = "{\"selector\":${std.json.encode(selector)},\"commit\":${db.view.state.gen},\"rev\":$rev}"
+    SearchView { point, rev, full: rev == db.view.state.latest, description }
 }
 
 // A partial revision can walk back from an index head to a different
 // row. Reuse by immutable head link only when both views are complete.
 priv fn compare_full_views(left: View, rev: u64, right: SearchView) -> bool {
-    rev == left.state.latest && right.rev == right.view.state.latest && !same_link(left.point, right.view.point)
+    rev == left.state.latest && right.full && !same_link(left.point, right.point)
 }
 
 priv fn analysis_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
@@ -112,12 +114,12 @@ priv fn analysis_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: Page
     let vec = std.bytes.Bytes.new()
     if !o.vector.is_empty() { vec = read_embedding(o.vector)? }
     if a[0] == "bisect" { bisect_search(fd, mut db, o, vec, mut pc)?; return }
-    let left = search_view(fd, db, o.left, mut pc)?
-    let right = search_view(fd, db, o.right, mut pc)?
+    let left = search_view(fd, mut db, o.left, mut pc)?
+    let right = search_view(fd, mut db, o.right, mut pc)?
     let views = "\"from\":${left.description},\"to\":${right.description}"
-    std.mem.swap(mut db.view, mut left.view)
+    select_cached_view(fd, mut db, left.point)?
     if a[0] == "eval" {
-        evaluate(fd, mut db, o, left.rev, mut right, views, mut pc)?
+        evaluate(fd, mut db, o, left.rev, right, views, mut pc)?
         return
     }
     let plan = rank_plan(db.seed)
@@ -126,11 +128,11 @@ priv fn analysis_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: Page
     plan_query(mut plan, o.text, vec)?
     plan.remember = compare_full_views(db.view, left.rev, right)
     let before = run_plan(fd, db, left.rev, o.prefix, o.k, mut plan, mut pc)?
-    if left.rev == right.rev && same_link(db.view.point, right.view.point) {
+    if left.rev == right.rev && same_link(db.view.point, right.point) {
         search_difference(before, before, views, o.k, !vec.is_empty(), db.seed)?
         return
     }
-    std.mem.swap(mut db.view, mut right.view)
+    select_cached_view(fd, mut db, right.point)?
     plan.remember = false
     let after = run_plan(fd, db, right.rev, o.prefix, o.k, mut plan, mut pc)?
     search_difference(before, after, views, o.k, !vec.is_empty(), db.seed)?

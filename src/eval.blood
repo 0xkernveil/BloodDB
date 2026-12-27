@@ -130,7 +130,7 @@ priv fn comparison(a: Metrics, b: Metrics) -> str {
     "\"from\":${metrics_json(a)},\"to\":${metrics_json(b)},\"delta_recall\":${b.recall - a.recall},\"delta_mrr\":${b.mrr - a.mrr},\"delta_ndcg\":${b.ndcg - a.ndcg}"
 }
 
-priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, mut right: SearchView, views: str, mut pc: PageCache)
+priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, right: SearchView, views: str, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let buf = read_suite(o)?
     let raw = buf.view_of()
@@ -159,14 +159,12 @@ priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, 
     if n == 0 { fail err("ERR_INVALID_ARG") }
     plan.remember = compare_full_views(db.view, rev, right)
     let total_a = measure_suite(fd, db, rev, o.prefix, mut plan, queries, mut pc)?
-    let total_b = if rev == right.rev && same_link(db.view.point, right.view.point) {
+    let total_b = if rev == right.rev && same_link(db.view.point, right.point) {
         total_a.clone()
     } else {
-        std.mem.swap(mut db.view, mut right.view)
+        select_cached_view(fd, mut db, right.point)?
         plan.remember = false
-        let metrics = measure_suite(fd, db, right.rev, o.prefix, mut plan, queries, mut pc)?
-        std.mem.swap(mut db.view, mut right.view)
-        metrics
+        measure_suite(fd, db, right.rev, o.prefix, mut plan, queries, mut pc)?
     }
     for i in 0..n {
         let q = queries[i]
