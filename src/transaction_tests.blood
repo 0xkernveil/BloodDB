@@ -54,3 +54,26 @@ test "v2 reopen tail, checkpoint, snapshot, fork and scalar index" {
         assert payload(w, row).eq("new")
     }
 }
+
+test "open reads an active commit seal once and follows a distinct metadata tip" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/open", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/open", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        test_change(fd, mut db, "pending", 1, "{}")?
+        let tip = db.view.point
+        for offset in 0..2u64 {
+            if offset == 1 { action(fd, mut db, SNAP, "saved")? }
+            let size = std.sys.Fs.size(fd)?
+            Cut.reset(0)
+            let reopened = provide { FaultFs } {
+                open2(fd, size, test_seed(), false, false)?
+            }
+            // Superblock, publication seal, optional tip seal, pending rows.
+            assert Cut.count() == 3 + offset
+            assert same_link(reopened.view.point, tip)
+            assert reopened.view.delta.get_cloned_str("pending").is_some()
+        }
+    }
+}

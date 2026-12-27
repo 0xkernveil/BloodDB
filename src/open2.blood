@@ -132,6 +132,11 @@ priv fn load_view(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKe
 priv fn load_view_window(fd: std.os.Fd, point: Link, upper: u64, seed: std.crypto.SipKey, mut w: Window) -> View
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let state = commit_at(fd, point, upper)?
+    view_from_commit(fd, point, move state, seed, mut w)?
+}
+
+priv fn view_from_commit(fd: std.os.Fd, point: Link, move state: State, seed: std.crypto.SipKey, mut w: Window) -> View
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let view = View { point, state: state.clone(), delta: std.SecureMap.with_key(seed) }
     let n = state.pending
     let size = state.pending_bytes
@@ -210,7 +215,12 @@ priv fn open2(fd: std.os.Fd, size: u64, seed: std.crypto.SipKey, durable: bool, 
     }
     db.slot = slot
     db.current = move s
-    db.view = load_view(fd, active_point(db), slot.end, seed)?
+    let point = active_point(db)
+    if is_commit(db.current.op) && same_link(point, last) {
+        // The active data commit is exactly the seal checked above.
+        let w = window()
+        db.view = view_from_commit(fd, point, db.current.clone(), seed, mut w)?
+    } else { db.view = load_view(fd, point, slot.end, seed)? }
     db
 }
 
