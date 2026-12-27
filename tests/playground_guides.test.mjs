@@ -345,6 +345,31 @@ test("Inspect culprit opens merge #5 even when index #6 shares revision 4", asyn
   assert.ok(ui.content.readOnly);
 });
 
+test("Studio preserves a trailing non-breaking space in a bare --where literal", async t => {
+  const {controls: ui, root} = await mount(t);
+  const volume = await createBloodDB(engine);
+  volume.json(["init", "--memory"]);
+  const cases = [["plain", "red"], ["spaced", "red\u00a0"]];
+  for (const [id, color] of cases) volume.json(["put", id, JSON.stringify({color, text: "hit"})]);
+  const file = new File([volume.image()], "colors.bdb");
+  const loading = root.listeners.drop({preventDefault() {}, dataTransfer: {files: [file]}});
+  ui.dialog.close("ok");
+  await loading;
+  await ui["search-tab"].click();
+  ui.terms.value = "hit";
+  ui.vector.value = "";
+  ui.to.value = "branch:main";
+  for (const [id, color] of cases) {
+    const predicate = "color=" + color;
+    const hits = volume.json(["search", "--text", "hit", "--where", predicate]).hits;
+    assert.deepEqual(hits.map(hit => hit.id), [id]);
+    ui.predicates.value = " \t\r\n  " + predicate;
+    await ui.find.click();
+    assert.ok(ui.notice.hidden, ui.notice.textContent);
+    assert.deepEqual(renderText(ui.ranks).match(/plain|spaced/g), [id]);
+  }
+});
+
 test("Search Lab filters the ranked corpus, explains both channels and expands the selected graph", async t => {
   const {controls: ui} = await mount(t);
   ui.scenario.value = "rag";

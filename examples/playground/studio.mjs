@@ -182,7 +182,9 @@ function mergeProposal() {
 
 function retrievalFilters() {
   const prefix = el("id-prefix").value;
-  const predicates = el("predicates").value.split("\n").map(line => line.trim()).filter(Boolean);
+  // Non-ASCII whitespace can be part of a predicate identifier or literal.
+  const predicates = el("predicates").value.split("\n")
+    .map(line => line.replace(/^[ \t\r]+|[ \t\r]+$/g, "")).filter(Boolean);
   return [...(prefix ? ["--prefix", prefix] : []), ...predicates.flatMap(line => ["--where", line])];
 }
 
