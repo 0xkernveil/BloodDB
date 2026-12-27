@@ -152,7 +152,11 @@
       <button id="save">Save revision</button>
     </div>
     <section class="console">
-      <div class="console-title"><h2>Console</h2><button id="examples">Examples</button></div>
+      <div class="console-title">
+        <h2>Console</h2>
+        <button id="blame" title="Trace the last saved change to each JSON field">Field history</button>
+        <button id="examples">Examples</button>
+      </div>
       <form id="command">
         <i aria-hidden="true"></i>
         <input id="query" spellcheck="false" autocomplete="off" aria-label="Command" value="get task/42">
@@ -194,13 +198,30 @@
       <label>To / search view<input id="to" list="views"></label>
       <datalist id="views"></datalist>
       <label>Text query<input id="terms" value="deployment"></label>
-      <label>Hybrid vector · optional<input id="vector" placeholder="[1,0]"></label>
+      <label>Query vector · optional<input id="vector" placeholder="[1,0]" spellcheck="false"></label>
       <label>Top K<input id="top" type="number" min="1" max="1024" value="3"></label>
+    </div>
+    <div class="controls retrieval-scope">
+      <label>ID prefix<input id="id-prefix" placeholder="docs/" spellcheck="false"></label>
+      <label>JSON filters · one per line<textarea id="predicates" rows="2" placeholder="meta.priority&gt;=2&#10;tags~=guide" spellcheck="false"></textarea></label>
+      <label class="explain-toggle"><input id="explain" type="checkbox">Explain scores</label>
     </div>
     <p id="scope"></p>
     <section>
       <div class="controls"><h2>Rankings</h2><button id="find">Search</button><button id="shift" class="primary">Search diff</button></div>
       <div id="ranks" role="status"></div>
+    </section>
+    <section id="context-panel">
+      <div class="controls"><h2>Graph context</h2><button id="expand">Expand context</button></div>
+      <p id="graph-scope">Use the search view and Top K seeds. The prefix and filters apply to every node.</p>
+      <div class="controls graph-options">
+        <label>Direction<select id="direction"><option value="out">Outgoing</option><option value="in">Incoming</option><option value="both">Both</option></select></label>
+        <label>Relation<input id="relation" placeholder="Any relation" spellcheck="false"></label>
+        <label>Hops<input id="hops" type="number" min="1" max="8" value="1"></label>
+        <label>Max nodes<input id="max-nodes" type="number" min="1" max="1024" value="64"></label>
+        <label>Max edges<input id="max-edges" type="number" min="1" max="4096" value="128"></label>
+      </div>
+      <div id="neighborhood" role="status"></div>
     </section>
     <section>
       <div class="controls">

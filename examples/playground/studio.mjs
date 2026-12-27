@@ -60,7 +60,7 @@ function updateViews(branches, snaps, log) {
 }
 
 function clearAnalysis() {
-  for (const id of ["ranks", "transitions", "metrics"]) el(id).replaceChildren();
+  for (const id of ["ranks", "neighborhood", "transitions", "metrics"]) el(id).replaceChildren();
 }
 
 let proposal;
@@ -180,30 +180,93 @@ function mergeProposal() {
   show("summary", "Merged " + result.changes + " changes into " + report.target + " · commit #" + result.commit);
 }
 
-function searchArgs() {
-  const vector = el("vector").value.trim();
-  return ["--text", el("terms").value, ...(vector ? ["--vector", vector] : [])];
+function retrievalFilters() {
+  const prefix = el("id-prefix").value;
+  const predicates = el("predicates").value.split("\n").map(line => line.trim()).filter(Boolean);
+  return [...(prefix ? ["--prefix", prefix] : []), ...predicates.flatMap(line => ["--where", line])];
+}
+
+function searchArgs(allowVector = false) {
+  const text = el("terms").value, vector = el("vector").value.trim();
+  if (!text.trim() && !allowVector) throw new Error("Provide a text query for search diff or bisect.");
+  if (!text.trim() && !vector) throw new Error("Enter a text query, a vector or both.");
+  return [...(text.trim() ? ["--text", text] : []), ...(vector ? ["--vector", vector] : []),
+    ...retrievalFilters()];
+}
+
+function retrievalView() {
+  const view = /^(branch|snapshot|rev):(.+)$/.exec(el("to").value);
+  if (!view) throw new Error("Use branch:name, snapshot:name or rev:N.");
+  return ["--" + view[1], view[2], "--limit", el("top").value, ...(el("explain").checked ? ["--explain"] : [])];
+}
+
+const countLabel = (n, name) => n + " " + name + (n === 1 ? "" : "s");
+
+function hitTable(output, hits) {
+  if (!hits.length) return output.append(element("p", "No hits in this view."));
+  output.append(table(["Rank", "Document", "Score", "Text", "Vector"], hits.map((h, i) =>
+    [rank(i + 1), h.id, h.score.toFixed(5), rank(h.text_rank), rank(h.vector_rank ?? (h.rev ? i + 1 : null))])));
+  for (const hit of hits) {
+    if (!hit.explain) continue;
+    const {bm25, cosine, rrf} = hit.explain;
+    const details = element("details");
+    details.append(element("summary", hit.id + " · score details"));
+    if (rrf) details.append(element("p", "RRF · k = " + rrf.k + " · text " + rrf.text + " + vector " + rrf.vector));
+    if (cosine !== null) details.append(element("p", "Cosine " + cosine));
+    if (bm25) {
+      details.append(element("p", "BM25 · " + countLabel(bm25.documents, "document") + " · length " + (bm25.doc_len ?? "—") +
+        " · average " + bm25.avg_doc_len.toFixed(3)), table(["Term", "TF", "DF", "IDF", "Contribution"],
+        bm25.terms.map(t => [t.term, t.tf, t.df, t.idf.toFixed(6), t.contribution.toFixed(6)])));
+    }
+    output.append(details);
+  }
 }
 
 function rankings(compare) {
-  const dest = el("to").value;
-  const args = [...searchArgs(), "--limit", el("top").value];
   const output = el("ranks");
   output.replaceChildren();
   if (compare) {
-    const result = db.json(["search-diff", "--from", el("from").value, "--to", dest, ...args]);
+    const result = db.json(["search-diff", "--from", el("from").value, "--to", el("to").value,
+      ...searchArgs(), "--limit", el("top").value]);
     output.append(table(["Document", "Rank", "Change", "Text", "Vector"], result.results.map(r =>
       [r.id, shift(r.from_rank, r.to_rank), r.rank_delta === null ? r.status.toUpperCase() :
         (r.rank_delta > 0 ? "+" : "") + r.rank_delta, shift(r.from_text_rank, r.to_text_rank),
         shift(r.from_vector_rank, r.to_vector_rank)])));
   } else {
-    const view = /^(branch|snapshot|rev):(.+)$/.exec(dest);
-    if (!view) throw new Error("Use branch:name, snapshot:name or rev:N.");
-    const result = db.json(["search", ...args, view[1] === "rev" ? "--at" : "--" + view[1], view[2]]);
-    output.append(table(["Rank", "Document", "Score", "Text", "Vector"], result.hits.map((h, i) =>
-      [rank(i + 1), h.id, h.score.toFixed(5), rank(h.text_rank), rank(h.vector_rank)])));
-    if (!result.hits.length) output.append(element("p", "No hits in this view."));
+    const args = searchArgs(true);
+    const command = args[0] === "--vector" ? ["vector", "search", ...args.slice(1)] : ["search", ...args];
+    hitTable(output, db.json([...command, ...retrievalView()]).hits);
   }
+}
+
+function graphContext() {
+  const output = el("neighborhood");
+  output.replaceChildren();
+  const args = ["context", ...searchArgs(true), ...retrievalView()];
+  for (const name of ["hops", "direction", "max-nodes", "max-edges"]) args.push("--" + name, el(name).value);
+  if (el("relation").value) args.push("--relation", el("relation").value);
+  // One WASM call pins seeds, documents and edges. Keep arbitrary JSON
+  // numbers intact for display without changing how we format scores.
+  const raw = text(db.execute(args));
+  const {commit, rev, seeds, truncated} = JSON.parse(raw);
+  const {nodes, edges} = parseForDisplay(raw);
+  output.append(badge("Commit #" + commit + " · rev " + rev), badge(countLabel(nodes.length, "node")),
+    badge(countLabel(edges.length, "edge")));
+  if (truncated) output.append(badge("Truncated", "warn"));
+  output.append(element("h3", "Ranked seeds"));
+  hitTable(output, seeds);
+  if (nodes.length) output.append(element("h3", "Documents"));
+  for (const node of nodes) {
+    const detail = element("details");
+    detail.append(element("summary", (node.hop ? "Hop " + node.hop : "Seed") + " · " + node.id +
+      (node.found ? " · rev " + node.rev + " · " + node.type : " · missing")));
+    if (node.found) detail.append(element("pre", node.type === "text" ? node.text :
+      node.type === "bytes" ? node.base64 : JSON.stringify(node.doc, null, 2)));
+    output.append(detail);
+  }
+  if (edges.length) output.append(element("h3", "Connections"),
+    table(["From", "Relation", "To", "Rev", "Properties"], edges.map(e =>
+      [e.from, e.relation, e.to, e.rev, JSON.stringify(e.properties)])));
 }
 
 function bisectSearch() {
@@ -239,7 +302,7 @@ function evaluateSuite() {
   const output = el("metrics");
   output.replaceChildren();
   const r = db.json(["eval", "--suite-stdin", "--compare", el("from").value, el("to").value,
-    "--k", el("top").value], el("suite").value);
+    "--k", el("top").value, ...retrievalFilters()], el("suite").value);
   const delta = n => (n > 0 ? "+" : "") + n.toFixed(3);
   const metrics = ["recall", "mrr", "ndcg"];
   output.append(badge(r.regressed ? "Regression" : "No aggregate regression", r.regressed ? "bad" : "good"),

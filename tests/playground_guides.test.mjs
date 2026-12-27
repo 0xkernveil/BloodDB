@@ -345,6 +345,92 @@ test("Inspect culprit opens merge #5 even when index #6 shares revision 4", asyn
   assert.ok(ui.content.readOnly);
 });
 
+test("Search Lab filters the ranked corpus, explains both channels and expands the selected graph", async t => {
+  const {controls: ui} = await mount(t);
+  ui.scenario.value = "rag";
+  const loading = ui.scenario.listeners.change();
+  ui.dialog.close("ok");
+  await loading;
+  await ui["search-tab"].click();
+  ui.to.value = "snapshot:baseline";
+  ui.explain.checked = true;
+  ui.vector.value = "[1,0]";
+  ui.predicates.value = "title=Deployment\n\nsteps?";
+  ui["id-prefix"].value = "deployment-";
+  await ui.find.click();
+  assert.ok(ui.notice.hidden, ui.notice.textContent);
+  assert.match(renderText(ui.ranks), /deployment-guide.*RRF.*Cosine 1.*BM25 · 1 document.*Contribution/);
+  assert.doesNotMatch(renderText(ui.ranks), /staging/);
+  await ui.expand.click();
+  assert.match(renderText(ui.neighborhood), /1 node0 edges.*Seed · deployment-guide.*Deployment checklist/s);
+  ui.predicates.value = "title?";
+  ui["id-prefix"].value = "";
+  ui.hops.value = "2";
+  ui.top.value = "1";
+  await ui.hops.listeners.input();
+  assert.equal(renderText(ui.neighborhood), "");
+  await ui.expand.click();
+  assert.match(renderText(ui.neighborhood), /3 nodes2 edges.*Hop 1 · staging.*Hop 2 · canary.*requires.*precedes/s);
+  ui["max-edges"].value = "1";
+  await ui.expand.click();
+  assert.match(renderText(ui.neighborhood), /2 nodes1 edgeTruncated/);
+  ui.direction.value = "both";
+  ui.relation.value = "requires";
+  ui.terms.value = "";
+  await ui.find.click();
+  assert.match(renderText(ui.ranks), /deployment-guide.*Cosine 1/);
+  assert.doesNotMatch(renderText(ui.ranks), /BM25|RRF/);
+  await ui.expand.click();
+  assert.match(renderText(ui.neighborhood), /requires/);
+  assert.doesNotMatch(renderText(ui.neighborhood), /precedes|Truncated/);
+  ui.terms.value = "deployment";
+  ui.vector.value = "";
+  ui.to.value = "branch:agent-rag";
+  ui.predicates.value = "unknown?";
+  await ui.predicates.listeners.input();
+  assert.equal(renderText(ui.neighborhood), "");
+  await ui.find.click();
+  assert.match(renderText(ui.ranks), /No hits/);
+  await ui.shift.click();
+  assert.doesNotMatch(renderText(ui.ranks), /deployment-guide/);
+  await ui.bisect.click();
+  assert.match(renderText(ui.transitions), /No final regression/);
+  await ui.evaluate.click();
+  assert.match(renderText(ui.metrics), /No aggregate regression/);
+  ui.predicates.value = "bad===";
+  await ui.expand.click();
+  assert.ok(!ui.notice.hidden);
+  assert.equal(renderText(ui.neighborhood), "");
+});
+
+test("saved field history and read-only retrieval preserve the pin even with option-like operands", async t => {
+  const {controls: ui} = await mount(t);
+  const run = async line => {
+    ui.query.value = line;
+    await ui.command.listeners.submit({preventDefault() {}});
+    assert.ok(ui.notice.hidden, ui.notice.textContent);
+    return JSON.parse(renderText(ui.result));
+  };
+  await ui.blame.click();
+  assert.match(ui.context.textContent, /Saved field history/);
+  assert.match(renderText(ui.result), /priority/);
+  await ui.snapshots.children[0].children[0].click();
+  assert.ok(ui.content.readOnly);
+  await ui.blame.click();
+  assert.match(ui.query.value, /--snapshot baseline/);
+  assert.doesNotMatch(renderText(ui.result), /priority/);
+  const position = ui.position.textContent;
+  const pinned = await run("context --text ship --explain");
+  assert.equal(pinned.nodes[0].doc.status, "queued");
+  const latest = await run("context --text ship --explain --branch main");
+  assert.equal(latest.nodes[0].doc.status, "in progress");
+  const result = await run("search --explain --text --branch");
+  assert.equal(result.commit, pinned.commit);
+  assert.equal((await run("search --text ship --explain --rev 4")).commit, latest.commit);
+  assert.equal((await run("blame task/42")).commit, pinned.commit);
+  assert.equal(ui.position.textContent, position);
+});
+
 test("pinned console recognizes merge previews only at option boundaries", async t => {
   const {controls: ui} = await mount(t);
   const run = async line => {

@@ -168,6 +168,7 @@ function selectDoc(key, preview = true) {
   el("save").disabled = !row && !pinned();
   show("save", pinned() ? "Back to branch" : "Save revision");
   el("history").disabled = !row;
+  el("blame").disabled = !row || originalKind !== "json";
   el("delete").disabled = src.readOnly;
   for (const b of el("keys").querySelectorAll("[aria-current]")) b.setAttribute("aria-current", String(b.title === key));
   updateEditor();
@@ -225,6 +226,12 @@ function loadVolume(volume, key) {
   snapshot = historical = null;
   el("filter").value = el("protect").value = el("vector").value = "";
   el("terms").value = "deployment";
+  el("id-prefix").value = el("predicates").value = el("relation").value = "";
+  el("explain").checked = false;
+  el("direction").value = "out";
+  el("hops").value = "1";
+  el("max-nodes").value = "64";
+  el("max-edges").value = "128";
   el("expected").value = "deployment-guide";
   el("top").value = "3";
   el("suite").value = regressionSuite;
@@ -278,18 +285,35 @@ function mergePreview(args) {
   return false;
 }
 
+// A query, ID, prefix or predicate can itself look like an option. Scan
+// option positions, allowing switches such as --explain without an operand.
+function explicitView(args) {
+  const op = args[0];
+  const vectorSearch = op === "vector" && args[1] === "search";
+  const retrieval = op === "search" || op === "context" || vectorSearch;
+  let i = vectorSearch && args[2] === "--id" ? 4 :
+    ["vector", "edge"].includes(op) ? 3 : ["get", "history", "blame"].includes(op) ? 2 : 1;
+  while (i < args.length) {
+    const option = args[i];
+    if (["--branch", "--snapshot", "--commit"].includes(option) ||
+        (retrieval && ["--at", "--rev"].includes(option))) return true;
+    i += ["--explain", "--incoming", "--raw", "--all-revisions", "--keys"].includes(option) ? 1 : 2;
+  }
+  return false;
+}
+
 async function run(e) {
   e.preventDefault();
   const args = parseCommand(el("query").value.trim());
   const op = args[0];
-  const readMemory = op === "search" || op === "vector" && ["get", "search"].includes(args[1]) || op === "edge" && args[1] === "list";
-  const readonly = ["get", "get-many", "status", "history", "scan", "export", "log", "find", "diff", "verify", "review", "search-diff", "bisect", "eval"].includes(op)
+  const readMemory = ["search", "context"].includes(op) || op === "vector" && ["get", "search"].includes(args[1]) || op === "edge" && args[1] === "list";
+  const readonly = ["get", "get-many", "status", "history", "blame", "scan", "export", "log", "find", "diff", "verify", "review", "search-diff", "bisect", "eval"].includes(op)
     || (["snapshot", "branch"].includes(op) && args[1] === "list") || readMemory
     || op === "merge" && mergePreview(args);
   if (pinned() && !readonly) throw new Error("Return to the branch before editing");
-  if (pinned() && !(historical && op === "log") && (readMemory || ["get", "history", "scan", "export", "find", "log"].includes(op)) &&
-      !(op === "search" ? args.filter((_, i) => i % 2 === 1) : args)
-        .some(x => ["--commit", "--branch", "--snapshot", "--at"].includes(x))) {
+  if (pinned() && !(historical && op === "log") &&
+      (readMemory || ["get", "history", "blame", "scan", "export", "find", "log"].includes(op)) &&
+      !explicitView(args)) {
     args.push(...getSelector());
   }
   if (!readonly && !(await canLeave())) return;
@@ -316,6 +340,8 @@ const examples = [
   "diff main agent", "merge agent --dry-run", "merge agent",
   "vector put task/42 [1,0,0]", "vector put notes/launch [0.6,0.8,0]",
   "search --text offline", "search --text offline --vector [1,0,0]",
+  "search --text ship --where priority>=2 --explain", "blame task/42",
+  "context --text offline --limit 1 --direction both --hops 2",
   "vector search [1,0,0]", "edge add task/42 mentions notes/launch", "edge list task/42"
 ];
 
@@ -355,6 +381,12 @@ on("snap", "click", async () => {
   const result = db.json(["snapshot", "create", name]);
   refresh(current, false);
   report("", result);
+});
+on("blame", "click", () => {
+  const args = ["blame", current, ...getSelector()];
+  el("query").value = args.map(quoted).join(" ");
+  const result = db.json(args);
+  report("Saved field history · rev " + result.rev + " · commit #" + result.commit, result.fields);
 });
 on("history", "click", () => {
   const args = ["history", current, ...getSelector()];
@@ -483,11 +515,17 @@ on("latest", "click", () => {
 });
 for (const id of ["workbench", "guide", "search", "review", "graph"]) on(id + "-tab", "click", () => workspace(id));
 for (const id of ["source", "target", "protect"]) on(id, "input", clearReview);
-for (const id of ["terms", "vector", "top", "from", "to", "track", "expected", "suite"]) on(id, "input", clearAnalysis);
+for (const id of ["terms", "vector", "top", "from", "to", "track", "expected", "suite", "id-prefix", "predicates", "explain"]) {
+  on(id, "input", clearAnalysis);
+}
+for (const id of ["direction", "relation", "hops", "max-nodes", "max-edges"]) {
+  on(id, "input", () => el("neighborhood").replaceChildren());
+}
 on("compare", "click", reviewBranches);
 on("selection", "change", previewMerge);
 on("merge", "click", mergeProposal);
 on("find", "click", () => rankings(false));
+on("expand", "click", graphContext);
 on("shift", "click", () => rankings(true));
 on("bisect", "click", bisectSearch);
 on("evaluate", "click", evaluateSuite);
