@@ -193,6 +193,11 @@ priv fn ranked_search(fd: std.os.Fd, db: Database, target: u64, prefix: str, que
     if embedding.len != 0 && !db.memory { fail err("ERR_MEMORY_DISABLED") }
     let plan = rank_plan(db.seed)
     plan_query(mut plan, query, embedding)?
+    run_plan(fd, db, target, prefix, mut plan)?
+}
+
+priv fn run_plan(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut plan: RankPlan)
+    -> Vec<Candidate> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let corpus = read_corpus(fd, db, target, prefix, mut plan)?
     score_query(corpus, mut plan, 0, db.seed)
 }

@@ -151,9 +151,14 @@ priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, 
     let n = ids.len()
     if n == 0 { fail err("ERR_INVALID_ARG") }
     let total_a = measure_suite(fd, db, rev, o.prefix, mut plan, queries)?
-    std.mem.swap(mut db.view, mut right.view)
-    let total_b = measure_suite(fd, db, right.rev, o.prefix, mut plan, queries)?
-    std.mem.swap(mut db.view, mut right.view)
+    let total_b = if rev == right.rev && same_link(db.view.point, right.view.point) {
+        total_a.clone()
+    } else {
+        std.mem.swap(mut db.view, mut right.view)
+        let metrics = measure_suite(fd, db, right.rev, o.prefix, mut plan, queries)?
+        std.mem.swap(mut db.view, mut right.view)
+        metrics
+    }
     for i in 0..n {
         let q = queries[i]
         let a = total_a[i]

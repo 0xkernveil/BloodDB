@@ -77,6 +77,20 @@ class Analysis(StoreCase):
             self.fail_with("ERR_INVALID_ARG", *args, "--max-steps", n)
             self.fail_with("ERR_INVALID_ARG", *args[:-1], n)
 
+    def test_bisect_reuses_only_unchanged_rows_and_preserves_shared_revision_steps(self):
+        self.atomic(*(dict(op="put", id=f"p/{i:03}", text="fixed") for i in range(600)))
+        self.raw("put", "p/002", "target", "--type", "text")
+        self.raw("index", "create", "--field", "n")
+        self.raw("put", "p/002", "other", "--type", "text")
+        self.raw("put", "p/002", "target", "--type", "text")
+        self.raw("delete", "p/002")
+        report = self.result("bisect", "--text", "target", "--prefix", "p/", "--expect", "p/002", "--top", "1")
+        self.assertEqual(report["steps"], 6)
+        self.assertEqual([(t["from_commit"], t["to_commit"]) for t in report["transitions"]],
+                         [(1, 2), (3, 4), (4, 5), (5, 6)])
+        self.assertEqual(report["culprit_rev"], 604)
+        self.assertEqual(report["culprit_changes"]["documents"]["deleted"], ["p/002"])
+
     def test_bisect_identifies_merge_before_same_revision_index(self):
         self.raw("put", "a", "hit", "--type", "text")
         self.raw("branch", "create", "test")

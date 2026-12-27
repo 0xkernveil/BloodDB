@@ -108,9 +108,16 @@ priv fn analysis_command(fd: std.os.Fd, mut db: Database, a: [str])
         evaluate(fd, mut db, o, left.rev, mut right, views)?
         return
     }
-    let before = ranked_search(fd, db, left.rev, o.prefix, o.text, vec)?
+    let plan = rank_plan(db.seed)
+    if !vec.is_empty() && !db.memory { fail err("ERR_MEMORY_DISABLED") }
+    plan_query(mut plan, o.text, vec)?
+    let before = run_plan(fd, db, left.rev, o.prefix, mut plan)?
+    if left.rev == right.rev && same_link(db.view.point, right.view.point) {
+        search_difference(before, before, views, o.k, !vec.is_empty(), db.seed)?
+        return
+    }
     std.mem.swap(mut db.view, mut right.view)
-    let after = ranked_search(fd, db, right.rev, o.prefix, o.text, vec)?
+    let after = run_plan(fd, db, right.rev, o.prefix, mut plan)?
     search_difference(before, after, views, o.k, !vec.is_empty(), db.seed)?
 }
 

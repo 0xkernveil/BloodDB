@@ -16,6 +16,8 @@ priv struct RankPlan {
     terms: Terms
     queries: Vec<RankQuery> = []
     hybrids: Vec<VectorQuery> = []
+    remember: bool = false
+    previous: Vec<PreviousDoc> = []
 }
 
 priv fn rank_plan(seed: std.crypto.SipKey) -> RankPlan {
@@ -52,6 +54,19 @@ priv struct Corpus {
     docs: Vec<MatchDoc> = []
     vector_ids: Vec<str> = []
     scores: Vec<Vec<VectorScore>> = []
+}
+
+// Only bisect visits full, increasing first-parent views under one lock.
+// Retain at most 8192 verified rows with up to 16 term counts each. A new
+// row offset, tag or key forces normal checksum and token validation.
+priv struct PreviousDoc { link: Link, doc: MatchDoc }
+
+priv fn reuse_doc(mut c: Corpus, doc: MatchDoc) {
+    c.n += 1
+    c.total += doc.length
+    if doc.matches.is_empty() { return }
+    for f in doc.matches { c.df[f.term] += 1 }
+    c.docs.push(doc.clone())
 }
 
 priv fn collect_doc(mut c: Corpus, mut terms: Terms, key: str, kind: u8, raw: [u8]) fails { Error } {
@@ -113,12 +128,32 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
     }
     let w = window()
     let order = physical_order(entries)
+    let prior: Vec<PreviousDoc> = []
+    std.mem.swap(mut prior, mut plan.previous)
+    let cursor: u64 = 0
     for loc in order {
         let e = entries[loc.rank]
+        if plan.remember {
+            while cursor < prior.len() && prior[cursor].link.at < e.link.at { cursor += 1 }
+            if cursor < prior.len() && same_link(prior[cursor].link, e.link) && prior[cursor].doc.id == e.key {
+                reuse_doc(mut c, prior[cursor].doc)
+                if plan.previous.len() < 8192 { plan.previous.push(prior[cursor].clone()) }
+                continue
+            }
+        }
         let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, target, true)? else { continue }
         if hybrid && std.text.starts_with(e.key, VECTOR_PREFIX) { collect_vector(mut c, plan, row, w)? }
         else if row.h.kind == 1 || row.h.kind == 3 {
+            let before = c.docs.len()
             collect_doc(mut c, mut plan.terms, e.key, row.h.kind, payload(w, row))?
+            if plan.remember && plan.previous.len() < 8192 {
+                if c.docs.len() == before {
+                    let doc = MatchDoc { id: e.key.clone(), length: plan.terms.length, matches: [] }
+                    plan.previous.push(PreviousDoc { link: e.link, doc: move doc })
+                } else if c.docs[before].matches.len() <= 16 {
+                    plan.previous.push(PreviousDoc { link: e.link, doc: c.docs[before].clone() })
+                }
+            }
         }
     }
     for scores in mut c.scores { order_channel(mut scores, c.vector_ids) }
