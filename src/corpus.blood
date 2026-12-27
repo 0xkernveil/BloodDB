@@ -14,6 +14,7 @@ priv struct VectorQuery {
 
 priv struct RankPlan {
     terms: Terms
+    filters: Vec<Predicate> = []
     queries: Vec<RankQuery> = []
     hybrids: Vec<VectorQuery> = []
     remember: bool = false
@@ -111,6 +112,8 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
     let hybrid = !plan.hybrids.is_empty()
     if hybrid && !db.memory { fail err("ERR_MEMORY_DISABLED") }
     let c = Corpus { df: plan.terms.counts.clone() }
+    let filtered = !plan.filters.is_empty()
+    let eligible: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
     for _ in plan.hybrids { c.scores.push([]) }
     let entries = entries_cached(fd, db.view, prefix, mut pc)?
     if db.memory {
@@ -136,6 +139,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
         if plan.remember {
             while cursor < prior.len() && prior[cursor].link.at < e.link.at { cursor += 1 }
             if cursor < prior.len() && same_link(prior[cursor].link, e.link) && prior[cursor].doc.id == e.key {
+                if filtered && hybrid { eligible.insert(e.key.clone(), true) }
                 reuse_doc(mut c, prior[cursor].doc)
                 if plan.previous.len() < 8192 { plan.previous.push(prior[cursor].clone()) }
                 continue
@@ -144,6 +148,10 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
         let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, target, true)? else { continue }
         if hybrid && std.text.starts_with(e.key, VECTOR_PREFIX) { collect_vector(mut c, plan, row, w)? }
         else if row.h.kind == 1 || row.h.kind == 3 {
+            if filtered {
+                if row.h.kind != 1 || !matches_json(payload(w, row), plan.filters)? { continue }
+                if hybrid { eligible.insert(e.key.clone(), true) }
+            }
             let before = c.docs.len()
             collect_doc(mut c, mut plan.terms, e.key, row.h.kind, payload(w, row))?
             if plan.remember && plan.previous.len() < 8192 {
@@ -156,8 +164,17 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             }
         }
     }
-    for scores in mut c.scores { order_channel(mut scores, c.vector_ids) }
+    // A vector can physically precede its document. Intersect before any
+    // ranking, including before RRF assigns a rank to either channel.
+    for scores in mut c.scores {
+        if filtered { keep_eligible(mut scores, c.vector_ids, eligible) }
+        order_channel(mut scores, c.vector_ids)
+    }
     c
+}
+
+priv fn keep_eligible(mut scores: Vec<VectorScore>, ids: [str], eligible: std.SecureMap<str, bool>) {
+    scores.retain(|v: VectorScore| -> bool { eligible.contains_str(ids[v.id]) })
 }
 
 priv fn order_channel(mut scores: Vec<VectorScore>, ids: [str]) {

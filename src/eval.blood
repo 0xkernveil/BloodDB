@@ -131,6 +131,7 @@ priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, 
     let ids: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
     let queries: Vec<EvalQuery> = []
     let plan = rank_plan(db.seed)
+    plan.filters = o.filters.clone()
     let rows = ""
     let start: u64 = 0
     for i in 0..raw.len + 1 {

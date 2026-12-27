@@ -57,6 +57,7 @@ priv fn memory_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let starts: Option<str> = .None
     let relation = ""
     let limit: Option<u64> = .None
+    let filters: Vec<Predicate> = []
     while i < a.len {
         if get && a[i] == "--raw" && !raw { raw = true; i += 1; continue }
         if edges && a[i] == "--incoming" && !incoming { incoming = true; i += 1; continue }
@@ -65,6 +66,11 @@ priv fn memory_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
         match a[i] {
             "--snapshot" | "--branch" | "--commit" if !selected => {
                 select_read_view(fd, mut db, a[i], arg)?
+                selected = true
+            }
+            "--where" if search => add_predicate(mut filters, arg)?
+            "--rev" | "--at" if search && !selected => {
+                rev = .Some(search_revision(db, arg)?)
                 selected = true
             }
             "--rev" if get && rev.is_none() => rev = .Some(parse_rev(arg)?)
@@ -79,13 +85,14 @@ priv fn memory_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     if get { vector_get(fd, db, a[3], rev, raw, mut pc)?; return }
     let n = limit ?? 10
     let prefix = starts ?? ""
+    let target = rev ?? db.current.latest
     if by_id {
         let w = window()
-        let row = resolve2(fd, db, mut pc, mut w, vector_key(a[4])?, .None)?
+        let row = resolve2(fd, db, mut pc, mut w, vector_key(a[4])?, rev)?
         stored_vector(row, w)?
-        nearest(fd, db, payload(w, row), n, prefix, mut pc)?
+        nearest(fd, db, payload(w, row), n, prefix, target, filters, mut pc)?
     } else {
         let query = read_embedding(a[3])?
-        nearest(fd, db, query, n, prefix, mut pc)?
+        nearest(fd, db, query, n, prefix, target, filters, mut pc)?
     }
 }

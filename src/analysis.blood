@@ -6,6 +6,7 @@ priv struct AnalysisOptions {
     text: str = ""
     vector: str = ""
     prefix: str = ""
+    filters: Vec<Predicate> = []
     expect: str = ""
     branch: str = ""
     k: u64 = 10
@@ -30,6 +31,11 @@ priv fn analysis_options(a: [str]) -> AnalysisOptions fails { Error } {
     let i: u64 = 2
     while i < a.len {
         let flag = a[i]
+        if flag == "--where" && i + 1 < a.len {
+            add_predicate(mut o.filters, a[i + 1])?
+            i += 2
+            continue
+        }
         if seen.contains(flag) { fail err("ERR_INVALID_ARG") }
         seen.insert(flag.clone(), true)
         i += 1
@@ -109,6 +115,7 @@ priv fn analysis_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: Page
         return
     }
     let plan = rank_plan(db.seed)
+    plan.filters = o.filters.clone()
     if !vec.is_empty() && !db.memory { fail err("ERR_MEMORY_DISABLED") }
     plan_query(mut plan, o.text, vec)?
     let before = run_plan(fd, db, left.rev, o.prefix, mut plan, mut pc)?

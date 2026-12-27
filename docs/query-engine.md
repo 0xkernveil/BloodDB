@@ -1,6 +1,6 @@
 # BloodDB queries
 
-## v0.7.0 on format 2
+## v0.8.0-dev on format 2
 
 - `get DB ID` resolves the current key through a bounded overlay and the primary tree. `--rev N` and `history DB ID` additionally follow decreasing offsets in the selected history.
 - [`get-many`](branches.md#reading-keys-across-branches) resolves an ordered set of keys at multiple branch heads under the same lock. Explicit names use catalog point lookups. A prefix uses a bounded catalog scan merged with the active and latest branch-specific heads. The engine loads one view at a time and shares page and record buffers across lookups.
@@ -25,6 +25,27 @@ Select at most one of `--branch B`, `--snapshot S`, `--commit N` or `--at R`. Th
 5. Sort descending by score, breaking every tie by ascending UTF-8 ID. Compare RRF sums as exact fractions, including single-channel hits. For example, ranks (12, 28) and (6, 39) both yield 5/198, so the smaller ID wins even at the cutoff. Only the returned RRF score uses floating point. Apply `--limit` last (1–1,024, default 10). Each entry in `hits` contains `id`, `score` (BM25 alone or fused RRF), `text_score`, `vector_score`, `text_rank` and `vector_rank`. A missing channel has null score and rank.
 
 [Search](../src/search.blood) scans matching rows on demand, retaining key offsets, matching term counts and candidate ranks in memory. A small limit bounds output only. No tokenizer data, new required features or indexes are written. Use the existing vector-only command when a bounded top-K heap is preferable.
+
+## Filtering by metadata
+
+Any number from 1 to 16 of the following `--where` predicates can be combined with `--prefix` on `search`, `vector search`, `search-diff`, `bisect` and `eval`. Every predicate must match the **same live JSON document** in the selected view. No index or format change is required.
+
+```sh
+blooddb search notes.bdb --text install --where 'meta.priority>=3' --where 'tags~="guide"'
+blooddb vector notes.bdb search '[1,0]' --prefix docs/ --where 'team=red' --where 'owner?'
+blooddb eval notes.bdb --compare snapshot:base branch:draft --suite cases.jsonl --where 'published=true'
+```
+
+| Expression | Match |
+|---|---|
+| `a.b?` | The property exists, including JSON null, an object or an array |
+| `a.b=value`, `a.b!=value` | A present scalar equals or differs from the typed value. Different scalar types are unequal |
+| `a.b<value`, `<=`, `>`, `>=` | Two numbers in decimal order or two strings in UTF-8 byte order |
+| `tags~=value` | An array contains the typed scalar as a direct element |
+
+Paths are case-sensitive object keys separated by dots. Each component starts with an ASCII letter, underscore or non-ASCII character. Following characters may also include ASCII digits and hyphens. Literal dots inside a key and array indexing are unsupported. Each predicate is limited to 4,096 UTF-8 bytes and 16 path components. Use a JSON scalar for a value. A bare identifier following the same character rules is string shorthand, except for `true`, `false` and `null`. Quote strings such as `"true"`, `"123"`, `"NaN"` and `"two words"` explicitly. Escapes in strings and keys are decoded. JSON numbers must pass document validation. Predicates compare the original decimal digits, so `1e0` equals `1.0` and `9007199254740993` differs from `9007199254740992`. The independent `find --eq` index keeps its existing spelling-based semantics.
+
+Missing paths fail every predicate, including `!=`. A filter excludes text and byte rows, deleted documents, orphan embeddings and reserved memory rows. BM25 statistics and both ranks are computed **after** filtering. For vector-only search, `scanned` counts eligible vectors of matching dimension and `skipped_dimensions` counts eligible vectors of other dimensions. A query vector supplied by `--id` is read at the requested view even when that ID is outside the result filter. Select at most one of `--branch`, `--snapshot`, `--commit` or `--rev` (`--at`). Unfiltered searches retain their v0.7.0 semantics. Eval applies the same filters to every query and keeps the supplied relevance denominators.
 
 ## Retrieval regression
 

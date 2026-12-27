@@ -188,12 +188,11 @@ priv fn rank_fields(name: str, rank: u64, score: f64) -> str {
     "\"${name}_rank\":$rank,\"${name}_score\":$score"
 }
 
-priv fn ranked_search(fd: std.os.Fd, db: Database, target: u64, prefix: str, query: str, embedding: [u8], mut pc: PageCache)
-    -> Vec<Candidate> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    if embedding.len != 0 && !db.memory { fail err("ERR_MEMORY_DISABLED") }
-    let plan = rank_plan(db.seed)
-    plan_query(mut plan, query, embedding)?
-    run_plan(fd, db, target, prefix, mut plan, mut pc)?
+priv fn search_revision(db: Database, arg: str) -> u64 fails { Error } {
+    let target = parse_rev(arg)?
+    if target < db.floor { fail err("ERR_HISTORY_PRUNED") }
+    if target > db.current.latest { fail err("ERR_REV_OUT_OF_RANGE") }
+    target
 }
 
 priv fn run_plan(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut plan: RankPlan, mut pc: PageCache)
@@ -208,6 +207,7 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let vector: Option<str> = .None
     let starts: Option<str> = .None
     let limit: Option<u64> = .None
+    let filters: Vec<Predicate> = []
     let selected = false
     let target = db.current.latest
     let i: u64 = 2
@@ -219,10 +219,9 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
             "--vector" if vector.is_none() => vector = .Some(arg.clone())
             "--prefix" if starts.is_none() => starts = .Some(arg.clone())
             "--limit" if limit.is_none() => limit = .Some(parse_rev(arg)?)
-            "--at" if !selected => {
-                target = parse_rev(arg)?
-                if target < db.floor { fail err("ERR_HISTORY_PRUNED") }
-                if target > db.current.latest { fail err("ERR_REV_OUT_OF_RANGE") }
+            "--where" => add_predicate(mut filters, arg)?
+            "--at" | "--rev" if !selected => {
+                target = search_revision(db, arg)?
                 selected = true
             }
             "--snapshot" | "--branch" | "--commit" if !selected => {
@@ -242,7 +241,10 @@ priv fn search_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
         if !db.memory { fail err("ERR_MEMORY_DISABLED") }
         embedding = read_embedding(input)?
     }
-    let hits = ranked_search(fd, db, target, prefix, query, embedding, mut pc)?
+    let plan = rank_plan(db.seed)
+    plan.filters = move filters
+    plan_query(mut plan, query, embedding)?
+    let hits = run_plan(fd, db, target, prefix, mut plan, mut pc)?
     let result = "{\"commit\":${db.view.state.gen},\"hits\":["
     for j in 0..std.num.min(n, hits.len()) {
         let h = hits[j]

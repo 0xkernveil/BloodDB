@@ -48,6 +48,7 @@ priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vecto
     if chain.is_empty() { fail err("ERR_INVALID_ARG") }
     if !db.memory && vector.len != 0 { fail err("ERR_MEMORY_DISABLED") }
     let plan = rank_plan(db.seed)
+    plan.filters = o.filters.clone()
     plan_query(mut plan, o.text, vector)?
     plan.remember = chain.len() > 1
     let previous: u64 = 0

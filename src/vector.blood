@@ -44,10 +44,29 @@ priv fn stored_score(row: Row, w: Window, query: [u8], bb: f64) -> Option<f64> f
     .Some(score)
 }
 
-priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str, mut pc: PageCache)
+// A filtered vector search needs a live matching JSON document for each
+// logical ID. Scan that range once and keep the bounded top-K vector heap.
+priv fn matching_ids(fd: std.os.Fd, db: Database, target: u64, prefix: str, filters: [Predicate], mut pc: PageCache)
+    -> std.SecureMap<str, bool> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let ids: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
+    if filters.len == 0 { return ids }
+    let entries = entries_cached(fd, db.view, prefix, mut pc)?
+    let w = window()
+    for loc in physical_order(entries) {
+        let e = entries[loc.rank]
+        if std.text.starts_with(e.key, VECTOR_PREFIX) || std.text.starts_with(e.key, EDGE_PREFIX) { continue }
+        let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, target, true)? else { continue }
+        if row.h.kind == 1 && matches_json(payload(w, row), filters)? { ids.insert(e.key.clone(), true) }
+    }
+    ids
+}
+
+priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: str, target: u64,
+    filters: [Predicate], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     check_vector(query)?
     if limit == 0 || limit > MAX_HITS { fail err("ERR_LIMIT_EXCEEDED") }
+    let eligible = matching_ids(fd, db, target, prefix, filters, mut pc)?
     let bb = query_energy(query)
     let view = db.view
     let entries = entries_cached(fd, view, "$VECTOR_PREFIX$prefix", mut pc)?
@@ -60,8 +79,11 @@ priv fn nearest(fd: std.os.Fd, db: Database, query: [u8], limit: u64, prefix: st
     let skipped: u64 = 0
     for where in order {
         let e = entries[where.rank]
-        let row = read_link(fd, mut w, e.link, view.point.at, e.key, view.state.latest, true)?
-        if row.h.deleted { continue }
+        let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, target, true)? else { continue }
+        if filters.len != 0 && !eligible.contains_str(std.text.strip_prefix(e.key, VECTOR_PREFIX) ?? "") {
+            stored_vector(row, w)?
+            continue
+        }
         let .Some(score) = stored_score(row, w, query, bb)? else { skipped += 1; continue }
         scanned += 1
         let hit = Hit { score, rank: where.rank, rev: row.h.rev }
