@@ -13,7 +13,8 @@ try {
   page.on("request", r => { if (!["file:", "blob:", "data:"].includes(new URL(r.url()).protocol)) error.push(r.url()); });
   page.setDefaultTimeout(5000);
   await page.goto(pathToFileURL(resolve("build/playground.html")).href);
-  await page.waitForFunction(() => document.getElementById("state").innerText !== "Starting…");
+  const ready = page.locator("#state").filter({hasText: /^In memory$/});
+  await ready.waitFor();
   await page.click("#workbench-tab");
   const content = async s => (await page.locator(s).innerText()).trim();
   assert.equal(await content("#state"), "In memory", error.join(","));
@@ -120,6 +121,71 @@ try {
   await page.click("#ok");
   await page.waitForFunction(() => document.getElementById("context").innerText.startsWith("ERR_"));
   assert.equal(await page.inputValue("#content"), "150");
+
+  // Reload the offline page so each viewport starts with a fresh WASM volume.
+  for (const [width, height] of [[1536, 1024], [390, 844], [320, 640]]) {
+    await page.setViewportSize({width, height});
+    await page.reload();
+    await ready.waitFor();
+    await page.locator("#scenario").selectOption("rag");
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", {name: "Load demo", exact: true}).click();
+    await dialog.waitFor({state: "hidden"});
+    const selectedKey = page.locator("#key").filter({hasText: /^deployment-guide$/});
+    await selectedKey.waitFor();
+
+    const checkLayout = async id => {
+      await page.locator("#" + id).waitFor();
+      assert.equal(await page.locator("#" + id + "-tab").getAttribute("aria-pressed"), "true");
+      const [w, h, scroll] = await page.evaluate(() => [innerWidth, innerHeight, document.documentElement.scrollWidth]);
+      assert.deepEqual([w, h], [width, height]);
+      assert.ok(scroll <= w, `${id} at ${width}×${height} overflowed to ${scroll}px`);
+    };
+
+    await page.locator("#review-tab").click();
+    await page.locator("#protect").fill("deployment");
+    await page.locator("#compare").click();
+    await page.locator("#summary").getByText("BLOCKED", {exact: true}).waitFor();
+    const changes = page.locator("#changes");
+    const locked = changes.getByRole("checkbox", {name: /deployment-guide/});
+    assert.ok(await locked.isDisabled());
+    assert.equal(await locked.isChecked(), false);
+    const notes = changes.getByRole("checkbox", {name: /release-notes/});
+    const merge = page.locator("#merge");
+    await notes.uncheck();
+    assert.ok(await merge.isDisabled());
+    await notes.check();
+    await page.locator("#preview").filter({hasText: /^1 write .* 0 conflicts$/}).waitFor();
+    assert.ok(await merge.isEnabled());
+    await checkLayout("review");
+
+    await page.locator("#search-tab").click();
+    assert.equal(await page.inputValue("#terms"), "deployment");
+    assert.equal(await page.inputValue("#to"), "branch:agent-rag");
+    await page.locator("#shift").click();
+    const lost = page.locator("#ranks").getByRole("row", {name: /deployment-guide/});
+    await lost.waitFor();
+    const cells = await lost.getByRole("cell").allInnerTexts();
+    assert.deepEqual(cells.slice(0, 3), ["deployment-guide", "#1 → —", "EXITED"]);
+    await checkLayout("search");
+
+    await page.locator("#graph-tab").click();
+    await page.locator("#drawing svg").waitFor();
+    assert.equal(await page.locator("#drawing circle").count(), 4);
+    await page.locator("#inspector").getByText("requires → staging").waitFor();
+    await checkLayout("graph");
+
+    await page.locator("#guide-tab").click();
+    await page.locator('[data-demo="rag"]').click();
+    await page.locator("#demo-view").getByRole("row", {name: /deployment-guide.*EXITED/}).waitFor();
+    await checkLayout("guide");
+
+    await page.locator("#workbench-tab").click();
+    await selectedKey.waitFor();
+    assert.match(await content("#position"), /main · rev 8/);
+    await checkLayout("workbench");
+    console.log(`PASS Studio ${width}×${height}, five tabs, RAG search diff and guarded preview`);
+  }
   assert.deepEqual(error, []);
   console.log("PASS offline Chrome, desktop and mobile, write, snapshot, fork, history, diff, file round trip");
 } finally {
