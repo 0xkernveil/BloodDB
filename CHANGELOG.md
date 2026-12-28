@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.0] - 2026-12-28
+
+- Added opt-in [merge gates](docs/branches.md#merge-gates) for cross-field post-merge assertions (`--assert`, e.g. `booking/:arrival<@departure`), graph ontology constraints (`--unique-relation`, `--disjoint-relations`, `--no-dangling-edges`), entity-level `--atomic-prefix` guards, and deterministic `semantic_overlaps` warnings (`--overlap-threshold`) with shared graph neighbors. Includes a **Merge Gates (Write-Skew & Ontology)** demo in BloodDB Studio.
+- Added [metadata predicates](docs/query-engine.md#filtering-by-metadata) (`--where`) across search, vector search, context, and retrieval regression tools, plus [`--explain`](docs/query-engine.md#explaining-a-ranking) for per-term BM25, cosine, and RRF breakdowns.
+- Added [`context`](docs/memory.md#graph-context-in-one-call) (`blooddb_context`) for single-call bounded versioned Graph-RAG expansion under one read lock, and [`blame`](docs/branches.md#field-provenance) (`blooddb_blame`) for first-parent JSON field provenance. Both work across CLI, C ABI, native sessions, Python, Node/TS, WASM, Studio, and MCP.
+- Major performance optimizations with SHA-256 output parity: single-pass batched `eval` (up to 46.6× faster on mixed suites, 26.5× on distinct hybrid suites), bounded immutable CoW page reuse in native sessions (7.4× on repeated snapshot reads), faster `review` (17.6×), `bisect` (12.9×), `verify` (9.2×), `merge --dry-run` (9.1×), single-call `context` (7.0×), and SIMD vector scoring with precomputed query norms. Fixed stale Format 1 session index reuse after in-place restores and hardened MCP session eviction without retrying uncertain writes.
+- Pinned verified **Blood `0.0.25`** across macOS arm64, Linux x86-64, and Linux arm64 with extra bootstrap download retries. Format 2 feature masks and C ABI signatures remain unchanged and bidirectionally compatible with `v0.7.0`. See [validation record](docs/validation.md) and [Apple M4 measurements](benchmarks/results/v080-dev.md).
+- Merged community testing and benchmark contributions from [@willbohn](https://github.com/willbohn): offline Chrome responsive layout checks for Studio ([PR #13](https://github.com/0xkernveil/BloodDB/pull/13)), sandboxed Codex CLI MCP verification ([PR #14](https://github.com/0xkernveil/BloodDB/pull/14)), branch-history space benchmark ([PR #15](https://github.com/0xkernveil/BloodDB/pull/15)), and cross-version format 2 file-exchange checker ([PR #16](https://github.com/0xkernveil/BloodDB/pull/16)).
+
 ## [0.7.0] - 2026-12-27
 
 - Added [retrieval regression tools](docs/query-engine.md#retrieval-regression) (`search-diff`, `bisect`, `eval`). Compare ranked hits across branches, snapshots, or revisions, trace first-parent history with exact culprit commit generations, and evaluate JSONL suites with Recall@K, MRR@K, and NDCG@K plus an optional `--fail-on-regression` gate (exit 1).

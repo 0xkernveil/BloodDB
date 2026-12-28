@@ -5,6 +5,7 @@ import ctypes as c
 import json
 import sys
 import threading
+from collections.abc import Mapping, Set
 from pathlib import Path
 
 
@@ -116,6 +117,15 @@ class Database:
         except ResponseTooLarge as exc:
             return self.execute("get", key, "--raw", *options, capacity=exc.size)
 
+    def blame(self, key, *, branch=None, snapshot=None, commit=None, rev=None, capacity=2097152):
+        """Return first-parent provenance of the current top-level JSON fields."""
+        if not isinstance(key, str):
+            raise TypeError("Expected a string key")
+        opts = self._retrieval(branch, snapshot, None, None, commit, None, False)
+        if rev is not None:
+            opts.extend(["--rev", rev])
+        return self.result("blame", key, *opts, capacity=capacity)
+
     def get_many(self, keys, *, branches=None, branches_prefix=None, limit=None, capacity=65536):
         """Read ordered keys at multiple branch heads in one call, without retries."""
         def listed(items, width):
@@ -156,19 +166,48 @@ class Database:
     def _embedding(values):
         if isinstance(values, bytes):
             return "--f32le", values
+        if isinstance(values, (str, Mapping, Set)):
+            raise TypeError("Expected ordered vector components or packed bytes")
         return "--stdin", json.dumps(list(values), allow_nan=False).encode()
 
     def put_vector(self, key, values, *options):
         mode, data = self._embedding(values)
         return self.result("vector", "put", key, mode, *options, data=data)
 
-    def search(self, query=None, *options, text=None, vector=None, limit=10, prefix="",
-               branch=None, snapshot=None, at=None, commit=None, capacity=65536):
-        """Use text= for BM25, optionally with vector=. Positional queries keep vector search."""
+    @staticmethod
+    def _where(where):
+        if where is None:
+            return []
+        values = [where] if isinstance(where, str) else where
+        if not isinstance(values, (tuple, list)) or not 1 <= len(values) <= 16:
+            raise ValueError("where requires 1 to 16 predicates")
+        if not all(isinstance(v, str) and v and "\x00" not in v and len(v.encode()) <= 4096 for v in values):
+            raise ValueError("Expected nonempty predicates of at most 4096 UTF-8 bytes")
+        return [arg for value in values for arg in ("--where", value)]
+
+    @classmethod
+    def _retrieval(cls, branch, snapshot, at, rev, commit, where, explain):
+        if type(explain) is not bool:
+            raise TypeError("explain must be a boolean")
+        if any(name is not None and not isinstance(name, str) for name in (branch, snapshot)):
+            raise TypeError("Expected string branch and snapshot names")
+        args = []
         for flag, name in (("--branch", branch), ("--snapshot", snapshot),
-                           ("--at", at), ("--commit", commit)):
+                           ("--at", at), ("--rev", rev), ("--commit", commit)):
             if name is not None:
-                options += (flag, name)
+                if args:
+                    raise ValueError("Select one read view")
+                args.extend([flag, name])
+        if explain:
+            args.append("--explain")
+        return args + cls._where(where)
+
+    def search(self, query=None, *options, text=None, vector=None, limit=10, prefix="", where=None,
+               branch=None, snapshot=None, at=None, rev=None, commit=None, explain=False, capacity=65536):
+        """Use text= for BM25, optionally with vector=. Positional queries keep vector search."""
+        if not isinstance(prefix, str):
+            raise TypeError("Expected a string prefix")
+        options += tuple(self._retrieval(branch, snapshot, at, rev, commit, where, explain))
         if text is not None:
             if query is not None or not isinstance(text, str):
                 raise TypeError("Pass text as a string without a positional query")
@@ -178,7 +217,7 @@ class Database:
                 mode, data = self._embedding(vector)
                 args.extend(["--vector", mode])
             return self.result("search", *args, *options, data=data, capacity=capacity)
-        if query is None or vector is not None or at is not None:
+        if query is None or vector is not None:
             raise TypeError("Pass a vector query or use text= for lexical or hybrid search")
         if isinstance(query, str):
             selection, data = ("--id", query), b""
@@ -188,32 +227,71 @@ class Database:
         return self.result("vector", "search", *selection, "--limit", limit, "--prefix", prefix,
                            *options, data=data, capacity=capacity)
 
-    def _ranking(self, op, args, text, vector, prefix, capacity):
+    def context(self, *, text=None, vector=None, vector_id=None, limit=10, prefix="", where=None,
+                branch=None, snapshot=None, at=None, rev=None, commit=None, explain=False,
+                hops=1, direction="out", relation=None, max_nodes=64, max_edges=128, capacity=2097152):
+        """Rank seeds and expand a bounded graph at one locked view. Filters apply to all nodes."""
+        if text is None and vector is None and vector_id is None:
+            raise ValueError("Supply text, vector or vector_id")
+        if vector is not None and vector_id is not None:
+            raise ValueError("Choose vector or vector_id")
+        if not isinstance(prefix, str):
+            raise TypeError("Expected a string prefix")
+        for value in (text, vector_id, relation):
+            if value is not None and not isinstance(value, str):
+                raise TypeError("Expected string text, vector_id and relation")
+        if direction not in ("out", "in", "both"):
+            raise ValueError("Unknown direction")
+        for n, bound in ((limit, 1024), (hops, 8), (max_nodes, 1024), (max_edges, 4096)):
+            if type(n) is not int or not 1 <= n <= bound:
+                raise ValueError(f"Expected an integer between 1 and {bound}")
+        args = self._retrieval(branch, snapshot, at, rev, commit, where, explain)
+        args.extend(["--limit", limit, "--prefix", prefix, "--hops", hops, "--direction", direction,
+                     "--max-nodes", max_nodes, "--max-edges", max_edges])
+        for flag, value in (("--text", text), ("--id", vector_id), ("--relation", relation)):
+            if value is not None:
+                args.extend([flag, value])
+        data = b""
+        if vector is not None:
+            mode, data = self._embedding(vector)
+            args.extend(["--vector", mode])
+        return self.result("context", *args, data=data, capacity=capacity)
+
+    def _ranking(self, op, args, text, vector, prefix, where, capacity):
         if not isinstance(text, str) or not isinstance(prefix, str):
             raise TypeError("Expected text and prefix strings")
-        args.extend(["--text", text, "--prefix", prefix])
+        args.extend(["--text", text, "--prefix", prefix, *self._where(where)])
         data = b""
         if vector is not None:
             mode, data = self._embedding(vector)
             args.extend(["--vector", mode])
         return self.result(op, *args, data=data, capacity=capacity)
 
-    def search_diff(self, from_view, to_view, *, text, vector=None, limit=10, prefix="", capacity=2097152):
+    def search_diff(self, from_view, to_view, *, text, vector=None, limit=10, prefix="", where=None,
+                    capacity=2097152):
+        if not isinstance(from_view, str) or not isinstance(to_view, str):
+            raise TypeError("Expected string view selectors")
         args = ["--from", from_view, "--to", to_view, "--limit", limit]
-        return self._ranking("search-diff", args, text, vector, prefix, capacity)
+        return self._ranking("search-diff", args, text, vector, prefix, where, capacity)
 
     def bisect(self, *, text, expect, top, vector=None, branch=None, from_rev=None, to_rev=None,
-               prefix="", max_steps=256, capacity=2097152):
+               prefix="", where=None, max_steps=256, capacity=2097152):
+        if not isinstance(expect, str) or (branch is not None and not isinstance(branch, str)):
+            raise TypeError("Expected a string ID and branch name")
         args = ["--expect", expect, "--top", top, "--max-steps", max_steps]
         for key, value in (("--from", from_rev), ("--to", to_rev), ("--branch", branch)):
             if value is not None:
                 args.extend([key, value])
-        return self._ranking("bisect", args, text, vector, prefix, capacity)
+        return self._ranking("bisect", args, text, vector, prefix, where, capacity)
 
-    def eval(self, queries, *, compare, k=10, prefix="", fail_on_regression=False, capacity=2097152):
+    def eval(self, queries, *, compare, k=10, prefix="", where=None, fail_on_regression=False, capacity=2097152):
         if not isinstance(compare, (list, tuple)) or len(compare) != 2:
             raise ValueError("Expected two view selectors")
-        args = ["--suite-stdin", "--compare", *compare, "--k", k, "--prefix", prefix]
+        if not isinstance(prefix, str) or not all(isinstance(view, str) for view in compare):
+            raise TypeError("Expected string view selectors and prefix")
+        if type(fail_on_regression) is not bool:
+            raise TypeError("fail_on_regression must be a boolean")
+        args = ["--suite-stdin", "--compare", *compare, "--k", k, "--prefix", prefix, *self._where(where)]
         if fail_on_regression:
             args.append("--fail-on-regression")
         data = "\n".join(json.dumps(q, allow_nan=False, ensure_ascii=False) for q in queries).encode()
@@ -229,19 +307,52 @@ class Database:
             return [f"{flag}={value}" for value in values]
         return [arg for value in values for arg in (flag, value)]
 
-    def review(self, source, *, into=None, protect=None, capacity=2097152):
-        args = [] if into is None else ["--into", into]
+    @classmethod
+    def _merge_flags(cls, json_fields, only, exclude, assertions, unique_relations,
+                     disjoint_relations, no_dangling_edges, atomic_prefixes):
+        if only is not None and exclude is not None:
+            raise ValueError("Choose only or exclude")
+        args = cls._repeat("--only", only) + cls._repeat("--exclude", exclude)
+        for flag, enabled in (("--json-fields", json_fields), ("--no-dangling-edges", no_dangling_edges)):
+            if type(enabled) is not bool:
+                raise TypeError(f"{flag} expects a boolean")
+            if enabled:
+                args.append(flag)
+        for flag, values, width in (("--assert", assertions, 4096), ("--unique-relation", unique_relations, 256),
+                                    ("--disjoint-relations", disjoint_relations, 513),
+                                    ("--atomic-prefix", atomic_prefixes, 256)):
+            if values is None:
+                continue
+            if isinstance(values, str):
+                values = [values]
+            if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 16:
+                raise ValueError(f"{flag} requires 1 to 16 strings")
+            for item in values:
+                if not isinstance(item, str) or not item or "\0" in item or len(item.encode()) > width:
+                    raise ValueError(f"Invalid {flag} operand")
+                args.append(f"{flag}={item}")
+        return args
+
+    def review(self, source, *, into=None, protect=None, json_fields=False, only=None, exclude=None,
+               assertions=None, unique_relations=None, disjoint_relations=None, no_dangling_edges=False,
+               atomic_prefixes=None, overlap_threshold=None, capacity=2097152):
+        args = self._merge_flags(json_fields, only, exclude, assertions, unique_relations,
+                                 disjoint_relations, no_dangling_edges, atomic_prefixes)
+        if into is not None:
+            args.extend(["--into", into])
+        if overlap_threshold is not None:
+            if type(overlap_threshold) not in (int, float) or not 0 < overlap_threshold <= 1:
+                raise ValueError("overlap_threshold must be in (0, 1]")
+            args.extend(["--overlap-threshold", str(overlap_threshold)])
         return self.result("review", source, *args, *self._repeat("--protect", protect), capacity=capacity)
 
     def merge(self, source, *, branch=None, preview=False, json_fields=False, only=None, exclude=None,
-              if_head=None, if_source_head=None, base=None, capacity=2097152):
-        if only is not None and exclude is not None:
-            raise ValueError("Choose only or exclude")
-        args = self._repeat("--only", only) + self._repeat("--exclude", exclude)
+              assertions=None, unique_relations=None, disjoint_relations=None, no_dangling_edges=False,
+              atomic_prefixes=None, if_head=None, if_source_head=None, base=None, capacity=2097152):
+        args = self._merge_flags(json_fields, only, exclude, assertions, unique_relations,
+                                 disjoint_relations, no_dangling_edges, atomic_prefixes)
         if preview:
             args.append("--preview")
-        if json_fields:
-            args.append("--json-fields")
         for key, value in (("--branch", branch), ("--if-head", if_head),
                            ("--if-source-head", if_source_head), ("--base", base)):
             if value is not None:
@@ -262,6 +373,7 @@ class Session(Database):
             raise RuntimeError("This BloodDB library does not export session handles")
         self.handle = 0
         self._lock = threading.Lock()
+        self._output = None
         out = c.create_string_buffer(4096)
         encoded = self.path.encode()
         rc = _invoke(self.lib, lambda: self.lib.blooddb_open(
@@ -280,7 +392,15 @@ class Session(Database):
             if self.lock_timeout_ms:
                 argv_items = ["--lock-timeout-ms", str(self.lock_timeout_ms), *argv_items]
             argv = json.dumps(argv_items, ensure_ascii=False).encode()
-            out = c.create_string_buffer(capacity)
+            if type(capacity) is not int or capacity < 0:
+                raise ValueError("capacity must be a nonnegative integer")
+            # The lock covers both the ABI call and the copy in _decode.
+            # Honor a smaller requested capacity even with a larger buffer.
+            out = self._output
+            if out is None or c.sizeof(out) < capacity:
+                out = c.create_string_buffer(capacity)
+                if capacity <= 2 * 1024 * 1024:
+                    self._output = out
             rc = _invoke(self.lib, lambda: self.lib.blooddb_handle_exec(
                 self.handle, argv, len(argv), data, len(data), out, capacity))
             return _decode(rc, out, capacity)
@@ -288,6 +408,7 @@ class Session(Database):
     def close(self):
         with self._lock:
             handle, self.handle = getattr(self, "handle", 0), 0
+            self._output = None
             if not handle:
                 return
             out = c.create_string_buffer(4096)

@@ -50,9 +50,45 @@ For [multi-branch reads](branches.md#reading-keys-across-branches), pass `["get-
 
 Check `row["found"]` before reading `rev`, `kind` or the value. Supply enough `capacity` up front (default 65,536 bytes). `get_many` raises `ResponseTooLarge` without retrying, so a call always observes one set of heads. Use `db.execute("get-many", "--branches", "main", "--keys", "meta")` for the original NDJSON number spellings.
 
+### Checking a merge
+
+`Database` and `Session` share the [merge gate options](branches.md#merge-gates). Use a string or a list of strings for each repeatable rule.
+
+```python
+rules = dict(json_fields=True, assertions=["booking/:arrival<@departure"],
+             unique_relations="tier", disjoint_relations="approved,rejected",
+             no_dangling_edges=True, atomic_prefixes=["policy/"])
+review = db.review("agent-travel", into="main", overlap_threshold=0.95, **rules)
+plan = db.merge("agent-travel", branch="main", preview=True, **rules)
+# After checking both reports and approving the changes, pass the same rules
+# with if_head=plan["ours"] and if_source_head=plan["theirs"] to db.merge.
+```
+
+C callers use the existing argv ABI, for example `["merge","travel.bdb","agent-travel","--json-fields","--assert","booking/:arrival<@departure","--dry-run"]`. WASM omits the database path. On a blocked apply, status 5 carries `ERR_INVARIANT` and violation details. The native session drops its cached view after a refusal and remains usable.
+
+### Versioned retrieval
+
+The v0.8.0 commands use the same JSON argv and status contract for `blooddb_exec` and `blooddb_handle_exec`. For example, `["context","notes.bdb","--text","setup","--snapshot","base","--where","team=red","--explain","--hops","2"]` performs retrieval and expansion in one call. The handle still requires its bound database path. No new C symbols or disk feature bits are needed.
+
+```python
+with Session("notes.bdb") as db:
+    scope = ["team=red", "meta.priority>=2"]
+    ranked = db.search(text="setup", vector=[1, 0], where=scope, explain=True)
+    context = db.context(text="setup", vector_id="guide", snapshot="base", where=scope,
+                         hops=2, direction="both", relation="ref", max_nodes=24, max_edges=64)
+```
+
+`Database` and `Session` accept a single predicate string or a list or tuple of 1–16 predicates in `search`, `context`, `search_diff`, `bisect` and `eval`. `rev=` and `at=` select a revision ceiling for all search modes and context. Use one view at a time. See [predicates and explanations](query-engine.md#filtering-by-metadata) and [graph budgets](memory.md#graph-context-in-one-call). A call to `context` defaults to a 2 MiB response buffer. Python does not retry it.
+
+In the high-level Python API, pass string IDs, branch names and prefixes. An empty prefix selects every ID. Pass a boolean for `explain` and `fail_on_regression`. Numeric embeddings use an ordered iterable or packed little-endian bytes. Sets and mappings are rejected to prevent accidental component reordering.
+
+Use `db.blame("guide", snapshot="base")` to inspect [field origins](branches.md#field-provenance). The same command works as `["blame","notes.bdb","guide","--snapshot","base"]` on the C ABI.
+
+Each native session caches up to 64 verified 4 KiB CoW pages, keyed by file tag, offset and page tag. Calls recheck file identity, metadata and publication slots under the command lock. A page hit still checks its expected depth and parent bounds. Alongside the active view, a session can keep one other verified read view with at most 512 pending rows. It resolves every name again before comparing the commit link. A write clears the extra view. Changed file metadata or publication slots invalidate the session's cached state. A session can also retain up to 2 MiB of Python response storage under the per-handle lock. Smaller requested capacities still apply. Larger responses use temporary storage. The cache and file checks assume cooperating writers and reliable filesystem metadata.
+
 ## WebAssembly
 
-`make wasm` uses Blood 0.0.23 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. Set `LLVM_PREFIX` and `BLOOD_WASM_LD` for other installations. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).
+`make wasm` uses Blood 0.0.25 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. Set `LLVM_PREFIX` and `BLOOD_WASM_LD` for other installations. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).
 
 ```js
 import {readFile} from "node:fs/promises";
@@ -79,8 +115,12 @@ Open or drop a format 2 `.bdb` file of up to 64 MiB. The engine verifies a copy 
 
 - **Explorer & Timeline** filters keys, shows branch heads and snapshots, and scrubs complete commits by their ending revision. Historical views are read-only. The console accepts `merge agent --preview` and `merge agent --dry-run` while pinned. These compare branch heads. Use [inline filters](branches.md#review-and-selective-merge) for option-like IDs, for example `merge agent --only=--preview --dry-run`. Open History to append an earlier value reachable on the active branch as a new revision, even if the key was later deleted.
 - **Memory Review** compares source and target branches, with optional comma-separated protected prefixes. Inspect the field changes and preview the selected IDs. Document filters also match vectors and incident edges. Studio checks both reviewed heads and requests JSON field resolution on merge. The protection list applies to this review in Studio. It does not impose a database access policy.
-- **Search Lab** runs BM25 or hybrid queries in the To view. Compare `branch:name`, `snapshot:name` or `rev:N` views, including partial batches on the active branch. Bisect uses a separate branch picker and the engine's first-parent window. **Inspect culprit** opens the reported commit generation even if a later commit has the same revision. Eval compares the same two views using an editable [JSONL suite](query-engine.md#retrieval-regression) and reports Recall@K, MRR@K and NDCG@K.
+- **Search Lab** runs BM25, vector (clear the text input) or hybrid retrieval in the To view. Enable **Explain scores** for per-hit term statistics, cosine and reciprocal rank contributions. The prefix and [JSON predicates](query-engine.md#filtering-by-metadata) (one per line) apply to search, graph context, search diff, bisect and eval. Search diff and bisect require a text query. Compare `branch:name`, `snapshot:name` or `rev:N` views, including partial batches on the active branch. Bisect uses a separate branch picker and the engine's first-parent window. **Inspect culprit** opens the reported commit generation even if a later commit has the same revision. Eval compares the same two views using an editable [JSONL suite](query-engine.md#retrieval-regression) and reports Recall@K, MRR@K and NDCG@K.
+- **Graph context** expands the selected Top K seeds in one [versioned read](memory.md#graph-context-in-one-call). In the RAG demo, choose the baseline snapshot, Top K 1 and two outgoing hops. Expand the first two neighbors to see the saved staging and canary documents. Lower the edge cap to 1 to see truncation.
+- **Field history** in the Explorer console shows [top-level JSON field origins](branches.md#field-provenance) for the saved key at the selected branch, snapshot or timeline entry. It leaves unsaved editor contents intact.
 - **Knowledge Graph** follows the Explorer view. The SVG shows up to nine nodes at once, prioritizing neighbors. Focus any node to inspect its document and all incoming and outgoing links.
+
+Use **Demo scenario → Merge Gates (Write-Skew & Ontology)** to open Memory Review with a failed booking date check, contradictory customer tiers and similar pricing notes. Expand **Merge gates & overlap warnings** to change rules. Each textarea takes one entry per line. Run review again after edits. The selected preview recomputes findings, and Guarded merge reuses the same constraints.
 
 The demo switcher replaces the Studio image after confirmation. **Guided Walkthroughs** runs each demo in its own WASM volume. Switch between light and dark modes, inspect the commands, or copy a demo into the editor after confirming replacement of its current contents.
 
@@ -89,7 +129,7 @@ The demo switcher replaces the Studio image after confirmation. **Guided Walkthr
 - **Branchable Vector + Graph Memory** changes a document, its vector and its links together. Compare exact cosine rankings and directed edges on two branches with different queries.
 - **Time-Travel Search Bisect & Memory Review** uses the RAG Regression & Memory Review scenario. Follow the `deployment` query from rank one to a missing guide at revision 10. Detect a stale embedding, then merge only `release-notes` and check both queries again.
 
-`make test-wasm` checks native file interchange, the embedded module and all four [scenario implementations](../tests/playground_guides.test.mjs) in Node. It exercises the bundled event handlers with simulated controls. Browser rendering is a separate check.
+`make test-wasm` checks native file interchange, the embedded module and all five [scenario implementations](../tests/playground_guides.test.mjs) in Node. It exercises the bundled event handlers with simulated controls. Browser rendering is a separate check.
 
 The console accepts a command without a database path. Quote JSON arguments using single quotes. The editor supports text, JSON and base64 for binary data. The lists page through 100 names at a time. Saving an unedited text value preserves a leading BOM and CRLF bytes. Edited text uses the textarea's normalized line endings. On Chrome with source-aware JSON parsing the console retains large integers and decimal spellings. Use `execute(["get", key, "--raw"])` to preserve original JSON bytes in JavaScript. `json` and `rows` decode numbers as standard JavaScript numbers. Use the CLI for large datasets and exact byte-oriented editing.
 

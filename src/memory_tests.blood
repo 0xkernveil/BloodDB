@@ -8,12 +8,12 @@ test "f32 LE, unaligned reads, scalar tails and wide fallback" {
     let unaligned = std.bytes.Bytes.new()
     unaligned.push_byte(1)
     unaligned.push_bytes(opposite)
-    assert cosine(v, unaligned.view_range(1, 21)) == -1.0
+    assert cosine(v, unaligned.view_range(1, 21), query_energy(unaligned.view_range(1, 21))) == -1.0
     for bits in [1u32, 0x7f7fffffu32] {
         let b = std.bytes.Bytes.new()
         for _ in 0..5u64 { b.push_u32_le(bits) }
         check_vector(b)?
-        assert cosine(b, b) == 1.0
+        assert cosine(b, b, query_energy(b)) == 1.0
     }
     for raw in ["[true]", "[0.0]", "[1e400]", "[1e-100,1]", "[1]null"] {
         let rejected = try { let _ = vector_input(raw)?; false }
@@ -47,5 +47,65 @@ test "an invalid vector cannot publish a partially staged group" {
         test_change(fd, mut db, "@vector/doc", 4, vector_input("[3,4]")?)?
         let report = replay_file(fd, fd, std.sys.Fs.size(fd)?, test_seed(), false, false, fd, false)?
         assert report.rows == 1 && db.current.latest == 1
+    }
+}
+
+test "scoring rejects corrupt matching and skipped vectors, including SIMD lanes and tails" {
+    let q = vector_input("[1,2,3,4,5]")?
+    let bb = query_energy(q)
+    for count in [1u64, 4u64, 5u64, 6u64] {
+        for bits in [0u32, 0x80000000u32, 0x7f800000u32, 0xff800000u32, 0x7fc00000u32, 0x7f800001u32] {
+            for pos in 0..count {
+                let b = std.bytes.Bytes.new()
+                for i in 0..count {
+                    b.push_u32_le(if i == pos { bits } else if (bits & 0x7fffffff) == 0 { 0 } else { 0x3f800000 })
+                }
+                let w = window()
+                encode_value(mut w.bytes, 1, 0, "@vector/bad", 4, b, true)
+                let row = decode_record(w.bytes, 0)?
+                let rejected = try { let _ = stored_score(row, w, q, bb)?; false }
+                    catch { Error { code, .. } => code == "ERR_CORRUPT" }
+                assert rejected
+                if count == 5 {
+                    let plan = rank_plan(test_seed())
+                    plan_query(mut plan, "one", q)?
+                    plan_query(mut plan, "two", vector_input("[5,4,3,2,1]")?)?
+                    let c = Corpus { df: [], scores: [[], []] }
+                    let failed = try { collect_vector(mut c, plan, row, w)?; false }
+                        catch { Error { code, .. } => code == "ERR_CORRUPT" }
+                    assert failed && c.scores[0].is_empty() && c.scores[1].is_empty()
+                }
+            }
+        }
+    }
+    for raw in ["", "abc", "abcde"] {
+        let w = window()
+        encode_value(mut w.bytes, 1, 0, "@vector/bad", 4, raw, true)
+        let row = decode_record(w.bytes, 0)?
+        let rejected = try { let _ = stored_score(row, w, q, bb)?; false }
+            catch { Error { code, .. } => code == "ERR_CORRUPT" }
+        assert rejected
+    }
+}
+
+test "vector validation compares magnitude bits in unaligned lanes and scalar tails" {
+    for n in [1u64, 3u64, 4u64, 5u64, 15u64, 16u64, 17u64, 31u64, 34u64] {
+        let b = std.bytes.Bytes.new()
+        b.push_byte(0xff)
+        for i in 0..n { b.push_u32_le(if i % 2 == 0 { 0x80000000 } else { 0 }) }
+        let zeros = try { check_vector(b.view_range(1, b.len()))?; false }
+            catch { Error { code, .. } => code == "ERR_INVALID_VECTOR" }
+        assert zeros
+        for pos in 0..n {
+            for bits in [1u32, 0x80000001u32, 0x7f7fffffu32, 0xff7fffffu32, 0x7f800000u32,
+                         0xff800000u32, 0x7f800001u32, 0xff800001u32, 0xffffffffu32] {
+                let v = std.bytes.Bytes.new()
+                v.push_byte(0xff)
+                for i in 0..n { v.push_u32_le(if i == pos { bits } else { 0x80000000 }) }
+                let accepted = try { check_vector(v.view_range(1, v.len()))?; true }
+                    catch { Error { code, .. } if code == "ERR_INVALID_VECTOR" => false, _ => ? }
+                assert accepted == ((bits & 0x7fffffff) < 0x7f800000)
+            }
+        }
     }
 }

@@ -1,6 +1,6 @@
 # BloodDB product specification
 
-**v0.7.0 experimental** · Unreleased · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
+**v0.8.0 experimental** · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
 
 BloodDB helps an application review and undo changes to local data. A developer can keep a known-good snapshot, let a script or agent edit a branch, inspect the difference and accept selected changes. The same operations work for JSON documents, prompt text, binary values, embeddings and directed links. All history lives in a single database file.
 
@@ -10,6 +10,8 @@ BloodDB helps an application review and undo changes to local data. A developer 
 | --- | --- | --- |
 | Local application developer | Edit a configuration, retrieve an earlier revision, restore it as a new value | [Walkthrough](../examples/demo_walkthrough.sh) |
 | Agent tool author | Change a document, its vector and an edge in one branch, check both heads before merge and inspect old search results | [Memory example](../examples/agent_memory.py) |
+| Retrieval engineer | Filter a corpus, inspect the scores behind a lost hit and compare the same evaluation suite on two versions | [Query engine](query-engine.md#retrieval-regression) |
+| Agent developer | Retrieve a bounded graph neighborhood from a snapshot, then trace the origin of a field | [Graph context](memory.md#graph-context-in-one-call) and [field provenance](branches.md#field-provenance) |
 | Test or fixture author | Pin a baseline and compare alternate runs without copying every row | [Branches](branches.md) |
 | Embedded application author | Integrate the engine via a C header, Python library or JavaScript volume | [Embedding](embedding.md) |
 

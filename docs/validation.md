@@ -1,5 +1,46 @@
 # BloodDB verification record
 
+## v0.8.0-dev · Selective review and Studio gate fixes · 2026-12-28
+
+Local checks of `6546780` on macOS 26.6.2 arm64 used Blood 0.0.25 (store vintage `#e480e909`), Python 3.14.5 and Node 22.22.3.
+
+- `make -j1 test-all` passed 54 Blood, 218 Python, 22 Studio and 26 Node SDK tests with zero lint findings. Both C linkage modes, native sessions, the 500-lookup WASM exchange, three 1,000-step differential runs (13, 42, 129) and indexed history (25,583 revisions) passed. `make test-node-types` passed with TypeScript 6.0.3.
+- `make -j1 sanitize` passed all 218 Python tests with each diagnostic CLI (ASan and UBSan). The native libraries and WASM were built separately without instrumentation.
+- [CLI regressions](../tests/test_merge_gates.py) cover excluded vector updates, selected rewrites and duplicate or reversed disjoint pairs. A separate 60-case selection check left all 12 databases byte-identical. [Studio regressions](../tests/playground_guides.test.mjs) cover literal gate whitespace, equal-target overlap queries and field merges with empty gates.
+- `make test-playground` passed in offline Chrome at 1536×1024, 390×844 and 320×640. All three generated pages matched at 1,846,496 bytes each (SHA-256 `293c69a7cea4c4efe5121be32ea6f3a8778ae1fbc295e327816aec767f5db98c`). The Format 2 source matched local main.
+
+## v0.8.0-dev · Merge gates · 2026-12-28
+
+Local checks at `2dbe928` ran on macOS 26.6.2 arm64 with Blood 0.0.25 (store vintage `#e480e909`), Python 3.14.5 and Node 22.22.3. Linux and Windows execution remain unverified for this change.
+
+- `make -j1 test-all` passed 54 native Blood tests, 216 Python tests including 42 MCP cases, 19 Studio tests and 26 Node SDK tests. Both C linkage modes, native sessions, the 500-lookup WASM exchange, three 1,000-step differential runs (13, 42, 129) and indexed history (25,583 revisions, 5,935 live keys) passed. Blood lint reported zero findings. `make test-node-types` passed with TypeScript 6.0.3.
+- The [merge gate tests](../tests/test_merge_gates.py) cover blocked publication with byte comparisons, corrected retries, selection, candidate edge deletions, date and numeric skew, atomic conflicts and overlap ordering. A separate local comparison matched 180 graph selections across 60 synthetic forks (seed 231). After rejected scoped merges with extra stdin, successful input-bearing writes on the same native handle reached the active branch and an independent CLI read returned the exact bytes.
+- `make -j1 sanitize` passed 216 Python tests with each diagnostic CLI (ASan and UBSan). The native libraries and WASM were built separately without sanitizer instrumentation. All 54 Blood tests passed separately under `--asan`, `--ubsan` and `--release`.
+- Offline Chrome passed [Studio checks](../tests/playground.mjs) at 1536×1024, 390×844 and 320×640, including the Merge Gates scenario and horizontal overflow checks. All three generated pages matched at 1,844,399 bytes each (SHA-256 `2a4bb94abf1ad05abe7927dbd0cba44e698104d26bfec8f9e8e319d0f0f4380a`).
+- With both versions built on Blood 0.0.25, v0.7.0 (`809feab`) and this build passed [bidirectional exchange](../tests/cross_version.py), [77 byte-identical CLI replies and writes on masks 39, 47, 55 and 63](../tests/compat_v070.py), and [469 byte-identical native replies plus 216 filtered scenarios](../tests/compat_retrieval.py). The Format 2 source matched local main.
+
+## v0.8.0-dev · Blood 0.0.25 · 2026-12-28
+
+The upgrade in `89d239e` was tested on macOS 26.6.2 arm64 with Python 3.14.5 and Node 22.22.3. After `make bootstrap`, the verified compiler reported `blood 0.0.25 (store vintage #e480e909)`. The [release pins](../scripts/bootstrap.sh) include the installer, manifest, three Unix archives and the compiler extracted from each. Linux x86_64 and arm64 binaries were hashed only. Hosted CI for this pin is pending a PR, push to `main`, or manual dispatch.
+
+- `make check` passed with zero lint findings. `make -j1 test-all` passed 52 native Blood tests, 204 Python tests, 18 Studio guide tests, 24 Node SDK tests, static and dynamic C clients, Python sessions and WASM interchange with 500 lookups. The three 1,000-step differential runs passed with seeds 13, 42 and 129. Indexed history passed at 25,583 revisions and 5,935 live keys.
+- `make -j1 sanitize` passed all 204 Python tests with each diagnostic CLI (ASan and UBSan). Separately, `blood test --engine native` passed all 52 tests under each of `--asan`, `--ubsan` and `--release`. The C libraries and WASM module were built separately without sanitizer instrumentation.
+- `make test-node-types` passed with TypeScript 6.0.3. After `make wasm`, the three Studio HTML files were byte-identical at 1,717,289 bytes each (SHA-256 `fc20e88c3160f75759396852ac03f53f70a32b1ab2d8535b1d250ce73e66f51b`). Studio tests ran in Node. Browser rendering was outside this run.
+- A fresh build of v0.7.0 (`809feab`, Blood 0.0.23) exchanged format 2 files with v0.8.0-dev in both directions. [Cross-version tests](../tests/cross_version.py) passed dump, load, compaction and both readers. [CLI compatibility](../tests/compat_v070.py) matched 77 replies byte for byte and verified writes under masks 39, 47, 55 and 63. No new required features were added. [Native session comparisons](../tests/compat_retrieval.py) matched 469 replies byte for byte and verified 216 filtered scenarios with seed 800213.
+- The [vector probe](../research/vector-probe/main.blood) passed 10,009 checks. The [replay meter](../benchmarks/measure.blood) built with the production modules and returned revisions `[1, 0]` for one present and one absent key. The earlier [A/B timings](../benchmarks/results/v080-dev.md) were collected with Blood 0.0.23.
+
+## v0.8.0-dev · 2026-12-28
+
+Local execution of `d50df7f` used Blood `0.0.23 (#d1b78d0b, store vintage #ce5d0f30)`, macOS 26.6.2 arm64 on Apple M4, Python 3.14.5 and Node 22.22.3. The comparison build was v0.7.0 `809feab` on the same host.
+
+- `make -j1 test-all` passed with zero lint findings, 52 native Blood tests, 202 Python tests, 17 Studio guide tests and 24 Node SDK tests. The 40 MCP tests are included in the Python count and passed separately with CLI and native backends.
+- Three golden scenarios (35 steps) passed once against the oracle and three times against the CLI. All three 1,000-step differential runs passed with seeds 13, 42 and 129.
+- Static and dynamic C clients passed for one-shot and session calls. The session checks cover stale reads, file replacement, changes without a size increase, failed input followed by a successful write and short response buffers. The ctypes tests used eight independent files and 20 guarded rounds of eight writers. Indexed history passed at 25,583 revisions, 3,327 merged changes and 5,935 live keys. Compaction reduced the page count from 12,847 to 2,906.
+- `make -j1 sanitize` passed all 202 Python tests against each diagnostic CLI, ASan and UBSan. Separately, `blood test --engine native` passed 52 tests under each of `--asan`, `--ubsan` and `--release`. The independently built C libraries and WASM module were outside this instrumentation.
+- `make test-node-types` passed under TypeScript 6.0.3 in strict NodeNext mode with the ES2022 library. The WASM image interchange test included 500 lookups. The three generated Studio pages matched byte for byte (1,709,795 bytes each, SHA-256 `c59fbf82f2123322b3d0bc1a5da83221e09f35ba9e9a700d2b3ead34a96e930c`). WASM and simulated UI tests ran in Node. Browser rendering and other operating systems were outside this run.
+- [CLI compatibility](../tests/compat_v070.py) checked 77 byte-identical replies and writes in both directions for format 2 masks 39, 47, 55 and 63. [Native compatibility](../tests/compat_retrieval.py) matched 469 replies byte for byte with seed 800213. For 216 filtered scenarios, rankings matched the v0.7.0 engine on eligible subsets. The explanation checks covered 2,376 hits and 10,299 term entries.
+- [A/B measurements](../benchmarks/results/v080-dev.md) include all 45 direct controls, two graph workflow comparisons and an isolated SIMD check. All answer digests and five independent ranking digests matched. [Reproduction steps](../benchmarks/retrieval.md) describe the comparisons and their limits.
+
 ## v0.7.0 Core · 2026-12-27
 
 Local execution on macOS 26.6.2 arm64 used the SHA-256-verified Blood `0.0.23 (#d1b78d0b, store vintage #ce5d0f30)`, Python 3.14.5 and Node 22.22.3. The base was `827c4d1`.

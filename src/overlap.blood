@@ -1,0 +1,105 @@
+namespace blooddb
+
+priv const MAX_OVERLAPS: u64 = 64
+// Read incoming queries before conflict resolution. A conflicting source
+// vector still merits review, even though its target keeps the old value.
+priv struct OverlapQuery {
+    key: str
+    value: std.bytes.Bytes
+    energy: f64
+}
+
+priv struct ProposalVectors {
+    queries: Vec<OverlapQuery> = []
+    bytes: u64 = 0
+}
+
+priv fn collect_query(mut incoming: ProposalVectors, row: Row, w: Window) fails { Error } {
+    stored_vector(row, w)?
+    let raw = payload(w, row)
+    incoming.bytes += raw.len
+    if incoming.bytes > MAX_BATCH || incoming.queries.len() >= MAX_ROWS { fail err("ERR_LIMIT_EXCEEDED") }
+    let value = std.bytes.Bytes.new()
+    value.push_bytes(raw)
+    incoming.queries.push(OverlapQuery { key: row.id.clone(), value: move value, energy: query_energy(raw) })
+}
+
+priv struct Overlap { score: f64, theirs: str, ours: str }
+
+impl std.Ord for Overlap {
+    fn cmp(a: Self, b: Self) -> Ordering {
+        if a.score > b.score { .Less } else if a.score < b.score { .Greater }
+        else if a.theirs != b.theirs { std.bytes.cmp(a.theirs, b.theirs) }
+        else { std.bytes.cmp(a.ours, b.ours) }
+    }
+    fn unordered(_a: Self) -> bool { false }
+}
+
+priv fn shared_neighbors(edges: [Edge], a: str, b: str, seed: std.crypto.SipKey) -> Vec<str> {
+    let first: std.SecureMap<str, bool> = std.SecureMap.with_key(seed)
+    let common: std.SecureMap<str, bool> = std.SecureMap.with_key(seed)
+    for edge in edges {
+        if edge.source == a { first.insert(edge.target.clone(), true) }
+        if edge.target == a { first.insert(edge.source.clone(), true) }
+    }
+    for edge in edges {
+        if edge.source == b && first.contains_str(edge.target) { common.insert(edge.target.clone(), true) }
+        if edge.target == b && first.contains_str(edge.source) { common.insert(edge.source.clone(), true) }
+    }
+    let ids = common.keys()
+    ids.sort()
+    if ids.len() > 8 { ids.truncate(8) }
+    ids
+}
+
+priv fn compare_incoming(incoming: [OverlapQuery], key: str, value: [u8],
+    threshold: f64, mut best: std.BinaryHeap<Overlap>) fails { Error } {
+    for v in incoming {
+        if v.key == key || value.len != v.value.len() { continue }
+        let score = cosine(value, v.value, v.energy)
+        if !score.is_finite() { fail err("ERR_CORRUPT") }
+        if score < threshold { continue }
+        let hit = Overlap { score, theirs: std.text.strip_prefix(v.key, VECTOR_PREFIX) ?? "",
+            ours: std.text.strip_prefix(key, VECTOR_PREFIX) ?? "" }
+        // Keep one extra pair to distinguish an exact fit from truncation.
+        if best.len() > MAX_OVERLAPS {
+            let .Some(worst) = best.peek_cloned() else { fail err("ERR_INTERNAL") }
+            if !(std.Ord.cmp(hit, worst) is .Less) { continue }
+            let _ = best.pop()
+        }
+        best.push(move hit)
+    }
+}
+
+priv fn check_overlaps(fd: std.os.Fd, db: Database, tx: Tx, incoming: [OverlapQuery], vectors: [Row], edges: [Edge],
+    threshold: f64, mut pc: PageCache, mut report: GateReport)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let best: std.BinaryHeap<Overlap> = std.BinaryHeap.with_capacity(MAX_OVERLAPS + 1)
+    if incoming.len != 0 {
+        let entries = entries_cached(fd, db.view, VECTOR_PREFIX, mut pc)?
+        let w = window()
+        for loc in physical_order(entries) {
+            let e = entries[loc.rank]
+            if tx.delta.contains_str(e.key) { continue }
+            let c = read_cell_link(fd, db.view, e.key, e.link, true, mut w)?
+            let .Some(row) = c.row else { continue }
+            stored_vector(row, w)?
+            compare_incoming(incoming, e.key, payload(w, row), threshold, mut best)?
+        }
+        for v in vectors {
+            compare_incoming(incoming, v.id, staged_value(tx.data, v), threshold, mut best)?
+        }
+    }
+    let truncated = best.len() > MAX_OVERLAPS
+    if truncated { let _ = best.pop() }
+    let items = ""
+    for hit in best.into_sorted_vec() {
+        let shared = shared_neighbors(edges, hit.theirs, hit.ours, db.seed)
+        let a = std.json.encode(hit.theirs)
+        let b = std.json.encode(hit.ours)
+        if !items.is_empty() { items.push(",") }
+        items.push("{\"theirs_id\":$a,\"ours_id\":$b,\"cosine\":${hit.score},\"shared_neighbors\":${std.json.encode(shared)}}")
+    }
+    report.warnings = !items.is_empty()
+    report.extra.push(",\"semantic_overlaps\":[$items],\"overlaps_truncated\":$truncated")
+}

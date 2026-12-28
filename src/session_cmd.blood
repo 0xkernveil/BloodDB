@@ -1,21 +1,21 @@
 namespace blooddb
 
-/// In-memory view reused by a native session. One-shot callers keep an empty
+/// Format 2 view reused by a native session. One-shot callers keep an empty
 /// cache so every command still opens, verifies and closes as before.
 priv struct SessionCache {
     live: bool = false
     keep: bool = false
-    format: u16 = 0
     file: Option<std.sys.FileId> = .None
     size: u64 = 0
     uuid: std.bytes.Bytes
+    metadata: Option<std.sys.Stat> = .None
+    pages: PageCache = PageCache {}
     store: Database
-    idx: Index
 }
 
 priv fn empty_cache(durable: bool) -> SessionCache {
     let seed = std.crypto.SipKey.from_bytes([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    SessionCache { uuid: std.bytes.Bytes.new(), store: empty_db(seed, durable, 0), idx: empty_index(seed, durable) }
+    SessionCache { uuid: std.bytes.Bytes.new(), store: empty_db(seed, durable, 0) }
 }
 
 priv fn session_cache(durable: bool) -> SessionCache {
@@ -82,12 +82,7 @@ priv fn reset_active(fd: std.os.Fd, mut db: Database)
     }
 }
 
-priv fn reuse_v2(fd: std.os.Fd, size: u64, cache: SessionCache) -> bool
-    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    if !cache.live || cache.format != 2 || cache.store.poisoned || size != cache.size { return false }
-    if size < START { return false }
-    let b = std.bytes.Bytes.new()
-    exact(fd, 0, START, mut b)?
+priv fn reuse_v2(b: [u8], size: u64, cache: SessionCache) -> bool fails { Error } {
     let slot = choose_slot(b, .Open)?
     same_uuid(b, cache.uuid) && slot.file_tag == cache.store.slot.file_tag &&
         slot.gen == cache.store.slot.gen && slot.end == cache.store.slot.end &&
@@ -187,31 +182,38 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
     let held = metadata.file_id()
     if held.is_some() && held != std.sys.Fs.stat(db)?.file_id() { fail err("ERR_IO") }
     if size < FILE_HEADER { fail err("ERR_CORRUPT") }
+    // On a possible hit, read the header and both publications together.
+    // File identity and timestamps alone never authorize a cached view.
+    let candidate = cache.live && !cache.store.poisoned &&
+        size >= START && size == cache.size && same_file(held, cache.file) &&
+        cache.metadata == .Some(metadata)
     let header = std.bytes.Bytes.new()
-    exact(fd, 0, FILE_HEADER, mut header)?
-    let seed = std.crypto.SipKey.random()?
+    exact(fd, 0, if candidate { START } else { FILE_HEADER }, mut header)?
     if op == "dump" {
         drop_cache(mut cache, durable)
-        dump_file(fd, size, header, seed, durable, a[3])?
+        dump_file(fd, size, header.view_range(0, FILE_HEADER), std.crypto.SipKey.random()?, durable, a[3])?
         return
     }
     if std.bytes.load_u16_le(header, 8) == 2 {
         let _ = header_tag(header)?
-        if op == "verify" { report_verify(fd, size, seed)?; return }
+        if op == "verify" { report_verify(fd, size, std.crypto.SipKey.random()?)?; return }
         if op == "recover" {
             drop_cache(mut cache, durable)
-            recover2(fd, size, seed, durable, a[output_opt + 1], "", fallback)?
+            recover2(fd, size, std.crypto.SipKey.random()?, durable, a[output_opt + 1], "", fallback)?
             return
         }
         if op == "repair" {
             drop_cache(mut cache, durable)
-            recover2(fd, size, seed, true, db, backup, false)?
+            recover2(fd, size, std.crypto.SipKey.random()?, true, db, backup, false)?
             return
         }
-        let hit = same_file(held, cache.file) && reuse_v2(fd, size, cache)?
+        // Even an external, same-size rewrite can change page contents while
+        // preserving the publication slots. Invalidate on mtime or ctime.
+        let hit = candidate && reuse_v2(header, size, cache)?
         if !hit {
-            cache.store = open2(fd, size, seed, durable, false)?
-            cache.format = 2
+            cache.store = open2(fd, size, std.crypto.SipKey.random()?, durable, false)?
+            cache.store.keep_view = cache.keep
+            cache.pages = PageCache { file_tag: cache.store.slot.file_tag, capacity: if cache.keep { SESSION_PAGES } else { 8 } }
             cache.file = held
             cache.size = size
             cache.uuid = header_uuid(header)
@@ -222,69 +224,62 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
             drop_cache(mut cache, durable)
             return
         }
-        execute2(fd, mut cache.store, a)?
+        execute2(fd, mut cache.store, a, mut cache.pages)?
         if cache.keep {
-            try { reset_active(fd, mut cache.store)? } catch {
+            try {
+                if command_write(a) {
+                    cache.store.spare = .None
+                    reset_active(fd, mut cache.store)?
+                    cache.metadata = .Some(std.sys.Fs.stat_fd(fd)?)
+                } else {
+                    // Reads only select a view. The locked publication was
+                    // already checked on entry, including its file identity.
+                    let active = active_point(cache.store)
+                    read_point(fd, mut cache.store, active)?
+                    cache.metadata = .Some(metadata)
+                }
+            } catch {
                 Error { .. } | std.sys.IoError { .. } => drop_cache(mut cache, durable)
             }
         }
         if cache.live {
             cache.size = cache.store.slot.end
-            cache.file = held
-            cache.uuid = header_uuid(header)
             cache.live = !cache.store.poisoned
         }
         return
     }
+    // Format 1 has no publication slots. An in-place restore can preserve
+    // UUID, inode, length and timestamps, so replay under each command's lock.
+    if cache.live { drop_cache(mut cache, durable) }
     check_file(header)?
     if op != "verify" && op != "repair" { check_args(a)? }
-    let reuse = cache.live && cache.format == 1 && same_file(held, cache.file) &&
-        size == cache.size && size == cache.idx.end && !cache.idx.degraded &&
-        same_uuid(header, cache.uuid) &&
-        op != "verify" && op != "repair" && op != "recover"
-    if !reuse {
-        cache.idx = scan(fd, size, seed, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
-        cache.format = 1
-        cache.file = held
-        cache.size = size
-        cache.uuid = header_uuid(header)
-        cache.live = true
-    }
+    let idx = scan(fd, size, std.crypto.SipKey.random()?, OpenOptions { durable, recovery: op == "recover" || op == "repair" })?
     if op == "verify" {
-        out("{\"ok\":true,\"format\":1,\"latest_rev\":${cache.idx.latest},\"bytes\":$size}")?
+        out("{\"ok\":true,\"format\":1,\"latest_rev\":${idx.latest},\"bytes\":$size}")?
         return
     }
     if op == "repair" {
-        repair_legacy(fd, size, db, backup, cache.idx)?
-        drop_cache(mut cache, durable)
+        repair_legacy(fd, size, db, backup, idx)?
         return
     }
     match op {
-        "batch" => batch_stream(fd, mut cache.idx)?
-        "import" => import_jsonl(fd, mut cache.idx, a[2], a[4])?
-        "export" => export_jsonl(fd, cache.idx, a.len == 5)?
+        "batch" => batch_stream(fd, mut idx)?
+        "import" => import_jsonl(fd, mut idx, a[2], a[4])?
+        "export" => export_jsonl(fd, idx, a.len == 5)?
         "recover" => {
-            recover_to(fd, a[3], cache.idx)?
-            out("{\"source\":${std.json.encode(db)},\"output\":${std.json.encode(a[3])},\"recovered_rev\":${cache.idx.latest},\"valid_bytes\":${cache.idx.end},\"dropped_trailing_bytes\":${size - cache.idx.end}}")?
-            drop_cache(mut cache, durable)
+            recover_to(fd, a[3], idx)?
+            out("{\"source\":${std.json.encode(db)},\"output\":${std.json.encode(a[3])},\"recovered_rev\":${idx.latest},\"valid_bytes\":${idx.end},\"dropped_trailing_bytes\":${size - idx.end}}")?
         }
         "put" => {
             let buf = std.bytes.Bytes.new()
             let doc = put_input(a)?
-            let n = put(fd, mut cache.idx, mut buf, a[2], doc)?
+            let n = put(fd, mut idx, mut buf, a[2], doc)?
             report_put(a[2], n)?
         }
         _ => {
             let buf = std.bytes.Bytes.new()
             let rev: Option<u64> = if a.len == 5 { .Some(parse_rev(a[4])?) } else { .None }
-            perform_by_id(fd, mut cache.idx, mut buf, op, a[2], rev, false)?
+            perform_by_id(fd, mut idx, mut buf, op, a[2], rev, false)?
         }
-    }
-    if cache.idx.degraded { drop_cache(mut cache, durable) }
-    else {
-        cache.size = cache.idx.end
-        cache.file = held
-        cache.uuid = header_uuid(header)
-        cache.live = true
     }
 }

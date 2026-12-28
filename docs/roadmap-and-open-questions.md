@@ -1,6 +1,6 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.7.0 experimental** · Unreleased · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
+**v0.8.0 experimental** · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
 
 ---
 
@@ -36,6 +36,14 @@
 
 [BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The original public release was tested on macOS arm64.
 
+### v0.8.0 · Scoped retrieval and graph context
+
+[Metadata predicates and score details](query-engine.md#filtering-by-metadata), [graph context](memory.md#graph-context-in-one-call) and [field history](branches.md#field-provenance) operate on format 2 without new bits. [Reproducible measurements](../benchmarks/retrieval.md) separate local session performance, CLI startup and the cost of assembling a graph answer.
+
+### v0.7.0 · Retrieval regression and review
+
+[Search comparison, bisect and evaluation](query-engine.md#retrieval-regression) measure changes across versions. [Review and selective merging](branches.md#review-and-selective-merge) let an application inspect a proposal and accept specific keys.
+
 ### v0.6.0 · Local search
 
 [BM25 and hybrid RRF](query-engine.md#text-and-hybrid-search) scan the selected format 2 view. Blood 0.0.22 also exposes the link count used to require exactly one link for writes to existing files. Search has no persistent text index.
@@ -46,7 +54,7 @@
 
 ### v0.5.0 · Agent tools and Linux support
 
-The [MCP server](../mcp/README.md), [Node.js SDK](../bindings/node/README.md) and [offline playground](embedding.md#offline-playground) use the existing storage format. PR #1 added Linux x86-64 support. The [platform matrix](platforms.md) tracks native tests and compiler pins. Hosted CI later passed on macOS arm64 and both Linux hosts. [Scripted Codex calls](validation.md#codex-mcp-preview) reached merge preview on Linux. Browser layouts and model-driven end-to-end sessions in all four documented agent applications remain open.
+The [MCP server](../mcp/README.md), [Node.js SDK](../bindings/node/README.md) and [offline playground](embedding.md#offline-playground) use the existing storage format. PR #1 added Linux x86-64 support. The [platform matrix](platforms.md) tracks native tests and compiler pins. Hosted CI later passed on macOS arm64 and both Linux hosts. [Scripted Codex calls](validation.md#codex-mcp-preview) reached merge preview on Linux, and PR #13 added desktop Chrome viewport layout coverage for offline Studio. Other browsers, physical devices, and model-driven end-to-end sessions in all four documented agent applications remain open.
 
 ---
 

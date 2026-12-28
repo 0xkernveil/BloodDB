@@ -246,6 +246,33 @@ body { min-height: 100dvh; accent-color: #e63946 }
 }
 .controls button { min-height: 40px }
 #suite { line-height: 1.65; height: auto; resize: vertical; margin-top: 16px }
+#blame { margin-left: auto; font-size: 1rem; padding: .3rem .6rem }
+.retrieval-scope { margin-top: 16px; align-items: center }
+.retrieval-scope label:has(#predicates) { flex: 2 1 270px }
+#gate-panel { margin-top: 18px; padding: 12px 0; border-block: 1px solid var(--line) }
+#gate-panel summary { cursor: pointer; color: var(--cool); font-weight: 600 }
+#gate-panel textarea { min-width: 0; width: 100% }
+#gate-panel label:has(#assertions) { flex: 2 1 270px }
+#gate-results h3 { margin: 20px 0 0 }
+#gate-panel textarea, #predicates {
+  min-height: 60px; resize: vertical; font: 14px/1.45 var(--mono); padding: 8px 10px;
+  background: var(--canvas); color: var(--ink); border: 1px solid var(--line); border-radius: 5px;
+}
+.controls .explain-toggle { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; cursor: pointer }
+#no-dangling-edges, #explain { height: 17px; width: 17px; margin: 0; accent-color: var(--accent) }
+.graph-options label:has(input[type="number"]) { flex: 1 1 90px }
+#neighborhood:not(:empty) { margin-top: 20px }
+#neighborhood h3 { margin: 20px 0 8px }
+#search details { border-top: 1px solid var(--line); padding: 9px 0; font: 13px/1.5 var(--mono) }
+#search summary { cursor: pointer; color: var(--cool); padding: 4px 0 }
+#search summary:focus-visible { outline: 2px solid var(--accent) }
+#search details[open] { background: var(--hover); padding-inline: 10px }
+#search details p { margin: 6px 0; font-size: 13px }
+#neighborhood .badge { margin-right: 6px }
+@media (max-width: 520px) {
+  .retrieval-scope label:has(#predicates) { flex-basis: 100% }
+  .graph-options label:has(#relation), .graph-options label:has(#direction) { flex-basis: 44% }
+}
 .workspace table, #demo-view table:not(.demo-table) {
   width: 100%; table-layout: fixed; border-collapse: collapse; margin: 14px 0; font: 13px/1.55 var(--mono);
 }

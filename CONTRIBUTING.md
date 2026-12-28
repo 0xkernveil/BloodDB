@@ -1,10 +1,10 @@
 # Contributing to BloodDB
 
-BloodDB v0.7.0 is experimental and [MIT licensed](LICENSE). Use synthetic data in issues, tests and benchmarks. Follow the [security policy](SECURITY.md) for suspected vulnerabilities.
+BloodDB v0.8.0 is experimental and [MIT licensed](LICENSE). Use synthetic data in issues, tests and benchmarks. Follow the [security policy](SECURITY.md) for suspected vulnerabilities.
 
 ## Build and test
 
-Tested hosts include macOS arm64 and Linux x86-64. Hosted CI also runs Linux arm64. Linux native CLI builds require Clang 16+. Linux WASM builds require Clang and LLD 19+. See [platform prerequisites](docs/platforms.md) for the native and WASM toolchains and the recorded Linux results. From the repository root, review [the bootstrap script](scripts/bootstrap.sh), then run
+The current Blood pin passed local tests on macOS arm64. Hosted CI for Linux x86-64 and arm64 is pending a push. Linux native CLI builds require Clang 16+. Linux WASM builds require Clang and LLD 19+. See [platform prerequisites](docs/platforms.md) for the native and WASM toolchains and the recorded Linux results. From the repository root, review [the bootstrap script](scripts/bootstrap.sh), then run
 
 ```sh
 make bootstrap
@@ -12,7 +12,7 @@ make bootstrap
 make test
 ```
 
-Bootstrap checks pinned SHA-256 digests and installs the pre-alpha Blood 0.0.23 compiler under `build/toolchain`. The test target runs check, lint, a native build, native tests, Python discovery and differential CLI checks.
+Bootstrap checks pinned SHA-256 digests and installs the pre-alpha Blood 0.0.25 compiler under `build/toolchain`. The test target runs check, lint, a native build, native tests, Python discovery and differential CLI checks.
 
 - Run `make test-all` for the above plus C and Python bindings, both MCP backends, WebAssembly, the Node SDK and indexed history. Use `make test-mcp`, `make test-wasm` or `make test-node` for individual targets. The [embedding guide](docs/embedding.md) covers Node 22, LLVM 22 and LLD 22. Browser testing via `make test-playground` is separate.
 - Run `make test-node-types` with TypeScript 6.0.3 to check the SDK declarations against ES2022 without DOM types.

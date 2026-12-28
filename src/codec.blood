@@ -45,6 +45,9 @@ pub fn file_header(uuid: [u8]) -> std.bytes.Bytes fails { Error } {
 }
 
 priv fn zero(bytes: [u8]) -> bool {
+    // Commit seals and CoW pages have long reserved runs. Keep tiny header
+    // fields scalar and check every byte of longer runs with the bulk primitive.
+    if bytes.len >= 32 { return std.bytes.count_byte(bytes, 0) == bytes.len }
     for v in bytes { if v != 0 { return false } }
     true
 }

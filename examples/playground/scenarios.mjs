@@ -12,7 +12,7 @@ export function startScenario(kind, volume) {
     return result;
   }
   run(["init", "--memory"]);
-  const scenario = {agent: agentReview, time: revisionBrowser, memory: memoryComparison, rag: regressionReview}[kind];
+  const scenario = {agent: agentReview, time: revisionBrowser, memory: memoryComparison, rag: regressionReview, gates: mergeGates}[kind];
   if (!scenario) throw new RangeError("Unknown demo");
   const steps = scenario(run);
   return {kind, commands, ...steps, verify: () => volume.json(["verify"])};
@@ -164,4 +164,29 @@ function regressionReview(run) {
     metrics = run(["eval", "--suite-stdin", "--compare", views[0], "branch:main", "--k", "3"], regressionSuite);
   }
   return {bisect, inspect, accept, view: () => ({key, diff, trace, review, merged, metrics})};
+}
+
+function mergeGates(run) {
+  const branch = "agent-travel", key = "booking/101";
+  const stay = (arrival, departure) => ({op: "put", id: key,
+    doc: {arrival: "2026-06-" + arrival, departure: "2026-06-" + departure}});
+  run(["batch", "--atomic"], [stay(10, 20), ...["customer/acme", "free", "enterprise"]
+    .map(id => ({op: "put", id, doc: {name: id}}))]);
+  run(["snapshot", "create", "baseline"]);
+  run(["branch", "create", branch]);
+  function propose(target, booking, tier, id, vector) {
+    run(["batch", "--atomic", "--branch", target], [
+      booking, {op: "edge", from: "customer/acme", relation: "tier", to: tier},
+      {op: "put", id, doc: {note: "Acme pricing for the " + tier + " plan"}},
+      {op: "vector", id, vector}, {op: "edge", from: id, relation: "about", to: "customer/acme"}
+    ]);
+  }
+  propose("main", stay(18, 20), "enterprise", "fact/pricing-main", [1, 0]);
+  propose(branch, stay(10, 15), "free", "fact/pricing-agent", [1, 0.05]);
+  const assertion = "booking/:arrival<@departure", unique = "tier", threshold = "0.95";
+  const gates = ["--json-fields", "--assert", assertion, "--unique-relation", unique];
+  return {assertion, unique, threshold, view: () => ({
+    review: run(["review", branch, ...gates, "--overlap-threshold", threshold]),
+    preview: run(["merge", branch, ...gates, "--dry-run"])
+  })};
 }

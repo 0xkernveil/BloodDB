@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1d34?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-v0.7.0%20experimental-18181b?style=flat-square" alt="v0.7.0 experimental" />
-  <img src="https://img.shields.io/badge/written%20in-Blood%200.0.23-dc1d34?style=flat-square" alt="Written in Blood 0.0.23" />
+  <img src="https://img.shields.io/badge/version-v0.8.0%20experimental-18181b?style=flat-square" alt="v0.8.0 experimental" />
+  <img src="https://img.shields.io/badge/written%20in-Blood%200.0.25-dc1d34?style=flat-square" alt="Written in Blood 0.0.25" />
   <img src="https://img.shields.io/badge/runtime-CLI%20%7C%20C%20%7C%20Python%20%7C%20WASM%20%7C%20Node%20%7C%20MCP-18181b?style=flat-square" alt="CLI C Python WASM Node MCP" />
 </p>
 
@@ -20,11 +20,16 @@
 Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1 GiB database, fork an isolated **writable branch** for an AI agent, inspect a field-level **diff**, run a guarded **3-way merge**, and query **exact SIMD vector embeddings and knowledge-graph edges** across any branch or point in history — all inside one `.bdb` file with zero servers, zero daemons, and zero hidden engines.
 
 > [!NOTE]
-> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.23`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. Local full-suite checks include Apple Silicon (macOS arm64 / APFS) and Linux x86_64. See the [platform matrix](docs/platforms.md).
+> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.25`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. See the [platform matrix](docs/platforms.md) for tested builds.
 
-## Try BloodDB v0.7.0
+## Try BloodDB v0.8.0
 
+This release reads and writes the same [format 2 files](docs/format-v2.md) as v0.7.0.
+
+- **[Debug a ranking](docs/query-engine.md#explaining-a-ranking).** Narrow a query to live JSON documents with `--where`. Add `--explain` to see term frequencies, cosine similarity and each contribution to the fused rank.
+- **[Retrieve graph context](docs/memory.md#graph-context-in-one-call).** Return ranked seeds, neighboring documents and edges from one version in one read. Use [`blame`](docs/branches.md#field-provenance) to trace a field to the commit that last changed it.
 - **[Open BloodDB Studio](https://0xkernveil.github.io/BloodDB/)** or [build a single offline HTML file](docs/embedding.md#offline-playground). Drop a format 2 `.bdb` into the tab, scrub its timeline and inspect directed links in Knowledge Graph. The WASM engine works on a local copy. Download the file to keep edits.
+- **Try [Merge Gates](docs/branches.md#merge-gates) in BloodDB Studio.** Two valid edits put a hotel checkout before arrival. Inspect the failed date rule, two conflicting customer tiers and a warning about similar pricing notes.
 - **Try RAG Regression & Memory Review.** In Search Lab, bisect the loss of `deployment-guide` from the top three. In Memory Review, check the stale embedding and merge only the release notes.
 - **[Connect an agent over MCP](mcp/README.md).** Copy the local stdio configuration for OpenCode, Claude Code, Codex or Cursor. Start with one private database and ask your agent to preview a merge.
 - **[Use Node.js or TypeScript](bindings/node/README.md).** Import the local ES module and choose a file-backed CLI or a WASM volume. No npm dependencies.
@@ -55,7 +60,13 @@ Use [`review`](docs/branches.md#review-and-selective-merge) to flag protected ch
 
 ## Verified Performance (Apple M4)
 
-Every number below is measured on an Apple M4 (16 GiB RAM, macOS arm64, APFS) with SHA-256 parity checks against independent baselines. No cherry-picked warm-cache-only benchmarks — full raw JSON and unfavorable cases are published in [`benchmarks/results/v041.md`](benchmarks/results/v041.md) and [`benchmarks/results/native_summary.md`](benchmarks/results/native_summary.md).
+The [v0.8.0-dev measurements](benchmarks/results/v080-dev.md) compare `d50df7f` with v0.7.0 on one 16 GiB Apple M4. With 2,048 documents and 2,048 embeddings, median time for a two-view `eval` with 32 distinct hybrid queries fell from 181.40 to 6.84 ms. When the second view also replaced 64 embeddings, median time fell from 185.12 to 10.91 ms. The 10,000 × 768 CLI vector search went from 13.30 to 11.34 ms. All five ranking digests matched.
+
+Eight of the 45 direct comparisons took 0.91–4.84% longer. All eight include fresh CLI launches for multi-head reads. The [raw samples](benchmarks/results/v080-dev.json) include every measured case. See [reproduction steps](benchmarks/retrieval.md) for corpus, timing and parity checks.
+
+### Historical v0.4.1 results
+
+The table below uses the [v0.4.1 storage and memory runs](benchmarks/results/v041.md) and [native comparisons](benchmarks/results/native_summary.md).
 
 <p align="center">
   <img src="docs/assets/blooddb-benchmarks.jpg" alt="BloodDB v0.4.1 Apple M4 benchmark highlights" width="100%" />
@@ -111,7 +122,7 @@ Install Python 3, Make and curl. On macOS arm64, install the Xcode Command Line 
 git clone https://github.com/0xkernveil/BloodDB.git
 cd BloodDB
 
-make bootstrap    # downloads pinned Blood 0.0.23 compiler into build/toolchain (SHA-256 verified)
+make bootstrap    # downloads pinned Blood 0.0.25 compiler into build/toolchain (SHA-256 verified)
 make build        # compiles standalone native ./build/blooddb
 make demo-memory  # runs end-to-end versioned agent memory walkthrough
 ```
@@ -164,9 +175,9 @@ echo '{"id":"open-tasks","text":"open","relevant":["task"]}' |
 ```sh
 "$b" init memory.bdb --memory
 "$b" batch memory.bdb --atomic <<'JSONL'
-{"op":"put","id":"guide","text":"Local installation guide"}
+{"op":"put","id":"guide","doc":{"title":"Local installation guide","team":"docs"}}
 {"op":"vector","id":"guide","vector":[1,0,0]}
-{"op":"put","id":"faq","doc":{"title":"Questions"}}
+{"op":"put","id":"faq","doc":{"title":"Questions","team":"docs"}}
 {"op":"vector","id":"faq","vector":[0.6,0.8,0]}
 {"op":"edge","from":"guide","relation":"links","to":"faq","doc":{"weight":0.8}}
 JSONL
@@ -183,6 +194,11 @@ JSONL
 "$b" vector memory.bdb search '[1,0,0]' --branch experiment --limit 2
 "$b" vector memory.bdb search --id guide --snapshot baseline
 "$b" edge memory.bdb list faq --incoming
+
+# Get the guide, its explanation and the linked FAQ at the same snapshot
+"$b" context memory.bdb --text installation --vector '[1,0,0]' --limit 1 \
+  --snapshot baseline --where team=docs --explain --hops 1 --relation links
+"$b" blame memory.bdb guide --snapshot baseline
 ```
 
 ---
@@ -204,7 +220,7 @@ JSONL
 We publish limits upfront so you never hit surprises:
 
 - **File links:** Opening an existing file for mutation fails with `ERR_IO` if the locked descriptor reports zero or multiple hard links. Keep the directory trusted against concurrent link changes.
-- **Platforms:** Blood `0.0.23` is pre-alpha. Local full v0.6.0 suites ran on macOS arm64 and Linux x86_64 with Blood `0.0.22`. Hosted CI passed `make test-all` on Linux x86-64 and arm64. See the [platform matrix](docs/platforms.md). Windows is unverified.
+- **Platforms:** Blood `0.0.25` is pre-alpha. The full suite passed locally on macOS arm64. Hosted Linux x86-64 and arm64 CI for this pin is pending a PR, push to `main`, or manual dispatch. See the [platform matrix](docs/platforms.md). Windows is unverified.
 - **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention by default; `--lock-timeout-ms` may wait up to 60000 ms; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.
@@ -220,8 +236,10 @@ make test-all         # adds C ABI, Python bindings, WASM, Node SDK and indexed 
 make test-mcp         # real stdio client/server tests with the C ABI and CLI
 make test-wasm        # native interchange and three guided demos in Node
 make test-node        # shared CLI and WASM SDK tests
+make test-node-types  # strict NodeNext checks with TypeScript 6.0.3
 make test-playground  # Chrome + Playwright offline playground suite
 make sanitize         # AddressSanitizer (LLVM 22) + UBSan verification
+make benchmark-retrieval  # measured search, regression, session and grouped history workloads
 make benchmark        # reproduces M4 storage, history, compaction & SIMD search measurements
 ```
 
@@ -232,7 +250,7 @@ make benchmark        # reproduces M4 storage, history, compaction & SIMD search
 - [**Why BloodDB (`docs/why-blooddb.md`)**](docs/why-blooddb.md) — plain-language comparison vs SQLite, Dolt, DuckDB, TerminusDB & vector DBs
 - [**Branches, Merge & Retention**](docs/branches.md) · [**Versioned Agent Memory**](docs/memory.md) · [**Embedding (C / Python / WASM)**](docs/embedding.md)
 - [**Format 2 Specification**](docs/format-v2.md) · [**Architecture**](docs/architecture.md) · [**Path C Decision (ADR-006)**](docs/decisions/ADR-006-embedded-versioned-evolution-path-c.md)
-- [**Validation Record**](docs/validation.md) · [**M4 Benchmarks (`v0.4.1`)**](benchmarks/results/v041.md) · [**Security Model**](SECURITY.md)
+- [**Validation Record**](docs/validation.md) · [**v0.8.0-dev measurements**](benchmarks/results/v080-dev.md) · [**v0.4.1 measurements**](benchmarks/results/v041.md) · [**Security Model**](SECURITY.md)
 
 ## License
 

@@ -14,7 +14,7 @@ test "v2 page splits, upper bounds, sparse CoW, prefix ranges and old roots" {
         let root = patch_tree(fd, Link {}, base, changes, mut first)?
         let upper = base + first.bytes.len()
         write_full(fd, base, first.bytes)?
-        let w = window()
+        let w = PageCache {}
         assert tree_get(fd, root, upper, "key/13101/$suffix", mut w)?.at == START + 13101
         assert tree_get(fd, root, upper, "key/99999", mut w)?.at == 0
         assert tree_scan(fd, root, upper, "key/13")?.len() == 1000
@@ -48,5 +48,97 @@ test "v2 reject out of bounds directory even when the checksum was recomputed" {
         let invalid = try { verify_page(run.bytes, Link { at: START + 1, tag }, MAX_DEPTH)?; false }
             catch { Error { code, .. } => code == "ERR_CORRUPT" }
         assert invalid
+    }
+}
+
+test "verified page slots check the file, tag, level and bound even on a hit" {
+    provide { std.sys.MemFs, Counting } {
+        let fd = create_new("/hot")?
+        defer std.sys.Fs.close(move fd)?
+        let run = pages(START + 1)
+        let rows = [Entry { key: "key", link: Link { at: START } }]
+        let first = pack_pages(mut run, rows, 0)?[0].link
+        let second = pack_pages(mut run, rows, 0)?[0].link
+        let end = run.base + run.bytes.len()
+        write_full(fd, run.base, run.bytes)?
+        let cache = PageCache { file_tag: 7, capacity: 1 }
+        Cut.reset(0)
+        provide { FaultFs } {
+            assert tree_get(fd, first, end, "key", mut cache)?.at == START
+            assert tree_get(fd, first, end, "key", mut cache)?.at == START
+            assert scan_tree_cached(fd, first, end, "k", mut cache)?.len() == 1
+            assert Cut.count() == 1
+            let bad_depth = try { let _ = cached_page(fd, first, end, 1, mut cache)?; false }
+                catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            let bad_end = try { let _ = cached_page(fd, first, first.at + PAGE - 1, 0, mut cache)?; false }
+                catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            assert bad_depth && bad_end && Cut.count() == 1
+            cache.file_tag = 9
+            assert tree_get(fd, first, end, "key", mut cache)?.at == START
+            assert Cut.count() == 2
+            assert tree_get(fd, second, end, "key", mut cache)?.at == START
+            assert tree_get(fd, first, end, "key", mut cache)?.at == START
+            assert cache.slots.len() == 1 && Cut.count() == 4
+            let wrong = Link { at: first.at, tag: first.tag ^ 1 }
+            let bad_tag = try { let _ = cached_page(fd, wrong, end, 0, mut cache)?; false }
+                catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            assert bad_tag && Cut.count() == 5
+            assert tree_get(fd, first, end, "key", mut cache)?.at == START
+            assert Cut.count() == 6
+        }
+    }
+}
+
+test "named views and diff endpoints share one checked catalog page" {
+    provide { std.sys.MemFs, Counting, std.sys.Stdio.Capture } {
+        initialize2("/names", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/names", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        test_change(fd, mut db, "doc", 1, "{}")?
+        action(fd, mut db, SNAP, "saved")?
+        action(fd, mut db, FORK, "draft")?
+        let pc = PageCache { file_tag: db.slot.file_tag, capacity: SESSION_PAGES }
+        Cut.reset(0)
+        provide { FaultFs } {
+            select_read_view(fd, mut db, "--snapshot", "saved", mut pc)?
+            assert Cut.count() == 1
+            select_read_view(fd, mut db, "--branch", "draft", mut pc)?
+            diff_views(fd, db, ["diff", "/names", "snapshot:saved", "branch:draft"], mut pc)?
+            assert Cut.count() == 1
+        }
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"changes\":[],\"count\":0")
+    }
+}
+
+test "one additional full view can be swapped back without replay or stale selection" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/read-view", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/read-view", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        test_change(fd, mut db, "doc", 1, "{}")?
+        let first = db.view.point
+        test_change(fd, mut db, "second", 1, "{}")?
+        let second = db.view.point
+        test_change(fd, mut db, "third", 1, "{}")?
+        let active = db.view.point
+        db.keep_view = true
+        read_point(fd, mut db, first)?
+        Cut.reset(0)
+        provide { FaultFs } {
+            read_point(fd, mut db, active)?
+            assert db.view.delta.len() == 3
+            read_point(fd, mut db, first)?
+            assert db.view.delta.len() == 1
+            read_point(fd, mut db, active)?
+            assert Cut.count() == 0
+            read_point(fd, mut db, second)?
+            assert db.view.delta.len() == 2 && Cut.count() > 0
+            read_point(fd, mut db, active)?
+            Cut.reset(0)
+            read_point(fd, mut db, first)?
+            assert db.view.delta.len() == 1 && Cut.count() > 0
+        }
     }
 }

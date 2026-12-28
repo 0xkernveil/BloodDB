@@ -15,8 +15,8 @@ CLI = Path(os.environ.get("BLOODDB_BIN", ROOT / "build/blooddb")).resolve()
 LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/libblooddb.so")
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
-TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get get_many history "
-         "delete batch_atomic diff review search_diff bisect eval merge restore vector_put vector_search search edge_put edge_list verify")
+TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get get_many history blame "
+         "delete batch_atomic diff review search_diff bisect eval merge restore vector_put vector_search search context edge_put edge_list verify")
 
 
 def line(value):
@@ -357,6 +357,33 @@ class Workflows(StdioCase):
         self.call("get_many", keys=keys, branches=["main", "unknown"], limit=1, error="ERR_NOT_FOUND")
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_merge_gates_and_closed_arguments(self):
+        self.call("put", id="a", doc={"n": 1, "limit": 4})
+        self.call("branch_create", name="agent")
+        self.call("put", id="a", doc={"n": 1, "limit": 2}, branch="agent")
+        self.call("put", id="a", doc={"n": 3, "limit": 4})
+        self.call("edge_put", **{"from": "a", "relation": "tier", "to": "free", "branch": "agent"})
+        self.call("vector_put", id="a", vector=[1, 0], branch="agent")
+        self.call("vector_put", id="b", vector=[1, 0])
+        before = self.db.read_bytes()
+        opts = dict(source="agent", assertions=["n<@limit"], json_fields=True, unique_relations="tier",
+                    disjoint_relations=["yes,no"], no_dangling_edges=True, atomic_prefixes="--dry-run")
+        review = self.call("review", overlap_threshold=0.9, **opts)
+        self.assertFalse(review["ready"])
+        self.assertEqual(review["semantic_overlaps"][0]["ours_id"], "b")
+        self.assertTrue(self.call("review", exclude=["a"], **opts)["ready"])
+        plan = self.call("merge", dry_run=True, **opts)
+        self.assertEqual(plan["ontology_violations"][0]["missing"], "to")
+        failure = self.call("merge", if_head=plan["ours"], if_source=plan["theirs"], error="ERR_INVARIANT", **opts)
+        self.assertEqual(failure["invariant_violations"], review["invariant_violations"])
+        for bad in [dict(overlap_threshold=True), dict(overlap_threshold=0), dict(overlap_threshold=2),
+                    dict(assertions=["n?"] * 17), dict(assertions="a\0?"), dict(assertions="é" * 2049),
+                    dict(unique_relations=[False]), dict(disjoint_relations="a,a"), dict(no_dangling_edges="yes"),
+                    dict(atomic_prefixes=[]), dict(only=["a"], exclude=["b"])]:
+            self.call("review", source="agent", error="ERR_INVALID_ARG", **bad)
+        self.call("merge", source="agent", atomic_prefixes="--dry-run", error="ERR_INVALID_ARG")
+        self.assertEqual(before, self.db.read_bytes())
+
     def test_branch_review_guarded_merge_and_rollback(self):
         first = {"state": "open", "owner": "Jo"}
         self.call("put", id="task", doc=first, if_head=0)
@@ -450,6 +477,66 @@ class Workflows(StdioCase):
         self.assertEqual(self.call("get", id="x")["text"], "a\x00b")
         self.assertEqual(self.call("search", text="a\nb")["hits"][0]["id"], "x")
 
+    def test_field_blame_tool_preserves_view_and_document(self):
+        tool, = [t for t in self.rpc("tools/list")["tools"] if t["name"] == "blooddb_blame"]
+        self.assertTrue(tool["annotations"]["readOnlyHint"])
+        self.call("put", id="x", doc={"name": "a", "count": 1})
+        self.call("branch_create", name="edit")
+        self.call("put", id="x", branch="edit", doc={"name": "a", "count": 2})
+        before = self.db.read_bytes()
+        result = self.call("blame", id="x", branch="edit")
+        self.assertEqual([(r["field"], r["commit"]) for r in result["fields"]], [("count", 3), ("name", 1)])
+        self.assertEqual(self.call("blame", id="x", branch="edit", rev=1)["rev"], 1)
+        self.call("blame", id="x", file="other.bdb", error="ERR_INVALID_ARG")
+        self.assertEqual(before, self.db.read_bytes())
+
+    def test_filtered_context_is_read_only_on_a_single_view(self):
+        tool, = [t for t in self.rpc("tools/list")["tools"] if t["name"] == "blooddb_context"]
+        self.assertEqual(tool["annotations"], dict(readOnlyHint=True, openWorldHint=False, destructiveHint=False))
+        self.assertFalse(tool["inputSchema"]["additionalProperties"])
+        self.assertEqual(tool["inputSchema"]["properties"]["max_nodes"]["maximum"], 1024)
+        self.call("batch_atomic", edits=[
+            dict(op="put", id="a", doc={"name": "hit", "n": 2, "tags": ["open"]}),
+            dict(op="put", id="b", doc={"name": "next", "n": 3, "tags": ["open"]}),
+            dict(op="vector", id="a", vector=[1, 0]),
+            {"op": "edge", "from": "a", "relation": "link", "to": "b"},
+            {"op": "edge", "from": "b", "relation": "link", "to": "a"},
+        ])
+        self.call("snapshot_create", name="base")
+        self.call("put", id="a", doc={"name": "hit", "n": 0, "tags": ["open"]})
+        before = self.db.read_bytes()
+        where = ["n>=2", "tags~=open"]
+        opts = dict(where=where, explain=True, snapshot="base")
+        hits = self.call("search", text="hit", vector=[1, 0], **opts)["hits"]
+        graph = self.call("context", text="hit", vector_id="a", hops=2, direction="both", relation="link",
+                          max_nodes=2, max_edges=2, **opts)
+        self.assertEqual(graph["seeds"], hits)
+        self.assertEqual(graph["seeds"][0]["explain"]["bm25"]["terms"][0]["tf"], 1)
+        self.assertEqual([x["id"] for x in graph["nodes"]], ["a", "b"])
+        self.assertEqual(len(graph["edges"]), 2)
+        self.assertFalse(graph["truncated"])
+        self.assertEqual(self.call("context", vector=[1, 0], rev=4, where="n=2")["edges"], [])
+        self.assertEqual(self.call("vector_search", query="a", **opts)["hits"][0]["explain"]["cosine"], 1)
+        self.assertEqual(self.call("search", text="hit", where=where)["hits"], [])
+        views = ["snapshot:base", "branch:main"]
+        diff = self.call("search_diff", text="hit", where=where, **{"from": views[0], "to": views[1]})
+        self.assertEqual(diff["summary"]["exited"], 1)
+        self.assertEqual(self.call("bisect", text="hit", top=1, expect="a", where=where)["culprit_rev"], 6)
+        suite = [dict(id="q", text="hit", relevant=["a"])]
+        self.assertTrue(self.call("eval", queries=suite, compare=views, where=where)["regressed"])
+        self.assertEqual(before, self.db.read_bytes())
+
+    def test_context_schema_rejects_bad_inputs_and_unbounded_expansion(self):
+        before = self.db.read_bytes()
+        self.call("context", error="ERR_INVALID_ARG")
+        for extra in ({"vector": [1], "vector_id": "x"}, {"hops": True}, {"hops": 9}, {"direction": "up"},
+                      {"max_edges": 4097}, {"max_nodes": 0}, {"max_nodes": 1025}, {"where": []},
+                      {"where": [1]}, {"where": ["x?"] * 17}, {"where": "x?\x00"},
+                      {"where": "x=" + "é" * 2048}, {"where": "n==2"}, {"explain": "yes"},
+                      {"file": "other.bdb"}, {"at": 1, "rev": 1}, {"rev": 1, "branch": "main"}):
+            self.call("context", text="query", error="ERR_INVALID_ARG", **extra)
+        self.assertEqual(before, self.db.read_bytes())
+
     def test_search_bm25_and_rrf(self):
         import math
         self.call("put", id="p/a", text="err_corrupt")
@@ -525,6 +612,53 @@ class SessionCacheTests(unittest.TestCase):
         self.assertEqual(json.loads(engine.execute(paths[0], ["get", "k", "--raw"], b"")), {"n": 1})
         engine.close()
         self.assertEqual(engine.sessions, {})
+
+    def test_uncertain_reply_drops_handle_without_replaying_a_write(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "mcp"))
+        import blooddb_mcp as server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "once.bdb"
+            engine = server.Engine("native", CLI, LIB)
+            self.addCleanup(engine.close)
+            engine.execute(db, ["init"], b"")
+            with patch.object(server, "MAX_OUTPUT", 1):
+                with self.assertRaises(server.ResponseTooLarge) as err:
+                    engine.execute(db, ["put", "k", "{}"], b"")
+                self.assertEqual(err.exception.status, 0)
+                self.assertNotIn(str(db), engine.sessions)
+            self.assertEqual(json.loads(engine.execute(db, ["verify"], b""))["latest_rev"], 1)
+            session = engine.sessions[str(db)]
+            execute = session.execute
+
+            def trap_after_write(*args, **kwargs):
+                execute(*args, **kwargs)
+                raise RuntimeError("simulated lost reply")
+
+            with patch.object(session, "execute", side_effect=trap_after_write) as call:
+                with self.assertRaisesRegex(RuntimeError, "lost reply"):
+                    engine.execute(db, ["put", "k", '{"n":2}'], b"")
+                call.assert_called_once()
+            self.assertFalse(session.handle)
+            self.assertNotIn(str(db), engine.sessions)
+            self.assertEqual(json.loads(engine.execute(db, ["verify"], b""))["latest_rev"], 2)
+
+    def test_pooled_session_refreshes_after_a_different_writer(self):
+        sys.path.insert(0, str(ROOT / "mcp"))
+        from blooddb_mcp import Engine, Database
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "shared.bdb"
+            engine = Engine("native", CLI, LIB)
+            self.addCleanup(engine.close)
+            engine.execute(db, ["init"], b"")
+            engine.execute(db, ["put", "k", '{"n":1}'], b"")
+            self.assertEqual(json.loads(engine.execute(db, ["get", "k"], b""))["doc"], {"n": 1})
+            session = engine.sessions[str(db)]
+            Database(db, library=LIB).put("k", {"n": 2})
+            self.assertEqual(json.loads(engine.execute(db, ["get", "k"], b""))["doc"], {"n": 2})
+            self.assertIs(session, engine.sessions[str(db)])
 
     def test_failed_stdin_write_does_not_leak_into_the_next_command(self):
         sys.path.insert(0, str(ROOT / "mcp"))

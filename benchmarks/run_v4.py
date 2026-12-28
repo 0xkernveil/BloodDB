@@ -170,13 +170,13 @@ def profile(tmp, binary, data, mode, samples, imports, *, legacy=False):
     return result
 
 
-def metadata(compiler):
+def metadata(compiler, binary=BINARY):
     return dict(utc=datetime.now(timezone.utc).isoformat(),
                 cpu=checked(["sysctl", "-n", "machdep.cpu.brand_string"]).decode().strip(),
                 ram=int(checked(["sysctl", "-n", "hw.memsize"])), macos=platform.mac_ver()[0],
                 arch=platform.machine(), python=platform.python_version(),
                 blood=checked([compiler, "--version"]).decode().strip(),
-                cli=checked([BINARY, "--version"]).decode().strip(), sha256=sha(BINARY))
+                cli=checked([binary, "--version"]).decode().strip(), sha256=sha(binary))
 
 
 def main():
@@ -185,13 +185,23 @@ def main():
     parser.add_argument("--legacy", type=Path, help="Optional verified local v0.1.0 binary")
     parser.add_argument("--out", type=Path, default=BUILD / "v4-measurements.json")
     parser.add_argument("--quick", action="store_true", help="Smoke run only, not gate evidence")
+    parser.add_argument("--probe-only", action="store_true", help="Run the isolated SIMD accuracy and timing probe")
     opts = parser.parse_args()
+    if opts.probe_only and (opts.quick or opts.legacy):
+        parser.error("--probe-only runs independently of the storage controls")
     if not __debug__ or platform.system() != "Darwin" or platform.machine() != "arm64":
         sys.exit("Use normal Python with assertions on Apple Silicon")
     compiler = shutil.which(opts.compiler)
     if not compiler:
         sys.exit("Missing Blood compiler")
     compiler = str(Path(compiler).absolute())
+    if opts.probe_only:
+        with tempfile.TemporaryDirectory(dir=BUILD) as d:
+            result = probe(Path(d), compiler)
+        result["sha256"] = sha256(json.dumps(result["checksums"]).encode()).hexdigest()
+        opts.out.write_text(json.dumps(result, indent=2) + "\n")
+        print(f"PASS {result['checks']} checks, p50 {result['p50_ms']:.3f} ms, SHA-256 {result['sha256']}")
+        return
     mib, samples = (1, 3) if opts.quick else (1000, 31)
     out = {"host": metadata(compiler), "quick": opts.quick}
     if opts.legacy:

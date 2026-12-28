@@ -9,7 +9,7 @@ priv struct Tx {
     last: u64 = 0
     data: std.bytes.Bytes
     delta: std.SecureMap<str, Link>
-    cache: Window
+    cache: PageCache
 }
 
 priv struct Publication {
@@ -25,7 +25,7 @@ priv fn begin_tx(db: Database, move cmd: Operation) -> Tx fails { Error } {
     if db.slot.gen == std.u64.MAX || db.slot.end > std.u64.MAX - 4294967296 { fail err("ERR_LIMIT_EXCEEDED") }
     if cmd.name.len() > MAX_NAME || cmd.source.len() > MAX_NAME + 2 { fail err("ERR_INVALID_ARG") }
     let base = db.slot.end + TX_HEADER + cmd.name.len() + cmd.source.len()
-    Tx { cmd, base, last: db.current.latest, data: std.bytes.Bytes.new(), delta: std.SecureMap.with_key(db.seed), cache: window() }
+    Tx { cmd, base, last: db.current.latest, data: std.bytes.Bytes.new(), delta: std.SecureMap.with_key(db.seed), cache: PageCache {} }
 }
 
 /// A stream needs one staging buffer even across thousands of commits.
@@ -102,7 +102,7 @@ priv fn update_catalog(fd: std.os.Fd, db: Database, cmd: Operation, mut s: State
     if !valid_name(cmd.name) || (cmd.op != FORK && !cmd.source.is_empty()) { fail err("ERR_INVALID_ARG") }
     let key = if cmd.op == SNAP || cmd.op == UNPIN { "s/${cmd.name}" } else { "b/${cmd.name}" }
     let changes: std.SecureMap<str, Link> = std.SecureMap.with_key(db.seed)
-    let w = window()
+    let w = PageCache {}
     s.tip = active_point(db)
     if !db.alternate.is_empty() { changes.insert(db.alternate.clone(), last_point(db)) }
     let target = if key == db.alternate { last_point(db) }
@@ -185,9 +185,13 @@ priv fn prepare_data(fd: std.os.Fd, db: Database, tx: Tx, mut s: State, mut run:
         s.pending_tx = old.pending_tx + 1
         return
     }
-    let delta = db.view.delta.clone()
-    union_delta(mut delta, tx.delta)
-    let changes = sorted_delta(delta, "")
+    let changes = if db.view.delta.len() == 0 {
+        sorted_delta(tx.delta, "")
+    } else {
+        let delta = db.view.delta.clone()
+        union_delta(mut delta, tx.delta)
+        sorted_delta(delta, "")
+    }
     s.root = patch_tree(fd, old.root, db.slot.end, changes, mut run)?
     if !s.field.is_empty() { s.scalar = scalar_index(fd, db, tx, s.field, mut run)? }
 }

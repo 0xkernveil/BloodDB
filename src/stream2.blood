@@ -18,11 +18,11 @@ priv fn stage_request(fd: std.os.Fd, db: Database, mut tx: Tx, r: Request) -> st
     "{\"id\":${std.json.encode(r.id)},\"rev\":$rev,\"op\":\"${r.op}\"$extra}"
 }
 
-priv fn run_request(fd: std.os.Fd, mut db: Database, mut cache: Window, r: Request, one_line: bool)
+priv fn run_request(fd: std.os.Fd, mut db: Database, mut cache: PageCache, r: Request, one_line: bool)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     match r.op {
         "get" => query_one(fd, db, mut cache, r.id, r.rev, false, one_line)?
-        "history" => query_history(fd, db, r.id, one_line)?
+        "history" => query_history(fd, db, r.id, one_line, mut cache)?
         _ => {
             let tx = edit_tx(db)?
             let result = stage_request(fd, db, mut tx, r)?
@@ -39,7 +39,7 @@ priv fn typed_request(line: [u8], db: Database) -> Request fails { Error } {
 priv fn batch2(fd: std.os.Fd, mut db: Database, atomic: bool)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let r = lines()
-    let cache = window()
+    let cache = PageCache {}
     let tx = edit_tx(db)?
     let answers = std.bytes.Bytes.new()
     let line: u64 = 0

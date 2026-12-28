@@ -1,18 +1,20 @@
 # Building BloodDB on macOS and Linux
 
-The [Blood 0.0.23 release](https://github.com/anomalyco/blood/releases/tag/v0.0.23) includes the three Unix compiler archives supported by bootstrap. A compiler download, a successful link and a passing native test suite are separate checks.
+The [Blood 0.0.25 release](https://github.com/anomalyco/blood/releases/tag/v0.0.25) includes the three Unix compiler archives supported by bootstrap. A compiler download, a successful link and a passing native test suite are separate checks.
 
-| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/f3fc22cb0beab5bef698feaf274a7d472deb61af/README.md#get-started) | BloodDB v0.6.0 evidence |
+| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/README.md#get-started) | BloodDB v0.8.0 on Blood 0.0.25 |
 | --- | --- | --- |
-| macOS arm64 | macOS 15+ and Xcode Command Line Tools | Local bootstrap and full tests on macOS 26.6.2 arm64, APFS |
-| Linux x86_64 | glibc 2.27+, Clang 16+, Haswell or Zen or newer | Local suite on post-`v0.6.0` `main` commit `c44d782` (`blooddb 0.6.0`, Blood 0.0.22) on Ubuntu 24.04.5, plus hosted [Linux x86_64 CI](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876795). See [validation](validation.md) |
-| Linux aarch64 | glibc 2.27+, Clang 16+, Graviton2 or Raspberry Pi 5 or newer | Hosted [Linux ARM64 CI](https://github.com/0xkernveil/BloodDB/actions/runs/51806643875/job/160161876491) passed `make test-node-types` and `make test-all` at post-`v0.6.0` `main` commit `c44d782`. `make sanitize` was not yet enabled. No local arm64 run is recorded here |
+| macOS arm64 | macOS 15+ and Xcode Command Line Tools | Local bootstrap, `make -j1 test-all`, `make test-node-types` and `make -j1 sanitize` passed on macOS 26.6.2 arm64 |
+| Linux x86_64 | glibc 2.27+, Clang 16+, Haswell or Zen or newer | Archive and compiler digests verified. Hosted CI pending a push |
+| Linux aarch64 | glibc 2.27+, Clang 16+, Graviton2 or Raspberry Pi 5 or newer | Archive and compiler digests verified. Hosted CI pending a push |
 
 Use a trusted checkout on a local filesystem. Install Make, curl, tar, gzip, SHA-256 tools and Python 3 (3.13 in CI). On Linux, native CLI builds require Clang 16+. WASM builds require Clang and LLD 19+ with `wasm-ld`. Clang 18 cannot parse the `getelementptr nuw` instruction emitted by Blood 0.0.19. Use Node 22 for the JS tests.
 
+The [v0.8.0 verification record](validation.md) covers macOS arm64. The [earlier hosted runs](#hosted-ci) used previous revisions.
+
 ## Inspect the compiler before installing
 
-From the checkout root, read [bootstrap.sh](../scripts/bootstrap.sh) and the [pinned installer](https://raw.githubusercontent.com/anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.sh). These commands print digests and locations without downloading or installing anything.
+From the checkout root, read [bootstrap.sh](../scripts/bootstrap.sh) and the [pinned installer](https://raw.githubusercontent.com/anomalyco/blood/427981f4d5a53da52eaa1f70b75170bd23c2de46/tools/install/install.sh). These commands print digests and locations without downloading or installing anything.
 
 ```sh
 sh scripts/bootstrap.sh --print macos-arm64
@@ -20,7 +22,7 @@ sh scripts/bootstrap.sh --print linux-x86_64
 sh scripts/bootstrap.sh --print linux-arm64
 ```
 
-`make bootstrap` selects the local host with `uname -sm`. It checks the installer, [SHA256SUMS.txt](https://github.com/anomalyco/blood/releases/download/v0.0.23/SHA256SUMS.txt), the selected archive against both the manifest and a local pin, then the installed compiler before running `--version`. The binary pins were measured on the `blood` files extracted from the verified archives. Cached downloads in `build/v0.0.23/` are rechecked. If one fails, investigate and remove the bad cached file before trying again. Keep the checkout and toolchain directory private to trusted users.
+`make bootstrap` selects the local host with `uname -sm`. It checks the installer, [SHA256SUMS.txt](https://github.com/anomalyco/blood/releases/download/v0.0.25/SHA256SUMS.txt), the selected archive against both the manifest and a local pin, then the installed compiler before running `--version`. The binary pins were measured on the `blood` files extracted from the verified archives. Cached downloads in `build/v0.0.25/` are rechecked. If one fails, investigate and remove the bad cached file before trying again. Keep the checkout and toolchain directory private to trusted users.
 
 For a clean reinstall, run `rm -rf build/toolchain && make bootstrap` from the checkout root. This deletes the local toolchain and rechecks the cached downloads.
 
@@ -62,7 +64,7 @@ cc -std=c11 -Ibuild tests/embedded.c build/libblooddb.a -pthread -ldl -lm -o bui
 
 ## What was checked
 
-The v0.0.23 tag resolves to `f3fc22cb0beab5bef698feaf274a7d472deb61af`. All three archive SHA-256 values matched the release manifest. The installer and manifest digests and each extracted compiler digest are in the bootstrap script. The manifest also lists Windows. This project has no Windows bootstrap target. Native Linux x86_64 execution of post-`v0.6.0` `main` commit `c44d782` on Blood 0.0.22 is recorded in [validation](validation.md). Linux arm64 has hosted CI evidence only.
+The v0.0.25 tag resolves to `427981f4d5a53da52eaa1f70b75170bd23c2de46`. All three archive SHA-256 values matched the release manifest. The installer and manifest digests and each extracted compiler digest are in the bootstrap script. The manifest also lists Windows. This project has no Windows bootstrap target. Native Linux x86_64 execution of post-`v0.6.0` `main` commit `c44d782` on Blood 0.0.22 is recorded in [validation](validation.md). Linux arm64 has hosted CI evidence only.
 
 ### Earlier platform evidence
 
@@ -76,4 +78,4 @@ On post-`v0.6.0` `main` commit `c44d782`, [Linux x86_64](https://github.com/0xke
 
 ### Current workflows
 
-[CI](../.github/workflows/ci.yml) checks the architecture before running the native suite on each host. Linux jobs also run `make sanitize` with `LLVM_PREFIX` exported from the installed LLVM 20 or 19 toolchain. The [Pages workflow](../.github/workflows/pages.yml) rebuilds the offline demo, runs `make test-wasm` and uploads only the generated `index.html`. Publishing requires the owner to select **Settings → Pages → GitHub Actions**. Deployment is restricted to `main`, on relevant pushes or a manual run.
+[CI](../.github/workflows/ci.yml) runs on pull requests, pushes to `main` and manual dispatch. A feature-branch push alone does not trigger a run. CI checks the architecture before running the native suite on each host. Linux jobs also run `make sanitize` with `LLVM_PREFIX` exported from the installed LLVM 20 or 19 toolchain. The [Pages workflow](../.github/workflows/pages.yml) rebuilds the offline demo, runs `make test-wasm` and uploads only the generated `index.html`. Publishing requires the owner to select **Settings → Pages → GitHub Actions**. Deployment is restricted to `main`, on relevant pushes or a manual run.

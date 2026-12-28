@@ -4,11 +4,16 @@ namespace blooddb
 /// and never-present are equal when comparing the visible state.
 priv struct Cell { row: Option<Row> = .None }
 
-priv fn read_cell(fd: std.os.Fd, v: View, key: str, mut cache: Window, mut w: Window)
+priv fn read_cell(fd: std.os.Fd, v: View, key: str, mut cache: PageCache, mut w: Window)
     -> Cell needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let point = find_link(fd, v, key, mut cache)?
+    read_cell_link(fd, v, key, point, true, mut w)?
+}
+
+priv fn read_cell_link(fd: std.os.Fd, v: View, key: str, point: Link, prefetch: bool, mut w: Window)
+    -> Cell needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if point.at == 0 { return Cell {} }
-    let row = read_link(fd, mut w, point, v.point.at, key, v.state.latest, true)?
+    let row = read_link(fd, mut w, point, v.point.at, key, v.state.latest, prefetch)?
     if row.h.deleted { return Cell {} }
     Cell { row: .Some(move row) }
 }
@@ -35,7 +40,7 @@ priv fn describe_cell(mut b: std.bytes.Bytes, c: Cell, w: Window, values: bool) 
     else { b.push_str(cell_summary(c)) }
 }
 
-priv fn diff_views(fd: std.os.Fd, db: Database, a: [str])
+priv fn diff_views(fd: std.os.Fd, db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let names: Vec<str> = []
     let starts = ""
@@ -48,21 +53,39 @@ priv fn diff_views(fd: std.os.Fd, db: Database, a: [str])
         else { fail err("ERR_INVALID_ARG") }
     }
     if names.len() < 1 || names.len() > 2 { fail err("ERR_INVALID_ARG") }
-    let from = if names.len() == 1 { db.view.point } else { endpoint(fd, db, names[0])? }
-    let to = endpoint(fd, db, names[names.len() - 1])?
-    let left = load_view(fd, from, db.slot.end, db.seed)?
-    let right = load_view(fd, to, db.slot.end, db.seed)?
-    let keys = candidate_keys(fd, db, from, to, starts)?
-    let ca = window()
-    let cb = window()
+    let from = if names.len() == 1 { db.view.point } else { endpoint(fd, db, names[0], mut pc)? }
+    let to = endpoint(fd, db, names[names.len() - 1], mut pc)?
+    if same_link(from, db.view.point) {
+        diff_from(fd, db, db.view, to, starts, values, mut pc)?
+    } else {
+        let left = load_view(fd, from, db.slot.end, db.seed)?
+        diff_from(fd, db, left, to, starts, values, mut pc)?
+    }
+}
+
+priv fn diff_from(fd: std.os.Fd, db: Database, left: View, to: Link, starts: str, values: bool, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if same_link(left.point, to) {
+        out("{\"from\":${left.state.gen},\"to\":${left.state.gen},\"changes\":[],\"count\":0}")?
+    } else if same_link(to, db.view.point) {
+        diff_rows(fd, db, left, db.view, starts, values, mut pc)?
+    } else {
+        let right = load_view(fd, to, db.slot.end, db.seed)?
+        diff_rows(fd, db, left, right, starts, values, mut pc)?
+    }
+}
+
+priv fn diff_rows(fd: std.os.Fd, db: Database, left: View, right: View, starts: str, values: bool, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let keys = candidate_keys(fd, db, left.point, right.point, starts)?
     let x = window()
     let y = window()
     let b = std.bytes.Bytes.new()
     b.push_str("{\"from\":${left.state.gen},\"to\":${right.state.gen},\"changes\":[")
     let count: u64 = 0
     for key in keys {
-        let before = read_cell(fd, left, key, mut ca, mut x)?
-        let after = read_cell(fd, right, key, mut cb, mut y)?
+        let before = read_cell(fd, left, key, mut pc, mut x)?
+        let after = read_cell(fd, right, key, mut pc, mut y)?
         if equal_cell(before, x, after, y) { continue }
         let change = if before.row.is_none() { "added" } else if after.row.is_none() { "removed" } else { "modified" }
         if count > 0 { b.push_byte(',') }

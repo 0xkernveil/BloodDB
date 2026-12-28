@@ -1,6 +1,6 @@
 # BloodDB Normative Semantics Specification
 
-## v0.7.0 command contract
+## v0.8.0 command contract
 
 The native CLI accepts `blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB ...`. The [command list](../src/main.blood) is available through `--help`. New files use [format 2](format-v2.md) unless `init DB --format v0` is requested. Legacy JSON IDs, object validation and numeric limits below apply to both formats. These additions govern format 2.
 
@@ -25,8 +25,10 @@ Regular database files use advisory shared or exclusive locks. The default `--lo
 ### Streams and queries
 
 - [`get-many DB (--branches NAMES | --branches-prefix PREFIX) --keys KEYS [--limit N]`](branches.md#reading-keys-across-branches) emits one NDJSON row per branch and key under one shared lock. Missing keys and tombstones yield `found: false`. An unknown explicit branch fails the command.
-- `search DB --text QUERY [--vector ARRAY] [--prefix KEY] [--limit N]` uses [BM25 and optional hybrid ranking](query-engine.md#text-and-hybrid-search). Choose one read view or a positive `--at` revision on the active branch.
-
+- `search DB --text QUERY [--vector ARRAY]` uses [BM25 and optional hybrid ranking](query-engine.md#text-and-hybrid-search). `vector DB search` performs exact cosine ranking. Either accepts `--explain`. Select one branch, snapshot or commit, or give a positive revision ceiling on the active branch with `--rev` or `--at`.
+- [`--where` predicates](query-engine.md#filtering-by-metadata) apply before statistics and ranking. Multiple predicates and the key prefix must all match. `search-diff`, `bisect` and `eval` evaluate the same scope separately at each view.
+- [`context`](memory.md#graph-context-in-one-call) ranks seeds and expands graph edges under one shared lock. Apply prefix and metadata constraints to every node. The node budget includes seeds. Check `truncated` when interpreting an incomplete neighborhood.
+- [`blame DB ID`](branches.md#field-provenance) reports the origin of each current JSON field on the selected first-parent path. A history cutoff may leave only a lower bound on field age and an unknown commit.
 - `batch DB` accepts the operations in the legacy examples below, plus typed puts. Use exactly one of `doc`, `text` and `base64`. Blank lines are ignored. Nonfatal validation and lookup errors are replies in the stream. Each successful mutation is independent. A framing, storage or integrity failure may end the session.
 - `batch DB --atomic` accepts mutations only. Replies follow publication. A rejected request includes its physical line number and leaves the group unpublished. Earlier staged edits affect subsequent writes. Restore sources are read from committed history. The group limit is 65,536 frames and 32 MiB of encoded row data. A format 2 batch input line is limited to 32 MiB.
 - `import DB FILE --id-field FIELD` reads raw JSONL objects. It commits groups after 16,384 rows or 8 MiB of staged rows. An invalid object can leave a committed prefix. Use the atomic batch option for all-or-nothing edits.

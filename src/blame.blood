@@ -1,0 +1,95 @@
+namespace blooddb
+
+// Track values only while they are byte-identical to the selected JSON
+// document. Like a field merge, decoded keys ignore top-level member order,
+// while a nested value (including number spelling) is an opaque JSON token.
+priv struct FieldOrigin {
+    name: str
+    rev: u64 = 0
+    commit: u64 = 0
+    truncated: bool = false
+}
+
+priv fn blame_fields(raw: [u8], seed: std.crypto.SipKey) -> std.SecureMap<str, str> fails { Error } {
+    let names: std.SecureMap<str, bool> = std.SecureMap.with_key(seed)
+    split_fields(raw, seed, mut names) catch { std.json.Bad { .. } => fail err("ERR_CORRUPT"), _ => ? }
+}
+
+// Both the row chain and the first-parent publication chain run backwards.
+// Locate each row in its own transaction, including duplicate writes to one
+// key in an atomic batch. Never infer a generation from a revision number.
+priv fn owning_commit(fd: std.os.Fd, mut state: State, at: u64, row: Row)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    while at < state.rows {
+        if state.parent.at == 0 { fail err("ERR_CORRUPT") }
+        let parent = commit_at(fd, state.parent, state.start)?
+        if parent.gen >= state.gen || parent.latest > state.latest { fail err("ERR_CORRUPT") }
+        state = move parent
+    }
+    if at >= state.limit || row.h.size > state.limit - at || row.h.rev > state.latest ||
+        (state.op != RETAIN && row.h.rev <= state.latest - state.count) { fail err("ERR_CORRUPT") }
+}
+
+priv fn trace_fields(fd: std.os.Fd, db: Database, mut w: Window, move row: Row) -> Vec<FieldOrigin>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if row.h.kind != 1 { fail err("ERR_INVALID_ARG") }
+    let head = blame_fields(payload(w, row), db.seed)?
+    let keys = head.keys_view()
+    let values = head.values_view()
+    let origins: Vec<FieldOrigin> = Vec.with_capacity(keys.len)
+    let pending: Vec<u64> = Vec.with_capacity(keys.len)
+    for i in 0..keys.len {
+        origins.push(FieldOrigin { name: keys[i].clone() })
+        pending.push(i)
+    }
+    let state = db.view.state.clone()
+    let at = w.start + row.start
+    owning_commit(fd, mut state, at, row)?
+    while !pending.is_empty() {
+        let rev = row.h.rev
+        // Retention packs surviving rows into synthetic transactions. The
+        // original commit ID is unavailable even when the revision is exact.
+        let commit = if state.op == RETAIN { 0u64 } else { state.gen }
+        let next = row.h.prev
+        let truncated = next == 0 && state.op == RETAIN && rev <= db.floor && rev > 1
+        let previous: std.SecureMap<str, str> = std.SecureMap.with_key(db.seed)
+        if next != 0 {
+            row = historical_row(fd, mut w, next, at, row.id, rev - 1)?
+            at = next
+            owning_commit(fd, mut state, at, row)?
+            if row.h.kind == 1 { previous = blame_fields(payload(w, row), db.seed)? }
+        }
+        let remaining: u64 = 0
+        for j in 0..pending.len() {
+            let i = pending[j]
+            if previous.index_of_str_opt(keys[i]) is .Some(pos) && previous.values_view()[pos] == values[i] {
+                pending[remaining] = i
+                remaining += 1
+            } else {
+                origins[i].rev = rev
+                origins[i].commit = commit
+                origins[i].truncated = truncated
+            }
+        }
+        pending.truncate(remaining)
+    }
+    origins.sort_by(|x: FieldOrigin, y: FieldOrigin| -> Ordering { std.bytes.cmp(x.name, y.name) })
+    origins
+}
+
+priv fn blame_key(fd: std.os.Fd, db: Database, id: str, rev: Option<u64>, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let w = window()
+    let row = resolve2(fd, db, mut pc, mut w, id, rev)?
+    let selected = row.h.rev
+    let fields = trace_fields(fd, db, mut w, move row)?
+    let result = "{\"id\":${std.json.encode(id)},\"commit\":${db.view.state.gen},\"rev\":$selected,\"fields\":["
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let origin = if f.commit == 0 { "null" } else { "${f.commit}" }
+        if i != 0 { result.push(",") }
+        result.push("{\"field\":${std.json.encode(f.name)},\"rev\":${f.rev},\"commit\":$origin,\"truncated\":${f.truncated}}")
+    }
+    result.push("]}")
+    out(result)?
+}

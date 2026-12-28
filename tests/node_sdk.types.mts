@@ -2,6 +2,20 @@
 import {openCli, openWasm, type Database, type Edit, type Row} from "../bindings/node/blooddb.mjs";
 
 function exercise(db: Database) {
+  const gates = {assertions: ["booking/:arrival<@departure"], uniqueRelations: "tier",
+    disjointRelations: ["approved,rejected"], noDanglingEdges: true, atomicPrefixes: "policy/"};
+  const gated = db.review("agent", {...gates, overlapThreshold: 0.95, jsonFields: true});
+  gated.semantic_overlaps?.[0].cosine.toFixed();
+  gated.invariant_violations?.[0].rule.toUpperCase();
+  const plan = db.previewMerge("agent", gates);
+  for (const issue of plan.ontology_violations ?? []) {
+    if (issue.kind === "unique_relation") issue.targets.join(",");
+  }
+  db.merge("agent", {...gates, ifHead: plan.ours, ifSource: plan.theirs});
+  // @ts-expect-error Overlap warnings belong to review.
+  db.previewMerge("agent", {overlapThreshold: 1});
+  // @ts-expect-error Select only one filter.
+  db.review("agent", {only: ["x"], exclude: ["y"]});
   const branch = db.branch("agent", {snapshot: "before"});
   const edits: Edit[] = [
     {op: "put", id: "guide", doc: {tags: ["first"], active: true}},
@@ -34,6 +48,30 @@ function exercise(db: Database) {
   db.search({text: "first", vector: [1, 0]}, {at: 1}).hits[0].text_score?.toFixed();
   // @ts-expect-error Revision and snapshot are exclusive.
   db.search({text: "first"}, {at: 1, snapshot: "before"});
+  db.blame("guide", {branch: "agent", rev: 1}).fields[0].commit?.toFixed();
+  const scoped = {where: ["active=true", "tags~=first"], explain: true, snapshot: "before"} as const;
+  db.search("guide", scoped).hits[0].explain?.cosine?.toFixed();
+  db.search({text: "first"}, scoped).hits[0].explain?.bm25?.terms[0].contribution.toFixed();
+  const context = db.context({text: "first", vectorId: "guide"}, {...scoped, hops: 2, direction: "both"});
+  for (const node of context.nodes) {
+    if (node.found && node.type === "json") Object.keys(node.doc);
+    if (node.found && node.type === "text") node.text.toLowerCase();
+    if (node.found && node.type === "bytes") node.base64.toLowerCase();
+  }
+  db.context({vector: [1, 0]}, {rev: 2, where: "active?", maxNodes: 10, maxEdges: 12});
+  db.searchDiff("rev:1", "rev:2", {text: "tag"}, {where: ["tags~=first"]});
+  db.bisect({text: "tag"}, {where: "active?", expect: "doc", top: 3});
+  db.eval([{text: "tag", id: "q", relevant: ["doc"]}], {compare: ["rev:1", "rev:2"], where: "active?"});
+  // @ts-expect-error Context needs at least one retrieval channel.
+  db.context({});
+  // @ts-expect-error Only one source of vector coordinates is allowed.
+  db.context({vector: [1], vectorId: "key"});
+  // @ts-expect-error Prefix filters are strings.
+  db.search([1], {where: [true]});
+  // @ts-expect-error A historical search cannot mix revision and snapshot.
+  db.search("guide", {rev: 1, snapshot: "before"});
+  // @ts-expect-error Direction is a closed union.
+  db.context({text: "first"}, {direction: "any"});
   db.review("agent", {protect: ["a"]}).documents.conflicts[0]?.fields.join(",");
   db.searchDiff("rev:1", "branch:agent", {text: "first"}).results[0]?.rank_delta?.toFixed();
   const trace = db.bisect({text: "a"}, {top: 1, expect: "a"});

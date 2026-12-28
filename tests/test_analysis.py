@@ -77,6 +77,81 @@ class Analysis(StoreCase):
             self.fail_with("ERR_INVALID_ARG", *args, "--max-steps", n)
             self.fail_with("ERR_INVALID_ARG", *args[:-1], n)
 
+    def test_bisect_reuses_only_unchanged_rows_and_preserves_shared_revision_steps(self):
+        self.atomic(*(dict(op="put", id=f"p/{i:03}", text="fixed") for i in range(600)))
+        self.raw("put", "p/002", "target", "--type", "text")
+        self.raw("index", "create", "--field", "n")
+        self.raw("put", "p/002", "other", "--type", "text")
+        self.raw("put", "p/002", "target", "--type", "text")
+        self.raw("delete", "p/002")
+        report = self.result("bisect", "--text", "target", "--prefix", "p/", "--expect", "p/002", "--top", "1")
+        self.assertEqual(report["steps"], 6)
+        self.assertEqual([(t["from_commit"], t["to_commit"]) for t in report["transitions"]],
+                         [(1, 2), (3, 4), (4, 5), (5, 6)])
+        self.assertEqual(report["culprit_rev"], 604)
+        self.assertEqual(report["culprit_changes"]["documents"]["deleted"], ["p/002"])
+
+    def test_bisect_interleaved_edits_cross_fold_and_partial_window(self):
+        # Four further edits fit in the inherited 508-row tail. The next
+        # one folds it into the tree. Unrelated main edits interleave them.
+        self.atomic(*(dict(op="put", id=f"z/{i:03}", doc={"n": i}) for i in range(507)),
+                    dict(op="put", id="focus", doc={"body": "keyword", "show": True}))
+        self.raw("branch", "create", "worker")
+        points = [(1, 508, True)]
+        for i in range(10):
+            self.raw("put", "focus", '{"body":"main"}')
+            self.raw("put", "focus", json.dumps({"body": "keyword", "show": bool(i % 2)}),
+                     "--branch", "worker")
+            points.append((4 + 2 * i, 510 + 2 * i, bool(i % 2)))
+        before = self.db.read_bytes()
+        args = ("bisect", "--branch", "worker", "--text", "keyword", "--expect", "focus",
+                "--top", "1", "--where", "show=true")
+        for extra, selected in (((), points), (("--max-steps", "7"), points[-7:]),
+                                (("--from", "512", "--to", "522"), points[2:8])):
+            report = self.result(*args, *extra)
+            self.assertEqual(report["steps"], len(selected))
+            expected = [(a[0], b[0], a[1], b[1], "recovered" if b[2] else "regressed")
+                        for a, b in zip(selected, selected[1:])]
+            self.assertEqual([(t["from_commit"], t["to_commit"], t["from_rev"], t["to_rev"], t["type"])
+                              for t in report["transitions"]], expected)
+            self.assertEqual(report["passing"], selected[-1][2])
+            self.assertEqual(report["truncated"], "--max-steps" in extra)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_bisect_recomputes_tie_positions_when_earlier_keys_appear(self):
+        # The older "b" row acquires a different key position without changing
+        # its checksum, term frequency, document length or revision.
+        self.atomic(*(dict(op="put", id=f"z/{i:03}", text="word") for i in reversed(range(512))),
+                    dict(op="put", id="b", text="word"))
+        self.raw("put", "a", "word", "--type", "text")
+        self.raw("delete", "a")
+        report = self.result("bisect", "--text", "word", "--expect", "b", "--top", "1")
+        self.assertEqual([(t["type"], t["from_commit"], t["to_commit"]) for t in report["transitions"]],
+                         [("regressed", 1, 2), ("recovered", 2, 3)])
+        self.assertEqual(report["rank"], 1)
+
+    def test_bisect_rechecks_vector_links_and_metadata_independently(self):
+        self.atomic(dict(op="vector", id="a", vector=[1, 0]),
+                    dict(op="vector", id="b", vector=[0, 1]),
+                    dict(op="put", id="a", doc={"visible": True}),
+                    dict(op="put", id="b", doc={"visible": True}))
+        self.raw("put", "a", '{"visible":false}')
+        self.raw("put", "a", '{"visible":true}')
+        self.raw("vector", "put", "a", "[1]")
+        self.raw("vector", "put", "a", "[1,0]")
+        self.raw("vector", "delete", "a")
+        self.raw("vector", "put", "a", "[1,0]")
+        self.raw("vector", "put", "a", "[-1,0]")
+        query = ["--text", "absent", "--vector", "[1,0]", "--where", "visible=true"]
+        results = [self.result("search", *query, "--commit", str(i), "--limit", "1")["hits"][0]["id"]
+                   for i in range(1, 9)]
+        self.assertEqual(results, ["a", "b"] * 4)
+        report = self.result("bisect", *query, "--expect", "a", "--top", "1")
+        self.assertEqual([r["to_commit"] for r in report["transitions"]], list(range(2, 9)))
+        self.assertEqual([r["type"] for r in report["transitions"]], ["regressed", "recovered"] * 3 + ["regressed"])
+        self.assertEqual(report["culprit_commit"], 8)
+        self.assertEqual(report["culprit_changes"]["vectors"]["updated"], ["a"])
+
     def test_bisect_identifies_merge_before_same_revision_index(self):
         self.raw("put", "a", "hit", "--type", "text")
         self.raw("branch", "create", "test")
@@ -154,6 +229,81 @@ class Analysis(StoreCase):
         self.assertFalse(result["regressed"])
         self.assertTrue(result["queries"][0]["improved"])
         self.assertTrue(result["queries"][1]["regressed"])
+
+    def test_batched_eval_term_isolation_dimensions_and_partial_revisions(self):
+        self.atomic(dict(op="put", id="a", text="q255 shared"),
+                    dict(op="put", id="b", text="q511 shared"),
+                    dict(op="vector", id="c", vector=[1, 0]),
+                    dict(op="vector", id="d", vector=[1]))
+        qs = [dict(id="first", text=" ".join(f"q{i}" for i in range(256)), relevant=["a"]),
+              dict(id="second", text=" ".join(f"q{i}" for i in range(256, 512)), relevant=["b"]),
+              dict(id="third", text="absent", vector=[1, 0], relevant=["c"]),
+              dict(id="fourth", text="absent", vector=[1], relevant=["d"]),
+              dict(id="fifth", text="q255 Q255", relevant=["b"])]
+        args = ("eval", "--compare", "rev:2", "rev:4", "--suite-stdin", "--k", "1")
+        report = self.result(*args, data=lines(qs))
+        self.assertEqual([q["from"]["recall"] for q in report["queries"]], [1, 1, 0, 0, 0])
+        self.assertEqual([q["to"]["recall"] for q in report["queries"]], [1, 1, 1, 1, 0])
+        for q, actual in zip(qs, report["queries"]):
+            self.assertEqual(self.result(*args, data=lines([q]))["queries"][0], actual)
+        qs[0]["text"] += " q256"
+        self.fail_with("ERR_LIMIT_EXCEEDED", *args, data=lines(qs))
+
+    def test_partial_revision_cannot_reuse_a_later_head_as_its_visible_row(self):
+        self.atomic(dict(op="put", id="a", doc={"name": "hit", "visible": True}),
+                    dict(op="put", id="b", doc={"name": "other", "visible": True}),
+                    dict(op="vector", id="a", vector=[1, 0]),
+                    dict(op="vector", id="b", vector=[0, 1]),
+                    dict(op="put", id="a", doc={"name": "other", "visible": False}),
+                    dict(op="vector", id="a", vector=[-1, 0]))
+        self.raw("snapshot", "create", "late")
+        self.raw("put", "unrelated", "{}")
+        q = dict(id="q", text="hit", vector=[1, 0], relevant=["a"], k=1)
+        for before, after in (("rev:4", "snapshot:late"), ("rev:4", "branch:main")):
+            for a, b, expected in ((before, after, (1, 0)), (after, before, (0, 1))):
+                row, = self.result("eval", "--suite-stdin", "--compare", a, b, "--where", "visible=true",
+                                   data=lines([q]))["queries"]
+                self.assertEqual((row["from"]["recall"], row["to"]["recall"]), expected)
+                diff = self.result("search-diff", "--text", "hit", "--vector", "[1,0]", "--where", "visible=true",
+                                   "--from", a, "--to", b, "--limit", "1")
+                self.assertEqual((diff["summary"]["entered"], diff["summary"]["exited"]), (1, 1))
+
+    def test_eval_reuses_only_identical_complete_embedding_ranges(self):
+        self.atomic(dict(op="put", id="p/a", doc={"name": "hit", "visible": True}),
+                    dict(op="put", id="p/b", doc={"name": "other", "visible": True}),
+                    dict(op="vector", id="p/a", vector=[1, 0]),
+                    dict(op="vector", id="p/b", vector=[0, 1]),
+                    dict(op="vector", id="p/c", vector=[1]))
+        self.raw("snapshot", "create", "base")
+        cases = [
+            ("put", "p/a", '{"name":"changed","visible":false}'),
+            ("vector", "put", "p/a", "[-1,0]"),
+            ("vector", "put", "p/c", "[1,0]"),
+            ("vector", "put", "p/d", "[0,1]"),
+            ("vector", "delete", "p/b"),
+        ]
+        for change in cases:
+            self.raw(*change)
+            for scope in ([], ["--where", "visible=true"]):
+                # Include one query for each possible hit to reconstruct
+                # every individual rank from MRR without comparing means.
+                expected, suite = [], []
+                for text, vector in (("hit", [1, 0]), ("other", [0, 1]), ("absent", [1])):
+                    ranks = []
+                    for selector in (["--snapshot", "base"], ["--branch", "main"]):
+                        hits = self.result("search", "--text", text, "--vector", json.dumps(vector), "--prefix", "p/",
+                                           *scope, *selector)["hits"]
+                        ranks.append({h["id"]: i for i, h in enumerate(hits, 1)})
+                    for key in ("p/a", "p/b", "p/c", "p/d"):
+                        suite.append(dict(id=f"{text}-{key}", text=text, vector=vector, relevant=[key]))
+                        expected.append([r.get(key) for r in ranks])
+                for sides, targets in ((["snapshot:base", "branch:main"], expected),
+                                       (["branch:main", "snapshot:base"], [e[::-1] for e in expected])):
+                    report = self.result("eval", "--suite-stdin", "--compare", *sides,
+                                         "--prefix", "p/", *scope, data=lines(suite))
+                    for row, ranks in zip(report["queries"], targets, strict=True):
+                        for side, rank in zip(("from", "to"), ranks, strict=True):
+                            self.assertAlmostEqual(row[side]["mrr"], 1 / rank if rank else 0)
 
     def test_invalid_suites(self):
         args = ("eval", "--compare", "branch:main", "branch:main", "--suite-stdin")

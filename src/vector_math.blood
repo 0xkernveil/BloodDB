@@ -1,7 +1,7 @@
 namespace blooddb
 
 /// Inputs are equal length, nonempty IEEE-754 f32 vectors in little-endian
-/// order. The caller validates lengths and excludes zero and nonfinite rows.
+/// order. The caller validates lengths and the query. A bad row scores NaN.
 /// Reading byte slices allows an unaligned payload inside a log record.
 priv fn component(b: [u8], at: u64) -> f64 {
     std.f32.from_bits(std.bytes.load_u32_le(b, at)).to_f64()
@@ -25,44 +25,104 @@ priv fn wide_cosine(a: [u8], b: [u8]) -> f64 {
         dot += x * y
         at += 4
     }
+    // A finite, nonzero f32 always has a finite positive square in f64.
+    // Test before division and clamping, including NaNs in any SIMD lane.
+    if !aa.is_finite() || aa == 0.0 { return std.f64.NAN }
     cosine_ratio(dot, aa, bb)
 }
 
-@inline(never)
-priv fn cosine(a: [u8], b: [u8]) -> f64 {
-    let aa: f64 = 0.0
+// Preserve the exact lane order, 256-component fold and scalar remainder
+// used by the original pairwise kernel. One norm serves the whole scan.
+priv fn query_energy(b: [u8]) -> f64 {
     let bb: f64 = 0.0
+    let at: u64 = 0
+    while at + 16 <= b.len {
+        let end = std.num.min(at + 1024, b.len)
+        let yy = std.simd.f32x4.splat(0.0)
+        while at + 16 <= end {
+            let y = std.simd.f32x4.load(b, at)
+            yy = std.simd.f32x4.add(yy, std.simd.f32x4.mul(y, y))
+            at += 16
+        }
+        bb += std.simd.f32x4.reduce_add(yy).to_f64()
+    }
+    while at < b.len {
+        let y = component(b, at)
+        bb += y * y
+        at += 4
+    }
+    bb
+}
+
+@inline(never)
+priv fn cosine_and_energy(a: [u8], b: [u8], bb: f64) -> (f64, f64) {
+    cosine_kernel(a, b, 0.0, bb, false)
+}
+
+priv fn cosine(a: [u8], b: [u8], bb: f64) -> f64 {
+    let (score, _) = cosine_and_energy(a, b, bb)
+    score
+}
+
+@inline(never)
+priv fn cosine_known(a: [u8], b: [u8], aa: f64, bb: f64) -> f64 {
+    let (score, _) = cosine_kernel(a, b, aa, bb, true)
+    score
+}
+
+// Specialize a dot-only loop for suites with several distinct queries of
+// the same dimension. Both paths use exactly the same ordered reductions.
+@inline(always)
+priv fn cosine_kernel(a: [u8], b: [u8], energy: f64, bb: f64, known: bool) -> (f64, f64) {
+    let aa = energy
     let dot: f64 = 0.0
     let at: u64 = 0
     // Fold short partial sums into f64 to bound rounding error on long rows.
     while at + 16 <= a.len {
         let end = std.num.min(at + 1024, a.len)
         let xx = std.simd.f32x4.splat(0.0)
-        let yy = std.simd.f32x4.splat(0.0)
         let xy = std.simd.f32x4.splat(0.0)
+        // Issue four loads per stream together. Accumulate in lane order to
+        // keep ties and returned scores bit-identical across the cutoff.
+        while at + 64 <= end {
+            let x0 = std.simd.f32x4.load(a, at)
+            let y0 = std.simd.f32x4.load(b, at)
+            let x1 = std.simd.f32x4.load(a, at + 16)
+            let y1 = std.simd.f32x4.load(b, at + 16)
+            let x2 = std.simd.f32x4.load(a, at + 32)
+            let y2 = std.simd.f32x4.load(b, at + 32)
+            let x3 = std.simd.f32x4.load(a, at + 48)
+            let y3 = std.simd.f32x4.load(b, at + 48)
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x0, x0)) }
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x0, y0))
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x1, x1)) }
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x1, y1))
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x2, x2)) }
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x2, y2))
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x3, x3)) }
+            xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x3, y3))
+            at += 64
+        }
         while at + 16 <= end {
             let x = std.simd.f32x4.load(a, at)
             let y = std.simd.f32x4.load(b, at)
-            xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x, x))
-            yy = std.simd.f32x4.add(yy, std.simd.f32x4.mul(y, y))
+            if !known { xx = std.simd.f32x4.add(xx, std.simd.f32x4.mul(x, x)) }
             xy = std.simd.f32x4.add(xy, std.simd.f32x4.mul(x, y))
             at += 16
         }
-        aa += std.simd.f32x4.reduce_add(xx).to_f64()
-        bb += std.simd.f32x4.reduce_add(yy).to_f64()
+        if !known { aa += std.simd.f32x4.reduce_add(xx).to_f64() }
         dot += std.simd.f32x4.reduce_add(xy).to_f64()
     }
     while at < a.len {
         let x = component(a, at)
         let y = component(b, at)
-        aa += x * x
-        bb += y * y
+        if !known { aa += x * x }
         dot += x * y
         at += 4
     }
     // Squaring a finite f32 can still underflow or overflow in a SIMD lane.
     if !aa.is_finite() || !bb.is_finite() || !dot.is_finite() || aa < 1e-20 || bb < 1e-20 {
-        return wide_cosine(a, b)
+        return (wide_cosine(a, b), aa)
     }
-    cosine_ratio(dot, aa, bb)
+    (cosine_ratio(dot, aa, bb), aa)
 }

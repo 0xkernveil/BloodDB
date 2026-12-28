@@ -60,7 +60,7 @@ function updateViews(branches, snaps, log) {
 }
 
 function clearAnalysis() {
-  for (const id of ["ranks", "transitions", "metrics"]) el(id).replaceChildren();
+  for (const id of ["ranks", "neighborhood", "transitions", "metrics"]) el(id).replaceChildren();
 }
 
 let proposal;
@@ -68,6 +68,8 @@ function clearReview() {
   proposal = null;
   el("proposal").hidden = true;
   el("summary").replaceChildren();
+  el("gate-results").replaceChildren();
+  el("merge").disabled = true;
   el("changes").replaceChildren();
 }
 
@@ -84,6 +86,60 @@ function fields(before, after) {
   return rows.length ? rows : [["Value", value(before), value(after)]];
 }
 
+const gateInputs = {"assertions": "--assert", "unique-relations": "--unique-relation",
+  "disjoint-relations": "--disjoint-relations", "atomic-prefixes": "--atomic-prefix"};
+
+function gateOptions() {
+  const args = [];
+  for (const [id, flag] of Object.entries(gateInputs)) {
+    // Spaces and tabs can be part of a prefix, relation or literal.
+    for (const line of el(id).value.split(/\r?\n/)) {
+      if (line.length) args.push(flag + "=" + line);
+    }
+  }
+  if (el("no-dangling-edges").checked) args.push("--no-dangling-edges");
+  return args;
+}
+
+function renderGates(plan, review) {
+  const node = el("gate-results");
+  node.replaceChildren();
+  const problems = [];
+  for (const v of plan.invariant_violations ?? []) {
+    problems.push([v.id, v.rule, v.reason === "not_json" ? "Expected JSON" : "Assertion failed"]);
+  }
+  for (const v of plan.ontology_violations ?? []) {
+    if (v.kind === "unique_relation") problems.push([v.from, "Unique " + v.relation, v.targets.join(" · ")]);
+    if (v.kind === "disjoint_relations") problems.push([v.from + " → " + v.to, "Disjoint", v.relations.join(" / ")]);
+    if (v.kind === "dangling_edge") problems.push([v.from + " → " + v.to, v.relation, "Missing " + v.missing]);
+  }
+  if (problems.length) node.append(element("h3", "Merge blocked"), table(["Entity", "Rule", "Finding"], problems));
+  if (review.semantic_overlaps?.length) {
+    node.append(element("h3", "Similar notes · warning only" + (review.overlaps_truncated ? " · top 64" : "")),
+      table(["Incoming", "Candidate", "Cosine", "Shared neighbors"], review.semantic_overlaps.map(pair =>
+        [pair.theirs_id, pair.ours_id, pair.cosine.toFixed(5), pair.shared_neighbors.join(", ") || "—"])));
+  }
+  return problems.length;
+}
+
+function renderSummary(report, full = report) {
+  const {documents: docs, vectors, edges, protected_modifications: locked, verdict, source, target} = report;
+  const counts = ["added", "updated", "deleted"].map((kind, i) => {
+    const total = docs[kind].length + vectors[kind].length + (edges[kind] ?? edges.removed).length;
+    return badge(["+ ", "~ ", "− "][i] + total + " " + kind);
+  });
+  const summary = el("summary");
+  summary.replaceChildren();
+  if (report !== full) summary.append(element("strong", "Selection"));
+  summary.append(badge(verdict, verdict === "CLEAN" ? "good" : verdict === "BLOCKED" ? "bad" : "warn"),
+    ...counts, badge(docs.conflicts.filter(c => !c.auto_mergeable).length + " conflicts"), badge(vectors.stale_embeddings.length + " stale embeddings"),
+    badge(locked.length + " protected modifications"), badge(target + " #" + report.ours + " ← " + source + " #" + report.theirs));
+  if (full.protected_modifications.length > locked.length) {
+    summary.append(element("strong", "Full proposal"), badge(full.verdict, "bad"),
+      badge(full.protected_modifications.length + " protected modifications"));
+  }
+}
+
 function reviewBranches() {
   clearReview();
   const source = el("source").value, target = el("target").value;
@@ -92,15 +148,13 @@ function reviewBranches() {
     return;
   }
   const prefixes = el("protect").value.split(",").map(x => x.trim()).filter(Boolean);
-  const report = db.json(["review", source, "--into", target, ...prefixes.flatMap(p => ["--protect", p])]);
-  const {documents: docs, vectors, edges, protected_modifications: locked, verdict} = report;
-  const counts = ["added", "updated", "deleted"].map((kind, i) => {
-    const total = docs[kind].length + vectors[kind].length + (edges[kind] ?? edges.removed).length;
-    return badge(["+ ", "~ ", "− "][i] + total + " " + kind);
-  });
-  el("summary").replaceChildren(badge(verdict, verdict === "CLEAN" ? "good" : verdict === "BLOCKED" ? "bad" : "warn"),
-    ...counts, badge(docs.conflicts.length + " conflicts"), badge(vectors.stale_embeddings.length + " stale embeddings"),
-    badge(locked.length + " protected modifications"), badge(target + " #" + report.ours + " ← " + source + " #" + report.theirs));
+  const gates = gateOptions();
+  const threshold = el("overlap-threshold").value;
+  const reviewArgs = ["review", source, "--into", target, ...prefixes.flatMap(p => ["--protect", p])];
+  reviewArgs.push("--json-fields", ...gates);
+  if (threshold) reviewArgs.push("--overlap-threshold", threshold);
+  const report = db.json(reviewArgs);
+  const {documents: docs, vectors, edges, protected_modifications: locked} = report;
   // The target may have unrelated edits that are absent from this proposal.
   const keys = new Set();
   for (const kind of ["added", "updated", "deleted"]) {
@@ -108,7 +162,11 @@ function reviewBranches() {
     for (const id of vectors[kind]) keys.add("@vector/" + id);
     for (const id of edges[kind] ?? edges.removed) keys.add(id);
   }
-  if (!keys.size) return;
+  if (!keys.size) {
+    renderSummary(report);
+    renderGates(report, report);
+    return;
+  }
   const diff = parseForDisplay(text(db.execute(["diff", "branch:" + target, "branch:" + source, "--values"])));
   const entries = [];
   const conflicts = new Map(docs.conflicts.map(c => [c.id, c]));
@@ -129,12 +187,13 @@ function reviewBranches() {
     if (box.disabled) label.append(badge("Protected", "bad"));
     if (stale) label.append(badge("Stale embedding", "warn"));
     if (conflict) label.append(badge(conflict.auto_mergeable ? "Auto-mergeable" :
+      conflict.reason === "atomic_prefix" ? "Atomic conflict" :
       conflict.reason === "field_limit_exceeded" ? "Field merge limit exceeded" : "Conflict " + conflict.fields.join(", "), "bad"));
     entries.push({box, id, effective});
     el("changes").append(label, table(["Field", target, source], fields(before, after)));
   }
   if (entries.length !== keys.size) throw new Error("Incomplete comparison. Merge disabled.");
-  proposal = {report, entries};
+  proposal = {report, entries, gates, reviewArgs};
   el("proposal").hidden = false;
   previewMerge();
 }
@@ -148,7 +207,9 @@ function edgeParts(key) {
 function previewMerge() {
   el("merge").disabled = true;
   if (!proposal) return;
-  const {report, entries} = proposal;
+  const {report, entries, gates, reviewArgs} = proposal;
+  proposal.args = null;
+  el("gate-results").replaceChildren();
   const only = el("selection").value !== "exclude";
   const ids = new Set(entries.filter(e => e.box.checked === only).map(e => e.id));
   let blocked = false;
@@ -159,17 +220,28 @@ function previewMerge() {
     effective.textContent = included ? "Included" : "Skipped";
     if (included !== box.checked) blocked = true;
   }
-  if (blocked) return show("preview", "Resolve linked selections. Match the Included / Skipped labels or switch mode.");
-  if (!entries.some(e => e.box.checked)) return show("preview", "Select at least one change.");
-  const args = ["merge", report.source, "--branch", report.target, "--json-fields",
+  if (blocked || !entries.some(e => e.box.checked)) {
+    renderSummary(report);
+    return show("preview", blocked ? "Resolve linked selections. Match the Included / Skipped labels or switch mode."
+      : "Select at least one change.");
+  }
+  const selection = [...ids].map(id => (only ? "--only=" : "--exclude=") + id);
+  const args = ["merge", report.source, "--branch", report.target, "--json-fields", ...gates,
     "--if-head", String(report.ours), "--if-source-head", String(report.theirs),
-    ...[...ids].map(id => (only ? "--only=" : "--exclude=") + id)];
+    ...selection];
   try {
     const plan = db.json([...args, "--preview"]);
     show("preview", plan.changes + (plan.changes === 1 ? " write · " : " writes · ") + plan.resolved + " resolved · " + plan.conflicts.length + " conflicts");
-    proposal.args = args;
-    el("merge").disabled = !plan.changes || !!plan.conflicts.length;
-  } catch (error) { show("preview", error.message); }
+    // Equal-target vectors can contribute overlaps without a visible checkbox.
+    const selected = selection.length ? db.json([...reviewArgs, ...selection]) : report;
+    renderSummary(selected, report);
+    const problems = renderGates(plan, selected);
+    el("merge").disabled = !plan.changes || !!plan.conflicts.length || !!problems;
+    if (!el("merge").disabled) proposal.args = args;
+  } catch (error) {
+    renderSummary(report);
+    show("preview", error.message);
+  }
 }
 
 function mergeProposal() {
@@ -180,30 +252,95 @@ function mergeProposal() {
   show("summary", "Merged " + result.changes + " changes into " + report.target + " · commit #" + result.commit);
 }
 
-function searchArgs() {
-  const vector = el("vector").value.trim();
-  return ["--text", el("terms").value, ...(vector ? ["--vector", vector] : [])];
+function retrievalFilters() {
+  const prefix = el("id-prefix").value;
+  // Non-ASCII whitespace can be part of a predicate identifier or literal.
+  const predicates = el("predicates").value.split("\n")
+    .map(line => line.replace(/^[ \t\r]+|[ \t\r]+$/g, "")).filter(Boolean);
+  return [...(prefix ? ["--prefix", prefix] : []), ...predicates.flatMap(line => ["--where", line])];
+}
+
+function searchArgs(allowVector = false) {
+  const text = el("terms").value, vector = el("vector").value.trim();
+  if (!text.trim() && !allowVector) throw new Error("Provide a text query for search diff or bisect.");
+  if (!text.trim() && !vector) throw new Error("Enter a text query, a vector or both.");
+  return [...(text.trim() ? ["--text", text] : []), ...(vector ? ["--vector", vector] : []),
+    ...retrievalFilters()];
+}
+
+function retrievalView() {
+  const view = /^(branch|snapshot|rev):(.+)$/.exec(el("to").value);
+  if (!view) throw new Error("Use branch:name, snapshot:name or rev:N.");
+  return ["--" + view[1], view[2], "--limit", el("top").value, ...(el("explain").checked ? ["--explain"] : [])];
+}
+
+const countLabel = (n, name) => n + " " + name + (n === 1 ? "" : "s");
+
+function hitTable(output, hits) {
+  if (!hits.length) return output.append(element("p", "No hits in this view."));
+  output.append(table(["Rank", "Document", "Score", "Text", "Vector"], hits.map((h, i) =>
+    [rank(i + 1), h.id, h.score.toFixed(5), rank(h.text_rank), rank(h.vector_rank ?? (h.rev ? i + 1 : null))])));
+  for (const hit of hits) {
+    if (!hit.explain) continue;
+    const {bm25, cosine, rrf} = hit.explain;
+    const details = element("details");
+    details.append(element("summary", hit.id + " · score details"));
+    if (rrf) details.append(element("p", "RRF · k = " + rrf.k + " · text " + rrf.text + " + vector " + rrf.vector));
+    if (cosine !== null) details.append(element("p", "Cosine " + cosine));
+    if (bm25) {
+      details.append(element("p", "BM25 · " + countLabel(bm25.documents, "document") + " · length " + (bm25.doc_len ?? "—") +
+        " · average " + bm25.avg_doc_len.toFixed(3)), table(["Term", "TF", "DF", "IDF", "Contribution"],
+        bm25.terms.map(t => [t.term, t.tf, t.df, t.idf.toFixed(6), t.contribution.toFixed(6)])));
+    }
+    output.append(details);
+  }
 }
 
 function rankings(compare) {
-  const dest = el("to").value;
-  const args = [...searchArgs(), "--limit", el("top").value];
   const output = el("ranks");
   output.replaceChildren();
   if (compare) {
-    const result = db.json(["search-diff", "--from", el("from").value, "--to", dest, ...args]);
+    const result = db.json(["search-diff", "--from", el("from").value, "--to", el("to").value,
+      ...searchArgs(), "--limit", el("top").value]);
     output.append(table(["Document", "Rank", "Change", "Text", "Vector"], result.results.map(r =>
       [r.id, shift(r.from_rank, r.to_rank), r.rank_delta === null ? r.status.toUpperCase() :
         (r.rank_delta > 0 ? "+" : "") + r.rank_delta, shift(r.from_text_rank, r.to_text_rank),
         shift(r.from_vector_rank, r.to_vector_rank)])));
   } else {
-    const view = /^(branch|snapshot|rev):(.+)$/.exec(dest);
-    if (!view) throw new Error("Use branch:name, snapshot:name or rev:N.");
-    const result = db.json(["search", ...args, view[1] === "rev" ? "--at" : "--" + view[1], view[2]]);
-    output.append(table(["Rank", "Document", "Score", "Text", "Vector"], result.hits.map((h, i) =>
-      [rank(i + 1), h.id, h.score.toFixed(5), rank(h.text_rank), rank(h.vector_rank)])));
-    if (!result.hits.length) output.append(element("p", "No hits in this view."));
+    const args = searchArgs(true);
+    const command = args[0] === "--vector" ? ["vector", "search", ...args.slice(1)] : ["search", ...args];
+    hitTable(output, db.json([...command, ...retrievalView()]).hits);
   }
+}
+
+function graphContext() {
+  const output = el("neighborhood");
+  output.replaceChildren();
+  const args = ["context", ...searchArgs(true), ...retrievalView()];
+  for (const name of ["hops", "direction", "max-nodes", "max-edges"]) args.push("--" + name, el(name).value);
+  if (el("relation").value) args.push("--relation", el("relation").value);
+  // One WASM call pins seeds, documents and edges. Keep arbitrary JSON
+  // numbers intact for display without changing how we format scores.
+  const raw = text(db.execute(args));
+  const {commit, rev, seeds, truncated} = JSON.parse(raw);
+  const {nodes, edges} = parseForDisplay(raw);
+  output.append(badge("Commit #" + commit + " · rev " + rev), badge(countLabel(nodes.length, "node")),
+    badge(countLabel(edges.length, "edge")));
+  if (truncated) output.append(badge("Truncated", "warn"));
+  output.append(element("h3", "Ranked seeds"));
+  hitTable(output, seeds);
+  if (nodes.length) output.append(element("h3", "Documents"));
+  for (const node of nodes) {
+    const detail = element("details");
+    detail.append(element("summary", (node.hop ? "Hop " + node.hop : "Seed") + " · " + node.id +
+      (node.found ? " · rev " + node.rev + " · " + node.type : " · missing")));
+    if (node.found) detail.append(element("pre", node.type === "text" ? node.text :
+      node.type === "bytes" ? node.base64 : JSON.stringify(node.doc, null, 2)));
+    output.append(detail);
+  }
+  if (edges.length) output.append(element("h3", "Connections"),
+    table(["From", "Relation", "To", "Rev", "Properties"], edges.map(e =>
+      [e.from, e.relation, e.to, e.rev, JSON.stringify(e.properties)])));
 }
 
 function bisectSearch() {
@@ -239,7 +376,7 @@ function evaluateSuite() {
   const output = el("metrics");
   output.replaceChildren();
   const r = db.json(["eval", "--suite-stdin", "--compare", el("from").value, el("to").value,
-    "--k", el("top").value], el("suite").value);
+    "--k", el("top").value, ...retrievalFilters()], el("suite").value);
   const delta = n => (n > 0 ? "+" : "") + n.toFixed(3);
   const metrics = ["recall", "mrr", "ndcg"];
   output.append(badge(r.regressed ? "Regression" : "No aggregate regression", r.regressed ? "bad" : "good"),

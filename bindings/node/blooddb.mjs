@@ -64,25 +64,53 @@ function record(value) {
 }
 
 const view = ["branch", "snapshot", "commit"];
+const retrieval = [...view, "at", "rev", "prefix", "limit", "where", "explain"];
 const write = ["branch", "ifHead"];
-const switches = ["failOnRegression", "dryRun", "jsonFields", "values", "incoming", "memory"];
+const gateRules = {
+  assertions: ["--assert", 4096], uniqueRelations: ["--unique-relation", 256],
+  disjointRelations: ["--disjoint-relations", 513], atomicPrefixes: ["--atomic-prefix", 256]
+};
+const mergeFlags = ["jsonFields", "only", "exclude", "noDanglingEdges", ...Object.keys(gateRules)];
+const switches = ["noDanglingEdges", "explain", "failOnRegression", "dryRun", "jsonFields", "values", "incoming", "memory"];
 function flags(options, allowed) {
   const keys = Object.keys(record(options));
-  if (keys.filter(k => view.includes(k) || k === "at").length > 1) throw new TypeError("Select one read view");
+  if (keys.filter(k => view.includes(k) || k === "at" || (k === "rev" && allowed.includes("at"))).length > 1) {
+    throw new TypeError("Select one read view");
+  }
   if (keys.includes("only") && keys.includes("exclude")) throw new TypeError("Choose only or exclude");
   const result = [];
   for (const key of keys) {
     if (!allowed.includes(key)) throw new TypeError("Unknown option " + key);
     const flag = "--" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
     const value = options[key];
-    if (["only", "exclude", "protect"].includes(key)) {
+    if (Object.hasOwn(gateRules, key)) {
+      const [option, width] = gateRules[key];
+      const rules = typeof value === "string" ? [value] : value;
+      if (!Array.isArray(rules) || !rules.length || rules.length > 16) throw new TypeError("Expected 1 to 16 rules");
+      for (const rule of rules) {
+        if (!string(rule) || Buffer.byteLength(rule) > width) throw new TypeError("Invalid rule length");
+        result.push(option + "=" + rule);
+      }
+    } else if (key === "overlapThreshold") {
+      if (!Number.isFinite(value) || value <= 0 || value > 1) throw new RangeError("Expected a threshold in (0, 1]");
+      result.push(flag, String(value));
+    } else if (key === "where") {
+      const predicates = typeof value === "string" ? [value] : value;
+      if (!Array.isArray(predicates) || !predicates.length || predicates.length > 16) {
+        throw new TypeError("Expected 1 to 16 predicates");
+      }
+      for (const predicate of predicates) {
+        if (!string(predicate) || Buffer.byteLength(predicate) > 4096) throw new TypeError("Invalid predicate length");
+        result.push(flag, predicate);
+      }
+    } else if (["only", "exclude", "protect"].includes(key)) {
       if (!Array.isArray(value) || !value.length) throw new TypeError("Expected a non-empty array");
       for (const id of value) {
         if (!string(id)) throw new TypeError("Empty ID");
         if (key === "protect") result.push(flag, id);
         else result.push(flag + "=" + id);
       }
-    } else if (["k", "top", "maxSteps"].includes(key)) {
+    } else if (["k", "top", "maxSteps", "hops", "maxNodes", "maxEdges"].includes(key)) {
       result.push(flag, integer(value, 1));
     } else if (switches.includes(key)) {
       if (typeof value !== "boolean") throw new TypeError("Expected a boolean for " + key);
@@ -125,9 +153,19 @@ function database(backend, invoke) {
   const rows = (args, data) => decoder.decode(execute(args, data)).split("\n").filter(Boolean).map(row => JSON.parse(row));
 
   function ranked(op, query, options) {
-    const {text, vector, ...extra} = record(query);
-    if (Object.keys(extra).length) throw new TypeError("Unknown search field");
-    const args = [op, "--text", string(text), ...options];
+    const {text, vector, vectorId, ...extra} = record(query);
+    if (Object.keys(extra).length || (op !== "context" && vectorId !== undefined)) {
+      throw new TypeError("Unknown search field");
+    }
+    const args = [op, ...options];
+    if (text !== undefined) args.push("--text", string(text));
+    else if (op !== "context" || (vector === undefined && vectorId === undefined)) {
+      throw new TypeError("Missing query");
+    }
+    if (vectorId !== undefined) {
+      if (vector !== undefined) throw new TypeError("Choose vector or vectorId");
+      args.push("--id", string(vectorId));
+    }
     if (vector === undefined) return json(args);
     const [mode, data] = embedding(vector);
     return json([...args, "--vector", mode], data);
@@ -166,6 +204,7 @@ function database(backend, invoke) {
       return rows(["get-many", ...selector, "--keys", listed(keys, 256), ...flags(extra, ["limit"])]);
     },
     getRaw(id, options = {}) { return execute(["get", id, "--raw", ...flags(options, [...view, "rev"])]); },
+    blame(id, options = {}) { return json(["blame", id, ...flags(options, [...view, "rev"])]); },
     history(id, options = {}) { return json(["history", id, ...flags(options, view)]).revisions; },
     delete(id, options = {}) { return json(["delete", id, ...flags(options, write)]); },
     restore(id, rev, options = {}) {
@@ -183,14 +222,14 @@ function database(backend, invoke) {
       return json(["diff", from, to, ...flags(options, ["values", "prefix"])]);
     },
     review(source, options = {}) {
-      return json(["review", source, ...flags(options, ["into", "protect"])]);
+      return json(["review", source, ...flags(options, ["into", "protect", "overlapThreshold", ...mergeFlags])]);
     },
     searchDiff(from, to, query, options = {}) {
-      return ranked("search-diff", query, ["--from", from, "--to", to, ...flags(options, ["limit", "prefix"])]);
+      return ranked("search-diff", query, ["--from", from, "--to", to, ...flags(options, ["limit", "prefix", "where"])]);
     },
     bisect(query, options) {
       const {from, to, ...extra} = record(options);
-      const args = flags(extra, ["branch", "prefix", "maxSteps", "top", "expect"]);
+      const args = flags(extra, ["branch", "prefix", "where", "maxSteps", "top", "expect"]);
       if (from !== undefined) args.push("--from", integer(from, 1));
       if (to !== undefined) args.push("--to", integer(to, 1));
       return ranked("bisect", query, args);
@@ -201,13 +240,13 @@ function database(backend, invoke) {
           queries.length < 1 || queries.length > 256) throw new TypeError("Expected two views and 1 to 256 queries");
       const data = Array.from(queries, q => encode(record(q))).join("\n");
       return json(["eval", "--suite-stdin", "--compare", ...compare,
-        ...flags(extra, ["prefix", "k", "failOnRegression"])], data);
+        ...flags(extra, ["prefix", "where", "k", "failOnRegression"])], data);
     },
     previewMerge(source, options = {}) {
-      return json(["merge", source, "--dry-run", ...flags(options, ["branch", "jsonFields", "base", "only", "exclude"])]);
+      return json(["merge", source, "--dry-run", ...flags(options, ["branch", "base", ...mergeFlags])]);
     },
     merge(source, options = {}) {
-      const args = flags(options, [...write, "jsonFields", "ifSource", "base", "only", "exclude"]);
+      const args = flags(options, [...write, "ifSource", "base", ...mergeFlags]);
       if (!Object.keys(options).includes("ifHead") || !Object.keys(options).includes("ifSource")) {
         throw new TypeError("Pass ifHead and ifSource from previewMerge");
       }
@@ -219,11 +258,14 @@ function database(backend, invoke) {
     },
     search(query, options = {}) {
       if (query && Object.hasOwn(query, "text")) {
-        return ranked("search", query, flags(options, [...view, "at", "prefix", "limit"]));
+        return ranked("search", query, flags(options, retrieval));
       }
       const [mode, data] = typeof query === "string" ? ["--id", undefined] : embedding(query);
       const selection = mode === "--id" ? [mode, query] : [mode];
-      return json(["vector", "search", ...selection, ...flags(options, [...view, "prefix", "limit"])], data);
+      return json(["vector", "search", ...selection, ...flags(options, retrieval)], data);
+    },
+    context(query, options = {}) {
+      return ranked("context", query, flags(options, [...retrieval, "hops", "direction", "relation", "maxNodes", "maxEdges"]));
     },
     putEdge(from, relation, to, doc = {}, options = {}) {
       return json(["edge", "add", from, relation, to, encode(record(doc)), ...flags(options, write)]);

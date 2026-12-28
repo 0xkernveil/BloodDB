@@ -109,6 +109,16 @@ int main(int argc, char **argv) {
     expect(mem, "[\"edge\",\"memory.bdb\",\"add\",\"v\",\"ref\",\"w\"]", 0, "\"rev\":2");
     expect(mem, "[\"edge\",\"memory.bdb\",\"list\",\"w\",\"--incoming\"]", 0, "\"from\":\"v\"");
     expect(mem, "[\"verify\",\"memory.bdb\"]", 0, "\"ok\":true");
+    expect(mem, "[\"put\",\"memory.bdb\",\"v\",\"{\\\"s\\\":\\\"seed\\\",\\\"n\\\":3}\"]", 0, "\"rev\":3");
+    expect(mem, "[\"put\",\"memory.bdb\",\"w\",\"{\\\"n\\\":4}\"]", 0, "\"rev\":4");
+    expect(mem, "[\"context\",\"memory.bdb\",\"--text\",\"seed\",\"--where\",\"n?\",\"--explain\"]",
+           0, "\"hop\":1");
+    expect(mem, "[\"context\",\"memory.bdb\",\"--text\",\"seed\",\"--where\",\"n==3\"]",
+           2, "ERR_INVALID_ARG");
+    expect(mem, "[\"vector\",\"memory.bdb\",\"search\",\"--id\",\"v\",\"--where\",\"n=3\","
+           "\"--rev\",\"3\",\"--explain\"]", 0, "\"cosine\":1");
+    expect(mem, "[\"verify\",\"memory.bdb\"]", 0, "\"latest_rev\":4");
+    expect(mem, "[\"blame\",\"memory.bdb\",\"v\"]", 0, "\"field\":\"n\",\"rev\":3,\"commit\":3");
     assert(blooddb_close(mem, output, sizeof output) == 0);
 
     assert(unlink("session.bdb") == 0);
@@ -161,6 +171,26 @@ int main(int argc, char **argv) {
            (const uint8_t *)"NEXT", 4, 0);
     expect(stdin_h, "[\"get\",\"stdin.bdb\",\"k\",\"--raw\"]", 0, "NEXT");
     assert(blooddb_close(stdin_h, output, sizeof output) == 0);
+    /* The write succeeds exactly once even when the reply does not fit.
+       An oversized read must leave the entire caller buffer untouched and
+       the stream at the next response header. */
+    uint64_t short_h = open_handle("short.bdb");
+    expect(short_h, "[\"init\",\"short.bdb\"]", 0, "\"latest_rev\":0");
+    uint8_t data[32769];
+    memset(data, 'a', sizeof data);
+    memset(output, 'S', sizeof output);
+    const char *put = "[\"put\",\"short.bdb\",\"big\",\"--type\",\"text\",\"--stdin\"]";
+    uint64_t short_rc = blooddb_handle_exec(short_h, (const uint8_t *)put, strlen(put), data, sizeof data,
+                                            output, 1);
+    assert(short_rc >> 32 == 0 && (uint32_t)short_rc > 1);
+    for (size_t i = 0; i < sizeof output; ++i) assert(output[i] == 'S');
+    const char *get = "[\"get\",\"short.bdb\",\"big\",\"--raw\"]";
+    short_rc = blooddb_handle_exec(short_h, (const uint8_t *)get, strlen(get), NULL, 0, output, sizeof output);
+    assert(short_rc >> 32 == 0 && (uint32_t)short_rc == sizeof data);
+    for (size_t i = 0; i < sizeof output; ++i) assert(output[i] == 'S');
+    expect(short_h, "[\"verify\",\"short.bdb\"]", 0, "\"latest_rev\":1");
+    assert(blooddb_close(short_h, output, sizeof output) == 0);
+
     uint64_t reader = open_handle("stdin.bdb");
     expect(reader, "[\"get\",\"stdin.bdb\",\"k\",\"--raw\"]", 0, "NEXT");
     assert(strstr((const char *)output, "PREV") == NULL);

@@ -2,7 +2,7 @@ namespace blooddb
 
 test "query tokens fold ASCII, deduplicate terms and preserve identifiers" {
     let t = Terms { index: std.SecureMap.with_key(test_seed()), counts: [] }
-    tokenize(mut t, "ERR_CORRUPT err_corrupt CVE-2026-1234 Example🌍", true)?
+    let _ = query_terms(mut t, "ERR_CORRUPT err_corrupt CVE-2026-1234 Example🌍")?
     assert t.counts.len() == 5
     t.length = 0
     tokenize(mut t, "err_corrupt ERR_CORRUPT! Example🌍 err corrupt", false)?
@@ -10,8 +10,8 @@ test "query tokens fold ASCII, deduplicate terms and preserve identifiers" {
 }
 
 test "BM25 length normalization and reciprocal rank missing side" {
-    assert bm25(3, 1, 1, 2, 2.0) > bm25(3, 1, 1, 4, 2.0)
-    assert bm25(3, 1, 1, 2, 2.0) > bm25(3, 2, 1, 2, 2.0)
+    assert bm25(inverse_frequency(3, 1), 1, length_norm(2, 2.0)) > bm25(inverse_frequency(3, 1), 1, length_norm(4, 2.0))
+    assert bm25(inverse_frequency(3, 1), 1, length_norm(2, 2.0)) > bm25(inverse_frequency(3, 2), 1, length_norm(2, 2.0))
     let single = Candidate { id: "a", vector_rank: 1 }
     let dual = Candidate { id: "z", text_rank: 62, vector_rank: 62 }
     assert output_score(single, true) == 1.0 / 61.0
@@ -29,9 +29,9 @@ test "exact RRF tie at the limit of 19 favors ID a over z" {
             if v == 28 { v += 1 }
         }
         let rank: u64 = if i == 6 { 39 } else if i == 12 { 28 } else { v }
-        hits.push(Candidate { id, text: (40 - i).to_f64(), vector: (40 - rank).to_f64(), has_vector: true })
+        hits.push(Candidate { id, text: (40 - i).to_f64(), text_rank: i, vector: (40 - rank).to_f64(), vector_rank: rank })
     }
-    rank_candidates(mut hits, true)
+    rank_fused(mut hits)
     // 1/72 + 1/88 == 1/66 + 1/99 == 5/198. Only a fits in the first 19.
     assert hits[18].id == "a" && hits[18].text_rank == 12 && hits[18].vector_rank == 28
     assert hits[19].id == "z" && hits[19].text_rank == 6 && hits[19].vector_rank == 39
@@ -55,7 +55,126 @@ test "UTF-8 uppercase folding across lead byte boundaries" {
     let t = Terms { index: std.SecureMap.with_key(test_seed()), counts: [] }
     let upper: [u8] = [0xd0,0x81,0xd0,0x90,0xd0,0x9f,0xd0,0xa0,0xd0,0xaf,32,0xc3,0x80,0xc3,0x96,0xc3,0x98,0xc3,0x9e]
     let lower: [u8] = [0xd1,0x91,0xd0,0xb0,0xd0,0xbf,0xd1,0x80,0xd1,0x8f,32,0xc3,0xa0,0xc3,0xb6,0xc3,0xb8,0xc3,0xbe]
-    tokenize(mut t, upper, true)?
+    let _ = query_terms(mut t, upper)?
     tokenize(mut t, lower, false)?
     assert t.counts.len() == 2 && t.counts[0] == 1 && t.counts[1] == 1
+}
+
+test "one physical corpus pass per view regardless of query count" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/corpus", [0u8; 16], false, true)?
+        let fd = std.sys.Fs.open("/corpus", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        let tx = edit_tx(db)?
+        for i in 0..600u64 {
+            let _ = stage(fd, db, mut tx, "d/$i", 3, "token$i shared")?
+        }
+        let _ = stage(fd, db, mut tx, "@vector/d/0", 4, vector_input("[1,0]")?)?
+        commit_tx(fd, mut db, tx)?
+        let expected: u64 = 0
+        for n in [1u64, 32u64] {
+            let plan = rank_plan(db.seed)
+            for i in 0..n { plan_query(mut plan, "token$i", vector_input("[1,0]")?)? }
+            Cut.reset(0)
+            let pc = PageCache {}
+            let c = provide { FaultFs } { read_corpus(fd, db, db.current.latest, "d/", mut plan, mut pc)? }
+            assert c.n == 600 && c.vector_ids.len() == 1 && c.scores.len() == 1
+            if n == 1 { expected = Cut.count(); assert expected > 0 }
+            else { assert Cut.count() == expected }
+            for i in 0..n {
+                let hits = score_query(c, mut plan, i, 2)
+                assert hits[0].id == "d/0" && hits[0].vector_rank == 1
+                assert hits.len() == (if i == 0 { 1u64 } else { 2u64 })
+            }
+        }
+    }
+}
+
+test "context ranks and follows versioned edges under one shared file lock" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed, Counting } {
+        command(["init", "/graph", "--memory"], true)?
+        command(["put", "/graph", "a", "{\"text\":\"needle\",\"live\":true}"], true)?
+        command(["put", "/graph", "b", "{\"text\":\"neighbor\",\"live\":true}"], true)?
+        command(["vector", "/graph", "put", "a", "[1,0]"], true)?
+        command(["edge", "/graph", "add", "b", "ref", "a", "{}"], true)?
+        command(["snapshot", "/graph", "create", "base"], true)?
+        command(["delete", "/graph", "b"], true)?
+        std.sys.Stdio.Capture.clear_stdout()
+        Cut.reset(0)
+        // PointReadFs rejects any second open or lock, or a read before locking.
+        provide { PointReadFs } {
+            command(["context", "/graph", "--text", "needle", "--id", "a", "--limit", "1",
+                "--direction", "both", "--snapshot", "base", "--where", "live=true", "--explain"], true)?
+        }
+        let output = std.sys.Stdio.Capture.stdout_text()?
+        assert Cut.count() >= 2
+        assert output.contains("\"seeds\":[{\"id\":\"a\"") && output.contains("\"explain\":")
+        assert output.contains("\"id\":\"b\",\"hop\":1,\"found\":true")
+        assert output.contains("\"from\":\"b\",\"relation\":\"ref\",\"to\":\"a\"")
+    }
+}
+
+test "full-view score reuse skips unchanged payloads and releases the final memo" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/memo", [0u8; 16], false, true)?
+        let fd = std.sys.Fs.open("/memo", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        let tx = edit_tx(db)?
+        let _ = stage(fd, db, mut tx, "@vector/a", 4, vector_input("[1,0]")?)?
+        let _ = stage(fd, db, mut tx, "a", 3, "target")?
+        commit_tx(fd, mut db, tx)?
+        let plan = rank_plan(db.seed)
+        plan_query(mut plan, "target", vector_input("[1,0]")?)?
+        let pc = PageCache {}
+        plan.remember = true
+        let first = read_corpus(fd, db, db.current.latest, "", mut plan, mut pc)?
+        assert plan.previous.len() == 1 && plan.previous_vectors.len() == 1
+        plan.remember = false
+        Cut.reset(0)
+        let second = provide { FaultFs } { read_corpus(fd, db, db.current.latest, "", mut plan, mut pc)? }
+        assert Cut.count() == 0
+        assert first.scores[0][0].score == second.scores[0][0].score
+        assert second.docs[0].matches[0].count == 1 && second.vector_ids[0] == "a"
+        assert plan.previous.is_empty() && plan.previous_vectors.is_empty()
+    }
+}
+
+test "the multi-channel comparison cache drops an oversized vector range in full" {
+    let plan = rank_plan(test_seed())
+    plan.remember = true
+    for _ in 0..256u64 { plan.hybrids.push(VectorQuery { vector: [], energy: 0.0 }) }
+    let entries: Vec<Entry> = []
+    let c = Corpus { df: [] }
+    for i in 0..(MAX_REUSED_SCORES / plan.hybrids.len() + 1) {
+        entries.push(Entry { key: "@vector/$i", link: Link { at: i + 1, tag: i.to_u32() } })
+    }
+    assert !reuse_channels(mut entries, mut c, mut plan)
+    assert plan.channels.heads.is_empty()
+    assert entries.len() == 513
+}
+
+test "the term memo limits total stored frequencies without losing dense matches" {
+    provide { std.sys.MemFs } {
+        initialize2("/dense", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/dense", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        let tx = edit_tx(db)?
+        let text = ""
+        for i in 0..256u64 { text.push(" word$i") }
+        for i in 0..513u64 { let _ = stage(fd, db, mut tx, "d/$i", 3, text)? }
+        commit_tx(fd, mut db, tx)?
+        let plan = rank_plan(db.seed)
+        let pc = PageCache {}
+        plan_query(mut plan, text, [])?
+        plan.remember = true
+        let first = read_corpus(fd, db, db.current.latest, "", mut plan, mut pc)?
+        assert plan.previous.len() == 512 && plan.previous[0].doc.matches.len() == 256
+        plan.remember = false
+        let second = read_corpus(fd, db, db.current.latest, "", mut plan, mut pc)?
+        assert first.docs.len() == 513 && second.docs.len() == 513
+        assert first.df[255] == 513 && second.df[255] == 513 && first.total == second.total
+    }
 }

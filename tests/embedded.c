@@ -72,6 +72,14 @@ int main(void) {
     run("[\"eval\",\"memory.bdb\",\"--suite-stdin\",\"--compare\",\"rev:2\",\"rev:3\"]",
         suite, sizeof suite - 1, 0);
     assert(strstr((const char *)output, "\"delta_recall\":1"));
+    expect("[\"put\",\"memory.bdb\",\"v\",\"{\\\"s\\\":\\\"token\\\",\\\"n\\\":2}\"]", 0, "\"rev\":4");
+    expect("[\"put\",\"memory.bdb\",\"w\",\"{\\\"n\\\":3}\"]", 0, "\"rev\":5");
+    expect("[\"context\",\"memory.bdb\",\"--text\",\"token\",\"--id\",\"v\",\"--explain\","
+           "\"--where\",\"n>=2\",\"--where\",\"n<4\",\"--relation\",\"ref\"]", 0, "\"hop\":1");
+    assert(strstr((const char *)output, "\"tf\":1,\"df\":1"));
+    assert(strstr((const char *)output, "\"cosine\":1"));
+    expect("[\"vector\",\"memory.bdb\",\"search\",\"--id\",\"v\",\"--where\",\"n<2\"]", 0, "\"hits\":[]");
+    expect("[\"blame\",\"memory.bdb\",\"v\"]", 0, "\"field\":\"n\",\"rev\":4,\"commit\":4");
     blood_thread_leave();
     puts("PASS embedded native ABI, snapshot, scoped merge, raw bytes and output capacity");
     return 0;

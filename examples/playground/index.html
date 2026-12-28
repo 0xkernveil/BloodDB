@@ -19,10 +19,11 @@
         </g>
       </svg>Blood<span>DB</span>&nbsp;Studio
     </strong>
-    <span class="version">v0.7.0</span>
+    <span class="version">v0.8.0</span>
     <span class="runtime" id="status">Starting WebAssembly</span>
     <select id="scenario" aria-label="Load demo scenario">
       <option value="">Demo scenario…</option>
+      <option value="gates">Merge Gates (Write-Skew &amp; Ontology)</option>
       <option value="rag">RAG Regression &amp; Memory Review</option>
       <option value="agent">AI Agent Gone Rogue</option>
       <option value="time">Time Travel &amp; Key Restore</option>
@@ -152,7 +153,11 @@
       <button id="save">Save revision</button>
     </div>
     <section class="console">
-      <div class="console-title"><h2>Console</h2><button id="examples">Examples</button></div>
+      <div class="console-title">
+        <h2>Console</h2>
+        <button id="blame" title="Trace the last saved change to each JSON field">Field history</button>
+        <button id="examples">Examples</button>
+      </div>
       <form id="command">
         <i aria-hidden="true"></i>
         <input id="query" spellcheck="false" autocomplete="off" aria-label="Command" value="get task/42">
@@ -176,7 +181,20 @@
       <label>Protected prefixes<input id="protect" placeholder="system/, policy/"></label>
       <button id="compare" class="primary">Run review</button>
     </div>
+    <details id="gate-panel">
+      <summary>Merge gates &amp; overlap warnings</summary>
+      <p>Enter one rule per line. Assertions check the combined JSON. Graph constraints block publication. Similar notes are flagged for review.</p>
+      <div class="controls">
+        <label>Invariants<textarea id="assertions" rows="2" placeholder="booking/:arrival&lt;@departure"></textarea></label>
+        <label>Unique relations<textarea id="unique-relations" rows="2" placeholder="tier"></textarea></label>
+        <label>Disjoint pairs<textarea id="disjoint-relations" rows="2" placeholder="approved,rejected"></textarea></label>
+        <label>Atomic prefixes<textarea id="atomic-prefixes" rows="2" placeholder="policy/"></textarea></label>
+        <label>Overlap threshold<input id="overlap-threshold" inputmode="decimal" placeholder="0.85"></label>
+        <label class="explain-toggle"><input id="no-dangling-edges" type="checkbox">No dangling edges</label>
+      </div>
+    </details>
     <div id="summary" class="strip" role="status"></div>
+    <div id="gate-results" aria-live="polite"></div>
     <section id="proposal" hidden>
       <div class="controls">
         <label>Selection mode<select id="selection"><option value="only">Only checked IDs</option><option value="exclude">Exclude unchecked IDs</option></select></label>
@@ -194,13 +212,30 @@
       <label>To / search view<input id="to" list="views"></label>
       <datalist id="views"></datalist>
       <label>Text query<input id="terms" value="deployment"></label>
-      <label>Hybrid vector · optional<input id="vector" placeholder="[1,0]"></label>
+      <label>Query vector · optional<input id="vector" placeholder="[1,0]" spellcheck="false"></label>
       <label>Top K<input id="top" type="number" min="1" max="1024" value="3"></label>
+    </div>
+    <div class="controls retrieval-scope">
+      <label>ID prefix<input id="id-prefix" placeholder="docs/" spellcheck="false"></label>
+      <label>JSON filters · one per line<textarea id="predicates" rows="2" placeholder="meta.priority&gt;=2&#10;tags~=guide" spellcheck="false"></textarea></label>
+      <label class="explain-toggle"><input id="explain" type="checkbox">Explain scores</label>
     </div>
     <p id="scope"></p>
     <section>
       <div class="controls"><h2>Rankings</h2><button id="find">Search</button><button id="shift" class="primary">Search diff</button></div>
       <div id="ranks" role="status"></div>
+    </section>
+    <section id="context-panel">
+      <div class="controls"><h2>Graph context</h2><button id="expand">Expand context</button></div>
+      <p id="graph-scope">Use the search view and Top K seeds. The prefix and filters apply to every node.</p>
+      <div class="controls graph-options">
+        <label>Direction<select id="direction"><option value="out">Outgoing</option><option value="in">Incoming</option><option value="both">Both</option></select></label>
+        <label>Relation<input id="relation" placeholder="Any relation" spellcheck="false"></label>
+        <label>Hops<input id="hops" type="number" min="1" max="8" value="1"></label>
+        <label>Max nodes<input id="max-nodes" type="number" min="1" max="1024" value="64"></label>
+        <label>Max edges<input id="max-edges" type="number" min="1" max="4096" value="128"></label>
+      </div>
+      <div id="neighborhood" role="status"></div>
     </section>
     <section>
       <div class="controls">

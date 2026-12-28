@@ -26,7 +26,7 @@ demo: build
 	./examples/demo_walkthrough.sh
 	$(PYTHON) examples/agent_memory.py
 
-.PHONY: demo-memory benchmark-memory benchmark-history benchmark-get-many
+.PHONY: demo-memory benchmark-memory benchmark-history benchmark-get-many benchmark-retrieval
 demo-memory: build
 	$(PYTHON) examples/agent_memory.py
 
@@ -39,6 +39,9 @@ benchmark-branch-space: build
 
 benchmark-get-many: build
 	$(PYTHON) benchmarks/run_get_many.py --compiler "$(BLOOD)"
+
+benchmark-retrieval: build bindings
+	$(PYTHON) benchmarks/run_retrieval.py
 
 benchmark-memory: build
 	$(PYTHON) benchmarks/run_memory.py --compiler "$(BLOOD)"

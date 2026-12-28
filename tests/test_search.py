@@ -82,6 +82,22 @@ class Search(StoreCase):
         self.assertEqual(first[0]["score"], first[1]["score"])
         self.assertAlmostEqual(first[0]["score"], reference(docs, {}, query)[0]["score"])
 
+    def test_byte_filters_keep_token_lengths_escapes_and_mask_collisions(self):
+        # The 1-, 65- and 129-byte words share one length-mask bit.
+        long_token = "e" * 129
+        words = ["étoile", "ёж", long_token, "z", "z" * 65, "a" * 129, "x" * 40]
+        doc = {"ignored": ["ÉTOILE", {"key": "ЁЖ"}, long_token.upper(), *words[3:]]}
+        self.raw("put", "a", json.dumps(doc, ensure_ascii=True))
+        self.raw("put", "b", " ".join(words), "--type", "text")
+        self.raw("put", "c", '{"x":"z"}')
+        docs = {"a": " ".join(words), "b": " ".join(words), "c": "z"}
+        for q in ["étoile ёж", "e", long_token, "z", "z" * 65, "z " + long_token]:
+            hits = self.result("search", "--text", q)["hits"]
+            expected = reference(docs, {}, q)
+            self.assertEqual([x["id"] for x in hits], [x["id"] for x in expected])
+            for hit, ref in zip(hits, expected):
+                self.assertAlmostEqual(hit["score"], ref["score"], places=14)
+
     def test_packed_rows_and_ties_in_utf8_key_order(self):
         keys = [f"note/{i}" for i in range(1200)] + ["note/é", "note/λ"]
         self.atomic(*(dict(op="put", id=k, text="word") for k in reversed(keys)))
@@ -91,6 +107,15 @@ class Search(StoreCase):
         packed = self.dir / "packed.bdb"
         self.raw("compact", "--output", packed)
         self.assertEqual(json.loads(self.call("search", packed, *args))["hits"], before)
+
+    def test_dense_lexical_cutoff_matches_full_sort_at_both_sides_of_heap_threshold(self):
+        docs = {f"x/{i:03}": "word " * (1 + (i % 7)) + "end " * (i % 5) for i in range(512)}
+        self.atomic(*(dict(op="put", id=k, text=docs[k]) for k in reversed(docs)))
+        args = ["--text", "word", "--prefix", "x/", "--limit"]
+        full = self.result("search", *args, "512")["hits"]
+        self.assertEqual([x["id"] for x in full], [x["id"] for x in reference(docs, {}, "word")])
+        for k in (1, 10, 63, 64, 65, 256):
+            self.assertEqual(self.result("search", *args, str(k))["hits"], full[:k])
 
     def test_plain_file_and_validation(self):
         self.raw("put", "a", r'{"ignored":["Bl\u006fodDB_EXEC",{"n":123}]}')
@@ -136,6 +161,55 @@ class Hybrid(StoreCase):
                     self.assertAlmostEqual(actual[key], value, places=14)
                 else:
                     self.assertEqual(actual[key], value)
+
+    def test_shared_id_join_matches_unpruned_rational_fusion_and_per_query_ranks(self):
+        # Independent text/vector membership, ties, dimension misses, and
+        # differently ordered writes. A match for one term must not leak
+        # into another query using the same vector channel.
+        docs = {f"x/{i:03}": "hit " * (i % 5) + "other " * (5 - i % 5)
+                for i in reversed(range(193)) if i % 7}
+        vectors = {f"x/{i:03}": ([1, 0], [0, 1], [-1, 0], [1])[i % 4]
+                   for i in range(231) if i % 11}
+        self.atomic(*(dict(op="vector", id=key, vector=v) for key, v in vectors.items()),
+                    *(dict(op="put", id=key, text=v) for key, v in docs.items()))
+        query = [1, 0]
+        suite = []
+        for term in ("hit", "other", "absent"):
+            expected = reference(docs, vectors, term, query)
+            for k in (1, 7, 37, 256):
+                hits = self.result("search", "--text", term, "--vector", "[1,0]", "--prefix", "x/",
+                                   "--limit", str(k))["hits"]
+                self.compare(hits, expected[:k])
+                suite.append(dict(id=f"{term}-{k}", text=term, vector=query, k=k,
+                                  relevant=[expected[min(k, len(expected)) - 1]["id"]]))
+        data = "\n".join(map(json.dumps, suite)).encode()
+        report = self.result("eval", "--suite-stdin", "--compare", "snapshot:base", "branch:main",
+                             "--prefix", "x/", data=data)
+        for actual, q in zip(report["queries"], suite, strict=True):
+            rank = min(q["k"], len(reference(docs, vectors, q["text"], query)))
+            self.assertEqual(actual["from"]["recall"], 0)
+            self.assertEqual(actual["to"]["recall"], 1)
+            self.assertAlmostEqual(actual["to"]["mrr"], 1 / rank)
+            self.assertAlmostEqual(actual["to"]["ndcg"], 1 / math.log2(rank + 1))
+
+    def test_two_deep_ranks_can_tie_or_beat_the_leading_single_channel_hit(self):
+        # 2 / (60 + 62) == 1 / (60 + 1). The tie goes to "a".
+        for position in (61, 62, 63):
+            with self.subTest(position=position):
+                self.db = self.dir / f"deep-{position}.bdb"
+                self.call("init", self.db, "--memory")
+                docs = {f"text-{i:04d}": "word word" for i in range(position - 1)}
+                docs["a"] = "word"
+                vectors = {f"vector-{i:04d}": [1, 0] for i in range(position - 1)}
+                vectors["a"] = [0, 1]
+                self.atomic(*(dict(op="put", id=k, text=v) for k, v in docs.items()),
+                            *(dict(op="vector", id=k, vector=v) for k, v in vectors.items()))
+                expected = reference(docs, vectors, "word", [1, 0])
+                self.assertEqual(expected[0]["id"], "a" if position <= 62 else "text-0000")
+                for limit in (1, 2, 8, 64, 256):
+                    hits = self.result("search", "--text", "word", "--vector", "[1,0]",
+                                       "--limit", str(limit))["hits"]
+                    self.compare(hits, expected[:limit])
 
     def test_exact_rrf_cutoff(self):
         self.db = self.dir / "cutoff.bdb"

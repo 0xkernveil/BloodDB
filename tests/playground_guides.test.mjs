@@ -345,6 +345,117 @@ test("Inspect culprit opens merge #5 even when index #6 shares revision 4", asyn
   assert.ok(ui.content.readOnly);
 });
 
+test("Studio preserves a trailing non-breaking space in a bare --where literal", async t => {
+  const {controls: ui, root} = await mount(t);
+  const volume = await createBloodDB(engine);
+  volume.json(["init", "--memory"]);
+  const cases = [["plain", "red"], ["spaced", "red\u00a0"]];
+  for (const [id, color] of cases) volume.json(["put", id, JSON.stringify({color, text: "hit"})]);
+  const file = new File([volume.image()], "colors.bdb");
+  const loading = root.listeners.drop({preventDefault() {}, dataTransfer: {files: [file]}});
+  ui.dialog.close("ok");
+  await loading;
+  await ui["search-tab"].click();
+  ui.terms.value = "hit";
+  ui.vector.value = "";
+  ui.to.value = "branch:main";
+  for (const [id, color] of cases) {
+    const predicate = "color=" + color;
+    const hits = volume.json(["search", "--text", "hit", "--where", predicate]).hits;
+    assert.deepEqual(hits.map(hit => hit.id), [id]);
+    ui.predicates.value = " \t\r\n  " + predicate;
+    await ui.find.click();
+    assert.ok(ui.notice.hidden, ui.notice.textContent);
+    assert.deepEqual(renderText(ui.ranks).match(/plain|spaced/g), [id]);
+  }
+});
+
+test("Search Lab filters the ranked corpus, explains both channels and expands the selected graph", async t => {
+  const {controls: ui} = await mount(t);
+  ui.scenario.value = "rag";
+  const loading = ui.scenario.listeners.change();
+  ui.dialog.close("ok");
+  await loading;
+  await ui["search-tab"].click();
+  ui.to.value = "snapshot:baseline";
+  ui.explain.checked = true;
+  ui.vector.value = "[1,0]";
+  ui.predicates.value = "title=Deployment\n\nsteps?";
+  ui["id-prefix"].value = "deployment-";
+  await ui.find.click();
+  assert.ok(ui.notice.hidden, ui.notice.textContent);
+  assert.match(renderText(ui.ranks), /deployment-guide.*RRF.*Cosine 1.*BM25 · 1 document.*Contribution/);
+  assert.doesNotMatch(renderText(ui.ranks), /staging/);
+  await ui.expand.click();
+  assert.match(renderText(ui.neighborhood), /1 node0 edges.*Seed · deployment-guide.*Deployment checklist/s);
+  ui.predicates.value = "title?";
+  ui["id-prefix"].value = "";
+  ui.hops.value = "2";
+  ui.top.value = "1";
+  await ui.hops.listeners.input();
+  assert.equal(renderText(ui.neighborhood), "");
+  await ui.expand.click();
+  assert.match(renderText(ui.neighborhood), /3 nodes2 edges.*Hop 1 · staging.*Hop 2 · canary.*requires.*precedes/s);
+  ui["max-edges"].value = "1";
+  await ui.expand.click();
+  assert.match(renderText(ui.neighborhood), /2 nodes1 edgeTruncated/);
+  ui.direction.value = "both";
+  ui.relation.value = "requires";
+  ui.terms.value = "";
+  await ui.find.click();
+  assert.match(renderText(ui.ranks), /deployment-guide.*Cosine 1/);
+  assert.doesNotMatch(renderText(ui.ranks), /BM25|RRF/);
+  await ui.expand.click();
+  assert.match(renderText(ui.neighborhood), /requires/);
+  assert.doesNotMatch(renderText(ui.neighborhood), /precedes|Truncated/);
+  ui.terms.value = "deployment";
+  ui.vector.value = "";
+  ui.to.value = "branch:agent-rag";
+  ui.predicates.value = "unknown?";
+  await ui.predicates.listeners.input();
+  assert.equal(renderText(ui.neighborhood), "");
+  await ui.find.click();
+  assert.match(renderText(ui.ranks), /No hits/);
+  await ui.shift.click();
+  assert.doesNotMatch(renderText(ui.ranks), /deployment-guide/);
+  await ui.bisect.click();
+  assert.match(renderText(ui.transitions), /No final regression/);
+  await ui.evaluate.click();
+  assert.match(renderText(ui.metrics), /No aggregate regression/);
+  ui.predicates.value = "bad===";
+  await ui.expand.click();
+  assert.ok(!ui.notice.hidden);
+  assert.equal(renderText(ui.neighborhood), "");
+});
+
+test("saved field history and read-only retrieval preserve the pin even with option-like operands", async t => {
+  const {controls: ui} = await mount(t);
+  const run = async line => {
+    ui.query.value = line;
+    await ui.command.listeners.submit({preventDefault() {}});
+    assert.ok(ui.notice.hidden, ui.notice.textContent);
+    return JSON.parse(renderText(ui.result));
+  };
+  await ui.blame.click();
+  assert.match(ui.context.textContent, /Saved field history/);
+  assert.match(renderText(ui.result), /priority/);
+  await ui.snapshots.children[0].children[0].click();
+  assert.ok(ui.content.readOnly);
+  await ui.blame.click();
+  assert.match(ui.query.value, /--snapshot baseline/);
+  assert.doesNotMatch(renderText(ui.result), /priority/);
+  const position = ui.position.textContent;
+  const pinned = await run("context --text ship --explain");
+  assert.equal(pinned.nodes[0].doc.status, "queued");
+  const latest = await run("context --text ship --explain --branch main");
+  assert.equal(latest.nodes[0].doc.status, "in progress");
+  const result = await run("search --explain --text --branch");
+  assert.equal(result.commit, pinned.commit);
+  assert.equal((await run("search --text ship --explain --rev 4")).commit, latest.commit);
+  assert.equal((await run("blame task/42")).commit, pinned.commit);
+  assert.equal(ui.position.textContent, position);
+});
+
 test("pinned console recognizes merge previews only at option boundaries", async t => {
   const {controls: ui} = await mount(t);
   const run = async line => {
@@ -444,4 +555,125 @@ test("linked edges cannot silently bypass a Memory Review exclusion", async t =>
   await ui.compare.click();
   assert.equal(ui.changes.children.length, 2);
   assert.match(renderText(ui.changes), /@edge\/guide\/links\/faq/);
+});
+
+test("Merge Gates demonstrates independent writes, blocked preview and similar notes", async t => {
+  const volume = await createBloodDB(engine);
+  const demo = startScenario("gates", volume);
+  const {preview, review} = demo.view();
+  assert.equal(preview.conflicts.length, 0);
+  assert.equal(review.invariant_violations[0].id, "booking/101");
+  assert.deepEqual(review.ontology_violations[0].targets, ["enterprise", "free"]);
+  assert.deepEqual(review.semantic_overlaps[0].shared_neighbors, ["customer/acme"]);
+  assert.ok(demo.verify().ok);
+
+  const {controls: ui} = await mount(t);
+  ui.scenario.value = "gates";
+  const loading = ui.scenario.listeners.change();
+  ui.dialog.close("ok");
+  await loading;
+  assert.equal(ui.review.hidden, false);
+  assert.equal(ui.merge.disabled, true);
+  const results = ui["gate-results"];
+  assert.match(renderText(results), /booking\/:arrival<@departure/);
+  assert.match(renderText(results), /enterprise · free/);
+  assert.match(renderText(results), /fact\/pricing-agent/);
+  assert.match(renderText(results), /fact\/pricing-main/);
+  const literal = 'booking/:arrival="<img> "';
+  ui.assertions.value = literal + "\nbooking/:owner ?";
+  await ui.assertions.listeners.input();
+  assert.equal(ui.proposal.hidden, true);
+  await ui.compare.click();
+  assert.ok(renderText(results).includes(literal));
+  assert.ok(renderText(results).includes("owner ?"));
+  ui.assertions.value = ui["unique-relations"].value = "";
+  await ui.compare.click();
+  assert.match(renderText(results), /warning only/);
+  assert.equal(ui.merge.disabled, false);
+  await ui.merge.click();
+  assert.match(ui.summary.textContent, /Merged 5 changes/);
+});
+
+async function reviewFixture(t, commands) {
+  const {controls: ui, root} = await mount(t);
+  const volume = await createBloodDB(engine);
+  volume.json(["init", "--memory"]);
+  for (const command of commands) volume.json(command);
+  const file = new File([volume.image()], "review.bdb");
+  const loading = root.listeners.drop({preventDefault() {}, dataTransfer: {files: [file]}});
+  ui.dialog.close("ok");
+  await loading;
+  ui.selection.value = "only";
+  return ui;
+}
+
+test("Studio preserves spaces and tabs in gate operands and skips only empty lines", async t => {
+  const ui = await reviewFixture(t, [
+    ["branch", "create", "draft"],
+    ["put", " booking/1", '{"start":3,"end":2}', "--branch", "draft"],
+    ...["tier ", "\t"].flatMap(relation => [
+      ["edge", "add", "acme", relation, "free"],
+      ["edge", "add", "acme", relation, "paid", "--branch", "draft"]
+    ]),
+    ["edge", "add", "acme", " approved", "x"],
+    ["edge", "add", "acme", "rejected\t", "x", "--branch", "draft"]
+  ]);
+  const rule = " booking/:start<@end";
+  ui.assertions.value = "\r\n" + rule + "\r\n";
+  ui["unique-relations"].value = "tier \r\n\r\n\t\n";
+  ui["disjoint-relations"].value = " approved,rejected\t";
+  await ui["review-tab"].click();
+  const results = renderText(ui["gate-results"]);
+  assert.ok(results.includes(rule));
+  assert.ok(results.includes("Unique tier "));
+  assert.ok(results.includes("Unique \t"));
+  assert.ok(results.includes(" approved / rejected\t"));
+  assert.match(renderText(ui.summary), /BLOCKED/);
+  assert.equal(ui.merge.disabled, true);
+});
+
+test("Studio reviews only checked IDs even when all visible changes are checked", async t => {
+  const ui = await reviewFixture(t, [
+    ["branch", "create", "draft"],
+    ["vector", "put", "eq", "[1,0]"],
+    ["vector", "put", "eq", "[1,0]", "--branch", "draft"],
+    ["vector", "put", "peer", "[1,0]"],
+    ["put", "book", "{}", "--branch", "draft"]
+  ]);
+  ui["overlap-threshold"].value = "1";
+  await ui["review-tab"].click();
+  const labels = ui.changes.children.filter(c => c.tag === "label");
+  assert.deepEqual(labels.map(c => [c.children[1].textContent, c.children[0].checked]), [["book", true]]);
+  assert.equal(renderText(ui["gate-results"]), "");
+  assert.match(renderText(ui.summary), /CLEAN/);
+  assert.doesNotMatch(renderText(ui.summary), /REVIEW_REQUIRED/);
+  ui.selection.value = "exclude";
+  await ui.selection.listeners.change();
+  assert.match(renderText(ui["gate-results"]), /eqpeer/);
+  assert.match(renderText(ui.summary), /REVIEW_REQUIRED/);
+  ui.selection.value = "only";
+  await ui.selection.listeners.change();
+  assert.equal(renderText(ui["gate-results"]), "");
+  assert.match(renderText(ui.summary), /CLEAN/);
+});
+
+test("Studio reviews and merges disjoint JSON edits with empty gates", async t => {
+  const ui = await reviewFixture(t, [
+    ["put", " book", '{"a":1,"b":1}'],
+    ["branch", "create", "draft"],
+    ["put", " book", '{"a":2,"b":1}'],
+    ["put", " book", '{"a":1,"b":2}', "--branch", "draft"]
+  ]);
+  await ui["review-tab"].click();
+  assert.match(renderText(ui.summary), /CLEAN/);
+  assert.match(ui.preview.textContent, /^1 write · 1 resolved · 0 conflicts$/);
+  assert.equal(ui.merge.disabled, false);
+  ui["atomic-prefixes"].value = " ";
+  await ui.compare.click();
+  assert.match(renderText(ui.changes), /Atomic conflict/);
+  assert.equal(ui.merge.disabled, true);
+  ui["atomic-prefixes"].value = "";
+  await ui.compare.click();
+  await ui.merge.click();
+  assert.match(ui.summary.textContent, /Merged 1 changes/);
 });

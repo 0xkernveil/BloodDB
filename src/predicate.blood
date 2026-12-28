@@ -1,0 +1,252 @@
+namespace blooddb
+
+// Predicates are compiled once per command. A bit per predicate lets one
+// pull-parser walk handle shared nested paths and repeated array tests.
+priv const MAX_PREDICATES: u64 = 16
+priv const MAX_PREDICATE_BYTES: u64 = 4096
+priv const MAX_PATH_DEPTH: u64 = 16
+
+// Compare the original decimal significands without binary64 rounding.
+// 'point' counts significant positions left of the decimal separator,
+// including the exponent. The document number grammar and bounds still apply.
+priv struct Decimal {
+    sign: i64 = 0
+    point: i64 = 0
+    digits: Vec<u8> = []
+}
+
+priv fn decimal(raw: [u8]) -> Decimal fails { Error } {
+    number(raw, false)?
+    let d = Decimal {}
+    let fraction = false
+    let i: u64 = 0
+    if raw[0] == '-' { i += 1 }
+    while i < raw.len {
+        let c = raw[i]
+        i += 1
+        if c == '.' { fraction = true; continue }
+        if c == 'e' || c == 'E' { break }
+        if !fraction { d.point += 1 }
+        if d.digits.is_empty() && c == '0' { d.point -= 1 }
+        else { d.digits.push(c) }
+    }
+    // A zero mantissa may legally have an arbitrarily large exponent.
+    if d.digits.is_empty() { return Decimal {} }
+    d.sign = if raw[0] == '-' { -1 } else { 1 }
+    let n = d.digits.len()
+    while n > 0 && d.digits[n - 1] == '0' { n -= 1 }
+    d.digits.truncate(n)
+    if i < raw.len {
+        let minus = raw[i] == '-'
+        if minus || raw[i] == '+' { i += 1 }
+        let exponent: i64 = 0
+        while i < raw.len {
+            if exponent > 1000 { fail err("ERR_INVALID_JSON") }
+            exponent = exponent * 10 + (raw[i] - '0').to_i64()
+            i += 1
+        }
+        d.point += if minus { -exponent } else { exponent }
+    }
+    d
+}
+
+priv fn decimal_cmp(a: Decimal, b: Decimal) -> Ordering {
+    if a.sign != b.sign { return std.Ord.cmp(a.sign, b.sign) }
+    let order = if a.point != b.point { std.Ord.cmp(a.point, b.point) } else { std.bytes.cmp(a.digits, b.digits) }
+    if a.sign >= 0 { return order }
+    match order { .Less => .Greater, .Greater => .Less, .Equal => .Equal }
+}
+
+priv struct Atom {
+    kind: std.json.Kind = .Null
+    text: str = ""
+    numeric: Decimal = Decimal {}
+}
+
+priv struct Predicate {
+    path: Vec<str>
+    op: str
+    expected: Atom
+    rhs: Vec<str> = []
+}
+
+priv fn read_atom(mut p: std.json.Pull) -> Atom fails { Error, std.json.Bad } {
+    match p.peek_kind()? {
+        .Str => Atom { kind: .Str, text: p.read_str()? }
+        .Number => Atom { kind: .Number, numeric: decimal(p.read_raw()?)? }
+        .Bool => Atom { kind: .Bool, text: if p.read_bool()? { "true" } else { "false" } }
+        .Null => { p.read_null()?; Atom {} }
+        _ => fail err("ERR_INVALID_ARG")
+    }
+}
+
+priv fn predicate_char(c: u8, first: bool) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 128 || c == '_' ||
+        (!first && (c == '-' || (c >= '0' && c <= '9')))
+}
+
+priv fn literal(raw: [u8]) -> Atom fails { Error, std.json.Bad } {
+    if raw.len == 0 { fail err("ERR_INVALID_ARG") }
+    // Bare identifiers are string shorthand. JSON literals take precedence.
+    if predicate_char(raw[0], true) && !raw.eq("true") && !raw.eq("false") && !raw.eq("null") {
+        for c in raw { if !predicate_char(c, false) { fail err("ERR_INVALID_ARG") } }
+        if raw.eq("NaN") || raw.eq("Infinity") { fail err("ERR_INVALID_ARG") }
+        return Atom { kind: .Str, text: checked_utf8(raw)? }
+    }
+    let p = std.json.Pull.with_surrogates(raw, .Reject)
+    let atom = read_atom(mut p)?
+    if !p.at_end() { fail err("ERR_INVALID_ARG") }
+    atom
+}
+
+priv fn add_predicate(mut filters: Vec<Predicate>, raw: [u8]) fails { Error } {
+    if filters.len() >= MAX_PREDICATES || raw.len > MAX_PREDICATE_BYTES { fail err("ERR_LIMIT_EXCEEDED") }
+    let i = path_end(raw)
+    if i == raw.len { fail err("ERR_INVALID_ARG") }
+    let path = predicate_path(raw[0..i])?
+    let start = i
+    i += 1
+    if i < raw.len && raw[i] == '=' { i += 1 }
+    let op = checked_utf8(raw[start..i])?
+    let expected = Atom {}
+    if op == "?" {
+        if i != raw.len { fail err("ERR_INVALID_ARG") }
+    } else {
+        let ordered = op == "<" || op == "<=" || op == ">" || op == ">="
+        if !ordered && op != "=" && op != "!=" && op != "~=" { fail err("ERR_INVALID_ARG") }
+        if i < raw.len && raw[i] == '@' {
+            if op == "~=" { fail err("ERR_INVALID_ARG") }
+            let rhs = predicate_path(raw[i + 1..raw.len])?
+            filters.push(Predicate { path: move path, op: move op, expected: Atom {}, rhs: move rhs })
+            return
+        }
+        expected = literal(raw[i..raw.len]) catch {
+            Error { code, .. } if code == "ERR_LIMIT_EXCEEDED" => fail err("ERR_LIMIT_EXCEEDED")
+            Error { .. } | std.json.Bad { .. } => fail err("ERR_INVALID_ARG")
+        }
+        if ordered && !(expected.kind is .Number) && !(expected.kind is .Str) { fail err("ERR_INVALID_ARG") }
+    }
+    filters.push(Predicate { path: move path, op: move op, expected: move expected })
+}
+
+priv fn atom_matches(actual: Atom, want: Atom, op: str) -> bool {
+    if actual.kind != want.kind { return op == "!=" }
+    let order = if actual.kind is .Number { decimal_cmp(actual.numeric, want.numeric) }
+        else { std.bytes.cmp(actual.text, want.text) }
+    match op {
+        "=" | "~=" => order is .Equal
+        "!=" => !(order is .Equal)
+        "<" => order is .Less
+        "<=" => !(order is .Greater)
+        ">" => order is .Greater
+        ">=" => !(order is .Less)
+        _ => false
+    }
+}
+
+priv fn atom_mask(mut p: std.json.Pull, rules: [Predicate], wanted: u64) -> u64 fails { Error, std.json.Bad } {
+    let actual = read_atom(mut p)?
+    let matched: u64 = 0
+    for i in 0..rules.len {
+        let bit = 1u64 << i
+        if (wanted & bit) != 0 && atom_matches(actual, rules[i].expected, rules[i].op) { matched = matched | bit }
+    }
+    matched
+}
+
+priv fn object_mask(mut p: std.json.Pull, rules: [Predicate], wanted: u64, depth: u64)
+    -> u64 fails { Error, std.json.Bad } {
+    let matched: u64 = 0
+    p.enter_object()?
+    while p.next_field_key()? is .Some(key) {
+        let nested: u64 = 0
+        let scalar: u64 = 0
+        let contains: u64 = 0
+        for i in 0..rules.len {
+            let bit = 1u64 << i
+            if (wanted & bit) == 0 || !std.json.key_eq(key, rules[i].path[depth]) { continue }
+            if depth + 1 < rules[i].path.len() { nested = nested | bit }
+            else if rules[i].op == "?" { matched = matched | bit }
+            else if rules[i].op == "~=" { contains = contains | bit }
+            else { scalar = scalar | bit }
+        }
+        if nested == 0 && scalar == 0 && contains == 0 { p.skip_value()?; continue }
+        match p.peek_kind()? {
+            .Object if nested != 0 => { matched = matched | object_mask(mut p, rules, nested, depth + 1)? }
+            .Array if contains != 0 => {
+                p.enter_array()?
+                while p.next_elem_kind()? is .Some(kind) {
+                    if kind is .Object || kind is .Array || (matched & contains) == contains { p.skip_value()? }
+                    else { matched = matched | atom_mask(mut p, rules, contains)? }
+                }
+            }
+            .Array | .Object => p.skip_value()?
+            _ if scalar != 0 => { matched = matched | atom_mask(mut p, rules, scalar)? }
+            _ => p.skip_value()?
+        }
+    }
+    matched
+}
+
+priv fn matches_json(raw: [u8], rules: [Predicate]) -> bool fails { Error } {
+    let p = std.json.Pull.with_surrogates(raw, .Reject)
+    let all = (1u64 << rules.len) - 1
+    let wanted = all
+    for i in 0..rules.len {
+        let rule = rules[i]
+        if rule.rhs.is_empty() { continue }
+        let ok = compare_fields(raw, rule) catch { std.json.Bad { .. } => fail err("ERR_CORRUPT"), _ => ? }
+        if !ok { return false }
+        wanted -= 1u64 << i
+    }
+    if wanted == 0 { return true }
+    let matched = object_mask(mut p, rules, wanted, 0) catch { Error { .. } | std.json.Bad { .. } => fail err("ERR_CORRUPT") }
+    if !p.at_end() { fail err("ERR_CORRUPT") }
+    matched == wanted
+}
+
+priv fn path_end(raw: [u8]) -> u64 {
+    let i: u64 = 0
+    let first = true
+    while i < raw.len {
+        if raw[i] == '.' && !first { first = true }
+        else if predicate_char(raw[i], first) { first = false }
+        else { break }
+        i += 1
+    }
+    if first { 0 } else { i }
+}
+
+priv fn predicate_path(raw: [u8]) -> Vec<str> fails { Error } {
+    if raw.len == 0 || path_end(raw) != raw.len { fail err("ERR_INVALID_ARG") }
+    let path = std.text.split(checked_utf8(raw)?, ".")
+    if path.len() > MAX_PATH_DEPTH { fail err("ERR_LIMIT_EXCEEDED") }
+    path
+}
+
+// Documents have already passed duplicate-key and JSON validation. Stop
+// each lookup at its first match, independent of field order in the object.
+priv fn field_atom(raw: [u8], path: [str]) -> Option<Atom> fails { Error, std.json.Bad } {
+    let p = std.json.Pull.with_surrogates(raw, .Reject)
+    for name in path {
+        if !(p.peek_kind()? is .Object) { return .None }
+        p.enter_object()?
+        let found = false
+        while p.next_field_key()? is .Some(key) {
+            if std.json.key_eq(key, name) { found = true; break }
+            p.skip_value()?
+        }
+        if !found { return .None }
+    }
+    let kind = p.peek_kind()?
+    if kind is .Object || kind is .Array { return .None }
+    .Some(read_atom(mut p)?)
+}
+
+priv fn compare_fields(raw: [u8], rule: Predicate) -> bool fails { Error, std.json.Bad } {
+    let .Some(a) = field_atom(raw, rule.path)? else { return false }
+    let .Some(b) = field_atom(raw, rule.rhs)? else { return false }
+    if a.kind != b.kind { return false }
+    if rule.op != "=" && rule.op != "!=" && !(a.kind is .Number) && !(a.kind is .Str) { return false }
+    atom_matches(a, b, rule.op)
+}

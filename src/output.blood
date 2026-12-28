@@ -2,7 +2,7 @@ namespace blooddb
 
 pub fn exit_code(code: str) -> u8 {
     match code {
-        "ERR_CONFLICT" | "ERR_PINNED" | "ERR_AMBIGUOUS_BASE" | "ERR_HEAD_CHANGED" => 5
+        "ERR_INVARIANT" | "ERR_CONFLICT" | "ERR_PINNED" | "ERR_AMBIGUOUS_BASE" | "ERR_HEAD_CHANGED" => 5
         "ERR_NOT_FOUND" | "ERR_HISTORY_PRUNED" | "ERR_REV_OUT_OF_RANGE" | "ERR_NO_INDEX" => 3
         "ERR_CORRUPT" | "ERR_TORN_TAIL" | "ERR_UNSUPPORTED_VERSION" => 4
         "ERR_MEMORY_DISABLED" | "ERR_INVALID_VECTOR" | "ERR_INVALID_EDGE" | "ERR_RESERVED_KEY" |
@@ -17,6 +17,7 @@ pub fn diagnostic(e: Error) -> str {
         "ERR_REGRESSION" => "An aggregate retrieval metric decreased"
         "ERR_HISTORY_PRUNED" => "Requested revision predates the retained window"
         "ERR_PINNED" => "Retention would remove other branches or snapshots"
+        "ERR_INVARIANT" => "Candidate merge violates document or graph constraints"
         "ERR_CONFLICT" => "Resolve the listed keys before merging"
         "ERR_AMBIGUOUS_BASE" => "Choose one of the common ancestors with --base"
         "ERR_HEAD_CHANGED" => "The selected branch has advanced"

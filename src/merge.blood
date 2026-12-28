@@ -24,6 +24,9 @@ priv fn merge_bases(fd: std.os.Fd, db: Database, ours: Link, theirs: Link) -> Ve
 
 priv struct MergeOptions {
     source: str
+    target: str = ""
+    protect: Vec<str> = []
+    gates: Gates = Gates {}
     dry: bool = false
     fields: bool = false
     policy: str = ""
@@ -44,9 +47,27 @@ priv fn merge_filter(mut opts: MergeOptions, mode: str, id: str) fails { Error }
 priv fn merge_options(a: [str], seed: std.crypto.SipKey) -> MergeOptions fails { Error } {
     if a.len < 3 || !valid_name(a[2]) { fail err("ERR_INVALID_ARG") }
     let opts = MergeOptions { source: a[2].clone(), choices: std.SecureMap.with_key(seed), ids: std.SecureMap.with_key(seed) }
+    let review = a[0] == "review"
     let i: u64 = 3
     while i < a.len {
+        let flag = a[i]
+        if gate_operand(flag) {
+            if i + 1 >= a.len || std.text.starts_with(a[i + 1], "--") { fail err("ERR_INVALID_ARG") }
+            gate_option(mut opts.gates, flag, a[i + 1], review)?
+            i += 2
+            continue
+        }
+        if inline_gate(mut opts.gates, flag, review)? { i += 1; continue }
         match a[i] {
+            "--into" if review && i + 1 < a.len && opts.target.is_empty() && valid_name(a[i + 1]) => {
+                opts.target = a[i + 1].clone()
+                i += 1
+            }
+            "--protect" if review && i + 1 < a.len && !a[i + 1].is_empty() => {
+                opts.protect.push(a[i + 1].clone())
+                i += 1
+            }
+            "--no-dangling-edges" if !opts.gates.dangling => opts.gates.dangling = true
             "--only" | "--exclude" if i + 1 < a.len => {
                 if std.text.starts_with(a[i + 1], "--") { fail err("ERR_INVALID_ARG") }
                 merge_filter(mut opts, a[i], a[i + 1])?
@@ -58,19 +79,19 @@ priv fn merge_options(a: [str], seed: std.crypto.SipKey) -> MergeOptions fails {
             _ if std.text.starts_with(a[i], "--exclude=") => {
                 merge_filter(mut opts, "--exclude", std.text.strip_prefix(a[i], "--exclude=") ?? "")?
             }
-            "--preview" | "--dry-run" if !opts.dry => opts.dry = true
+            "--preview" | "--dry-run" if !review && !opts.dry => opts.dry = true
             "--json-fields" if !opts.fields => opts.fields = true
-            "--ours" if opts.policy.is_empty() => opts.policy = "ours"
-            "--theirs" if opts.policy.is_empty() => opts.policy = "theirs"
-            "--if-source-head" | "--if-source" if i + 1 < a.len && opts.source_head.is_none() => {
+            "--ours" if !review && opts.policy.is_empty() => opts.policy = "ours"
+            "--theirs" if !review && opts.policy.is_empty() => opts.policy = "theirs"
+            "--if-source-head" | "--if-source" if !review && i + 1 < a.len && opts.source_head.is_none() => {
                 opts.source_head = .Some(commit_number(a[i + 1])?)
                 i += 1
             }
-            "--base" if i + 1 < a.len && opts.base.is_none() => {
+            "--base" if !review && i + 1 < a.len && opts.base.is_none() => {
                 opts.base = .Some(commit_number(a[i + 1])?)
                 i += 1
             }
-            "--resolve" if i + 2 < a.len => {
+            "--resolve" if !review && i + 2 < a.len => {
                 let key = a[i + 1]
                 let choice = a[i + 2]
                 if (choice != "ours" && choice != "theirs") || opts.choices.contains_str(key) {
@@ -108,7 +129,7 @@ priv fn copy_cell(fd: std.os.Fd, db: Database, mut tx: Tx, key: str, c: Cell, w:
     else { let _ = stage(fd, db, mut tx, key, 2, "")? }
 }
 
-priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
+priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let opts = merge_options(a, db.seed)?
     let name = std.text.strip_prefix(db.selected, "b/") ?? db.current.active.clone()
@@ -123,15 +144,13 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
     let common = choose_base(fd, db, db.view.point, point, opts.base)?
     let base = load_view(fd, common, db.slot.end, db.seed)?
     let other = load_view(fd, point, db.slot.end, db.seed)?
+    let at_base = same_link(common, db.view.point)
     let keys = candidate_keys(fd, db, common, point, "")?
     // A partial copy cannot mark the entire source as an ancestor.
     let partial = !opts.filter.is_empty()
     let tx = if partial { edit_tx(db)? } else {
         begin_tx(db, Operation { op: MERGE, name: opts.source.clone(), source: db.selected.clone() })?
     }
-    let ca = window()
-    let cb = window()
-    let cc = window()
     let x = window()
     let y = window()
     let z = window()
@@ -140,16 +159,16 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
     let resolved: u64 = 0
     for key in keys {
         if partial && selected_key(opts, key, db.memory)? != (opts.filter == "--only") { continue }
-        let old = read_cell(fd, base, key, mut ca, mut x)?
-        let theirs = read_cell(fd, other, key, mut cc, mut z)?
+        let old = read_cell(fd, base, key, mut pc, mut x)?
+        let theirs = read_cell(fd, other, key, mut pc, mut z)?
         if equal_cell(old, x, theirs, z) { continue }
-        let ours = read_cell(fd, db.view, key, mut cb, mut y)?
-        if equal_cell(ours, y, theirs, z) { continue }
-        if equal_cell(ours, y, old, x) {
+        let ours = if at_base { Cell {} } else { read_cell(fd, db.view, key, mut pc, mut y)? }
+        if !at_base && equal_cell(ours, y, theirs, z) { continue }
+        if at_base || equal_cell(ours, y, old, x) {
             copy_cell(fd, db, mut tx, key, theirs, z)?
             continue
         }
-        if opts.fields {
+        if opts.fields && !atomic_key(opts.gates, key) {
             let names: Vec<str> = []
             if reconcile_json(old, x, ours, y, theirs, z, db.seed, mut names)? is .Some(result) {
                 let _ = stage(fd, db, mut tx, key, 1, result)?
@@ -170,10 +189,13 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str])
     }
     if opts.choices.len() != 0 { fail err("ERR_INVALID_ARG") }
     let details = "\"base\":${base.state.gen},\"ours\":${db.view.state.gen},\"theirs\":${other.state.gen},\"changes\":${tx.count},\"resolved\":$resolved,\"conflicts\":[$conflicts]"
+    let report = check_gates(fd, db, tx, opts.gates, [], mut pc)?
+    details.push(report.extra)
     if opts.dry {
         out("{\"dry_run\":true,$details}")?
         return
     }
+    if report.blocked { fail Error { code: "ERR_INVARIANT", details: ",$details" } }
     if unresolved > 0 { fail Error { code: "ERR_CONFLICT", details: ",$details" } }
     let unchanged = if partial { tx.count == 0 } else { same_link(common, point) }
     if !unchanged { commit_tx(fd, mut db, tx)? }

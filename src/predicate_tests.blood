@@ -1,0 +1,75 @@
+namespace blooddb
+
+test "predicates share nested paths, decode key escapes and separate null from absence" {
+    let rules: Vec<Predicate> = []
+    for s in ["meta?", "meta.rank>=2", "meta.rank<3", "meta.name=\"a=b\"", "meta.flag=true",
+        "meta.absent=null", "tags~=a", "tags~=2", "tags~=true", "tags~=null", "tags?"] {
+        add_predicate(mut rules, s)?
+    }
+    let raw = "{\"m\\u0065ta\":{\"rank\":2.50,\"name\":\"a\\u003db\",\"flag\":true,\"absent\":null},\"tags\":[[0],{},true,\"a\",2,null]}"
+    assert matches_json(raw, rules)?
+    add_predicate(mut rules, "missing!=false")?
+    assert !matches_json(raw, rules)?
+}
+
+test "range comparisons preserve significant decimals and normalize signed zero" {
+    let rules: Vec<Predicate> = []
+    for s in ["a>9007199254740992", "a<9007199254740994", "b=-0", "b=0.0", "c=125e-3", "c>0.12499999999999999999",
+        "d<-0.000099999999999999999999", "d=-1e-4", "e>=-9223372036854775808", "name>alpha", "name<=beta"] {
+        add_predicate(mut rules, s)?
+    }
+    let raw = "{\"a\":9007199254740993,\"b\":-0e500,\"c\":0.1250,\"d\":-0.000100,\"e\":-9223372036854775808,\"name\":\"beta\"}"
+    assert matches_json(raw, rules)?
+    add_predicate(mut rules, "a=9007199254740992")?
+    assert !matches_json(raw, rules)?
+}
+
+test "predicate grammar rejects invalid operators, non-scalars, invalid numbers and broken paths" {
+    for s in ["", "a", "=1", ".a=1", "a.=2", "a..b=2", "a==1", "a<>1", "a!x", "a?1", "a~1", "a>=", "a>False!",
+        "a={}", "a=[]", "a=NaN", "a=Infinity", "a=01", "a=1e400", "a=1e-500", "a> true", "a<=null", "a=1 junk",
+        "a=\"\\uD800\"", "a=9223372036854775808", "a=\"x\"junk", "a[0]=1", "a=--branch"] {
+        let rules: Vec<Predicate> = []
+        let rejected = try { add_predicate(mut rules, s)?; false } catch { Error { code, .. } => code == "ERR_INVALID_ARG" }
+        assert rejected
+    }
+}
+
+test "array membership uses direct scalar elements and paths never traverse arrays" {
+    let raw = "{\"a\":[[\"x\"],{\"name\":\"x\"},\"1\"],\"b\":true,\"c\":null}"
+    for s in ["a~=x", "a.name?", "a~=1", "a!=false", "c~=null", "b=1", "b=\"true\"", "c>0", "unknown!=null"] {
+        let rules: Vec<Predicate> = []
+        add_predicate(mut rules, s)?
+        assert !matches_json(raw, rules)?
+    }
+    let rules: Vec<Predicate> = []
+    for _ in 0..MAX_PREDICATES { add_predicate(mut rules, "a~=\"1\"")? }
+    assert matches_json(raw, rules)?
+    let over = try { add_predicate(mut rules, "b?")?; false } catch { Error { code, .. } => code == "ERR_LIMIT_EXCEEDED" }
+    assert over
+}
+
+test "field references require comparable scalars and preserve exact decimals and dates" {
+    let raw = "{\"x\":9007199254740993,\"y\":9007199254740992,\"d\":{\"a\":\"2026-06-18\",\"b\":\"2026-06-15\"},\"t\":true,\"f\":false,\"n\":null}"
+    let rules: Vec<Predicate> = []
+    for s in ["x>@y", "y<=@x", "d.b<@d.a", "d.a>=@d.b", "t!=@f", "n=@n", "x?", "f=@f"] {
+        add_predicate(mut rules, s)?
+    }
+    assert matches_json(raw, rules)?
+    for s in ["x!=@d.a", "t<@f", "n>=@n", "t!=@missing", "missing!=@t", "d=@d", "x=@y", "d.a<@d.b"] {
+        let single: Vec<Predicate> = []
+        add_predicate(mut single, s)?
+        assert !matches_json(raw, single)?
+    }
+    for s in ["x=@", "x=@.a", "x=@a.", "x=@a..b", "x~=@x", "x=@a?", "x=@a=b"] {
+        let invalid = try { add_predicate(mut rules, s)?; false } catch { Error { code, .. } => code == "ERR_INVALID_ARG" }
+        assert invalid
+    }
+}
+
+test "assertion scopes end before the operator and never inside a string" {
+    for s in ["booking/:start<@end", "booking/:name=\"a:b\""] {
+        assert assertion(s, s)?.prefix == "booking/"
+    }
+    let raw = "name=\"a:b\""
+    assert assertion(raw, raw)?.prefix.is_empty()
+}

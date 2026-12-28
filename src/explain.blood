@@ -1,0 +1,67 @@
+namespace blooddb
+
+// Index only the requested top K. All counts come from the ranking pass,
+// including the length of a document with no matching query terms.
+priv fn explanation_docs(hits: Vec<Candidate>, n: u64, corpus: Corpus, seed: std.crypto.SipKey) -> Vec<u64> {
+    let ranks = top_ranks(hits, n, seed)
+    let docs: Vec<u64> = Vec.with_capacity(ranks.len())
+    for _ in 0..ranks.len() { docs.push(corpus.docs.len()) }
+    for i in 0..corpus.docs.len() {
+        if ranks.get_cloned_str(corpus.docs[i].id) is .Some(pos) { docs[pos - 1] = i }
+    }
+    docs
+}
+
+priv fn rrf_share(rank: u64) -> f64 {
+    if rank == 0 { 0.0 } else { 1.0 / (60 + rank).to_f64() }
+}
+
+priv fn explain_hit(mut result: str, h: Candidate, index: u64, c: Corpus, plan: RankPlan) fails { Error } {
+    let counts = plan.terms.counts.clone()
+    let length: u64 = 0
+    let doc_len = "null"
+    if index < c.docs.len() {
+        let doc = c.docs[index]
+        length = doc.length
+        doc_len = "$length"
+        for f in doc.matches { counts[f.term] = f.count }
+    }
+    let average = if c.n == 0 { 0.0 } else { c.total.to_f64() / c.n.to_f64() }
+    result.push(",\"explain\":{\"bm25\":{\"documents\":${c.n},\"doc_len\":$doc_len,\"avg_doc_len\":$average,\"terms\":[")
+    let keys = plan.terms.index.keys_view()
+    let words = plan.queries[0].words
+    for i in 0..words.len() {
+        let term = words[i]
+        let name = std.json.encode(checked_utf8(keys[term])?)
+        let df = c.df[term]
+        let tf = counts[term]
+        let idf = c.idf[term]
+        let contribution = if tf == 0 { 0.0 } else { bm25(idf, tf, length_norm(length, average)) }
+        if i != 0 { result.push(",") }
+        result.push("{\"term\":$name,\"tf\":$tf,\"df\":$df,\"idf\":$idf,\"contribution\":$contribution}")
+        if result.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    }
+    let cosine = if h.vector_rank == 0 { "null" } else { "${h.vector}" }
+    let fusion = if plan.hybrids.is_empty() { "null" } else {
+        "{\"k\":60,\"text\":${rrf_share(h.text_rank)},\"vector\":${rrf_share(h.vector_rank)}}"
+    }
+    result.push("]},\"cosine\":$cosine,\"rrf\":$fusion}")
+}
+
+priv fn ranked_hits(hits: Vec<Candidate>, n: u64, c: Corpus, plan: RankPlan, seed: std.crypto.SipKey)
+    -> str fails { Error } {
+    let docs: Vec<u64> = if plan.explain { explanation_docs(hits, n, c, seed) } else { [] }
+    let result = "["
+    for j in 0..std.num.min(n, hits.len()) {
+        let h = hits[j]
+        if j != 0 { result.push(",") }
+        let t = rank_fields("text", h.text_rank, h.text)
+        let v = rank_fields("vector", h.vector_rank, h.vector)
+        result.push("{\"id\":${std.json.encode(h.id)},\"score\":${output_score(h, !plan.hybrids.is_empty())},$t,$v")
+        if plan.explain { explain_hit(mut result, h, docs[j], c, plan)? }
+        result.push("}")
+    }
+    result.push("]")
+    if result.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    result
+}

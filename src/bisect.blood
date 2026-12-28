@@ -25,15 +25,19 @@ priv fn culprit_changes(fd: std.os.Fd, db: Database, point: Link) -> str
     "{\"documents\":{$docs},\"vectors\":{$vectors},\"edges\":{$edges}}"
 }
 
-priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vector: [u8])
+// Retain the checked seals for at most --max-steps selected commits.
+// Consume them oldest first while holding this command's single read lock.
+priv struct BisectStep { point: Link, state: State }
+
+priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vector: [u8], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let branch = if o.branch.is_empty() { db.current.active.clone() } else { o.branch.clone() }
-    select_read_view(fd, mut db, "--branch", branch)?
+    select_read_view(fd, mut db, "--branch", branch, mut pc)?
     let lo = if o.left.is_empty() { db.floor } else { parse_rev(o.left)? }
     let hi = if o.right.is_empty() { db.view.state.latest } else { parse_rev(o.right)? }
     if lo < db.floor { fail err("ERR_HISTORY_PRUNED") }
     if lo > hi || hi > db.current.latest { fail err("ERR_INVALID_ARG") }
-    let chain: Vec<Link> = []
+    let chain: Vec<BisectStep> = []
     let point = db.view.point
     let walked: u64 = 0
     let truncated = false
@@ -41,11 +45,16 @@ priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vecto
         let s = commit_at(fd, point, db.slot.end)?
         if s.latest < lo { break }
         if walked == o.steps { truncated = true; break }
-        if s.latest <= hi { chain.push(point) }
-        walked += 1
+        let prior = point
         point = s.parent
+        if s.latest <= hi { chain.push(BisectStep { point: prior, state: move s }) }
+        walked += 1
     }
     if chain.is_empty() { fail err("ERR_INVALID_ARG") }
+    if !db.memory && vector.len != 0 { fail err("ERR_MEMORY_DISABLED") }
+    let plan = rank_plan(db.seed)
+    plan.filters = o.filters.clone()
+    plan_query(mut plan, o.text, vector)?
     let previous: u64 = 0
     let previous_rev: u64 = 0
     let previous_commit: u64 = 0
@@ -55,13 +64,24 @@ priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vecto
     let rev: u64 = 0
     let transitions = ""
     let monotonic = true
-    for i in 0..chain.len() {
-        let link = chain[chain.len() - 1 - i]
-        db.view = load_view(fd, link, db.slot.end, db.seed)?
+    let pending = window()
+    let steps = chain.len()
+    for i in 0..steps {
+        let step = chain.pop() catch { std.NotFound { .. } => fail err("ERR_INTERNAL") }
+        let link = step.point
+        if !same_link(db.view.point, link) {
+            advance_view(fd, mut db.view, link, move step.state, db.seed, mut pending)?
+        }
         let current = db.view.state.latest
         let generation = db.view.state.gen
-        let hits = ranked_search(fd, db, current, o.prefix, o.text, vector)?
-        let rank = find_rank(hits, o.k, o.expect)
+        // Every selected step is a direct first-parent successor. A
+        // declaration or zero-write merge leaves the visible corpus intact.
+        let rank = previous
+        if i == 0 || db.view.state.count != 0 {
+            plan.remember = i + 1 < steps
+            let hits = run_plan(fd, db, current, o.prefix, o.k, mut plan, mut pc)?
+            rank = find_rank(hits, o.k, o.expect)
+        }
         if i == 0 { first = current }
         else if (rank == 0) != (previous == 0) {
             if !transitions.is_empty() { transitions.push(","); monotonic = false }
@@ -75,7 +95,7 @@ priv fn bisect_search(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, vecto
         previous_commit = generation
     }
     let changes = culprit_changes(fd, db, culprit)?
-    let report = "{\"branch\":${std.json.encode(branch)},\"from_rev\":$first,\"to_rev\":$previous_rev,\"steps\":${chain.len()},\"truncated\":$truncated,"
+    let report = "{\"branch\":${std.json.encode(branch)},\"from_rev\":$first,\"to_rev\":$previous_rev,\"steps\":$steps,\"truncated\":$truncated,"
     report.push("\"passing\":${previous != 0},\"rank\":${rank_json(previous)},\"monotonic\":$monotonic,\"transitions\":[$transitions],")
     report.push("\"culprit_rev\":${rank_json(rev)},\"culprit_commit\":${rank_json(culprit_commit)},\"culprit_changes\":$changes}")
     out(report)?

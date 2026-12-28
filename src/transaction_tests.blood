@@ -47,9 +47,140 @@ test "v2 reopen tail, checkpoint, snapshot, fork and scalar index" {
         test_change(fd, mut branch, "a", 3, "new")?
         assert branch.current.latest == count + 5
         let w = window()
-        let link = find_link(fd, branch.view, "a", mut w)?
+        let cache = PageCache {}
+        let link = find_link(fd, branch.view, "a", mut cache)?
         let row = read_link(fd, mut w, link, branch.slot.end, "a", count + 5, false)?
         assert row.h.rev == count + 5
         assert payload(w, row).eq("new")
+    }
+}
+
+test "open reads an active commit seal once and follows a distinct metadata tip" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/open", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/open", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        test_change(fd, mut db, "pending", 1, "{}")?
+        let tip = db.view.point
+        for offset in 0..2u64 {
+            if offset == 1 { action(fd, mut db, SNAP, "saved")? }
+            let size = std.sys.Fs.size(fd)?
+            Cut.reset(0)
+            let reopened = provide { FaultFs } {
+                open2(fd, size, test_seed(), false, false)?
+            }
+            // Superblock and publication. A metadata tip needs one more
+            // read for the selected commit. Its short edit fits beside it.
+            assert Cut.count() == 2 + offset
+            assert same_link(reopened.view.point, tip)
+            assert reopened.view.delta.get_cloned_str("pending").is_some()
+        }
+    }
+}
+
+test "a verified forward walk reads one new block and rejects inconsistent pending states" {
+    provide { std.sys.MemFs, Counting } {
+        initialize2("/forward", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/forward", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        for i in 0..10u64 { test_change(fd, mut db, "k$i", 3, "v$i")? }
+        let prior = db.view.point
+        let tx = edit_tx(db)?
+        let _ = stage(fd, db, mut tx, "k1", 3, "first")?
+        let _ = stage(fd, db, mut tx, "k1", 3, "last")?
+        let _ = stage(fd, db, mut tx, "k3", 2, "")?
+        commit_tx(fd, mut db, tx)?
+        let w = window()
+        let tip = db.view.point
+        for bad in 0..7u64 {
+            let v = load_view(fd, prior, db.slot.end, db.seed)?
+            let next = commit_at(fd, tip, db.slot.end)?
+            if bad == 1 { next.pending_tx += 1 }
+            if bad == 2 { next.pending += 1 }
+            if bad == 3 { next.pending_bytes += 1 }
+            if bad == 4 { next.root.tag = next.root.tag ^ 1 }
+            if bad == 5 { next.logical = next.logical ^ 1 }
+            if bad == 6 { next.op = MERGE }
+            Cut.reset(0)
+            let accepted = provide { FaultFs } {
+                try { advance_view(fd, mut v, tip, move next, db.seed, mut w)?; true }
+                    catch { Error { code, .. } if code == "ERR_CORRUPT" => false, _ => ? }
+            }
+            assert accepted == (bad == 0)
+            if accepted {
+                assert Cut.count() == 1
+                assert v.delta.len() == db.view.delta.len()
+                for key in db.view.delta.keys_view() {
+                    let .Some(a) = v.delta.get_cloned_str(key) else { fail err("ERR_INTERNAL") }
+                    let .Some(b) = db.view.delta.get_cloned_str(key) else { fail err("ERR_INTERNAL") }
+                    assert same_link(a, b)
+                }
+            }
+        }
+    }
+}
+
+test "cold replay keeps the last repeated ID without letting an older block replace it" {
+    provide { std.sys.MemFs } {
+        initialize2("/pending", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/pending", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        let old = edit_tx(db)?
+        let _ = stage(fd, db, mut old, "x", 3, "old")?
+        let _ = stage(fd, db, mut old, "y", 3, "first")?
+        let _ = stage(fd, db, mut old, "y", 3, "second")?
+        commit_tx(fd, mut db, old)?
+        let newer = edit_tx(db)?
+        let _ = stage(fd, db, mut newer, "x", 3, "intermediate")?
+        let _ = stage(fd, db, mut newer, "x", 3, "latest")?
+        commit_tx(fd, mut db, newer)?
+        let reopened = open2(fd, std.sys.Fs.size(fd)?, test_seed(), false, false)?
+        assert reopened.view.delta.len() == 2 && reopened.view.state.pending_tx == 2
+        let w = window()
+        let .Some(x) = reopened.view.delta.get_cloned_str("x") else { fail err("ERR_INTERNAL") }
+        let .Some(y) = reopened.view.delta.get_cloned_str("y") else { fail err("ERR_INTERNAL") }
+        let a = read_link(fd, mut w, x, reopened.slot.end, "x", 5, false)?
+        assert a.h.rev == 5 && payload(w, a).eq("latest")
+        let b = read_link(fd, mut w, y, reopened.slot.end, "y", 5, false)?
+        assert b.h.rev == 3 && payload(w, b).eq("second")
+    }
+}
+
+test "the seal probe includes small edits and authenticates the seal before using their bytes" {
+    provide { std.sys.MemFs, Counting } {
+        for size in [1023u64, 1024u64, 1025u64, 16384u64] {
+            let path = "/p$size"
+            initialize2(path, [0u8; 16], false, false)?
+            let fd = std.sys.Fs.open(path, .ReadWriteNoFollow)?
+            defer std.sys.Fs.close(move fd)?
+            let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+            let data = std.bytes.Bytes.new()
+            data.resize(size - FOOT - TX_HEADER - RECORD_HEADER - 5, 'x')
+            test_change(fd, mut db, "k", 3, data)?
+            assert db.slot.end == START + size
+            let tip = db.view.point
+            let w = window()
+            Cut.reset(0)
+            let v = provide { FaultFs } {
+                load_view_window(fd, tip, db.slot.end, db.seed, mut w)?
+            }
+            assert Cut.count() == (if size <= 1024 { 1u64 } else { 2u64 })
+            let .Some(link) = v.delta.get_cloned_str("k") else { fail err("ERR_INTERNAL") }
+            let row = read_link(fd, mut w, link, db.slot.end, "k", 1, true)?
+            assert payload(w, row).eq(data)
+            let invalid = Link { at: tip.at, tag: tip.tag ^ 1 }
+            let bad_seal = try {
+                let _ = load_view_window(fd, invalid, db.slot.end, db.seed, mut w)?
+                false
+            } catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            let past_end = try {
+                let _ = load_view_window(fd, tip, db.slot.end - 1, db.seed, mut w)?
+                false
+            } catch { Error { code, .. } => code == "ERR_CORRUPT", _ => ? }
+            assert bad_seal && past_end
+        }
     }
 }

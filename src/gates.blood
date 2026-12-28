@@ -1,0 +1,238 @@
+namespace blooddb
+
+priv struct Assertion {
+    prefix: str
+    rule: str
+    predicates: Vec<Predicate>
+}
+
+priv struct RelationPair { a: str, b: str }
+
+priv struct Gates {
+    assertions: Vec<Assertion> = []
+    atomic: Vec<str> = []
+    unique: Vec<str> = []
+    disjoint: Vec<RelationPair> = []
+    disjoint_count: u64 = 0
+    dangling: bool = false
+    threshold: f64 = 0.0
+}
+
+priv fn ontology(g: Gates) -> bool { g.dangling || !g.unique.is_empty() || !g.disjoint.is_empty() }
+priv fn needs_candidate(g: Gates) -> bool { ontology(g) || !g.assertions.is_empty() || g.threshold > 0.0 }
+
+priv fn atomic_key(g: Gates, key: str) -> bool {
+    for prefix in g.atomic { if std.text.starts_with(key, prefix) { return true } }
+    false
+}
+
+priv fn gate_operand(flag: str) -> bool {
+    flag == "--assert" || flag == "--atomic-prefix" || flag == "--unique-relation" ||
+        flag == "--disjoint-relations" || flag == "--overlap-threshold"
+}
+
+// Only the first colon before an operator can introduce a scope.
+priv fn assertion(rule: str, raw: [u8]) -> Assertion fails { Error } {
+    if raw.len > MAX_PREDICATE_BYTES { fail err("ERR_LIMIT_EXCEEDED") }
+    let start: u64 = 0
+    let prefix = ""
+    for i in 0..raw.len {
+        let c = raw[i]
+        if c == '=' || c == '!' || c == '?' || c == '<' || c == '>' || c == '~' { break }
+        if c == ':' {
+            prefix = checked_utf8(raw[0..i])?
+            check_id(prefix)?
+            start = i + 1
+            break
+        }
+    }
+    let predicates: Vec<Predicate> = []
+    add_predicate(mut predicates, raw[start..raw.len])?
+    Assertion { prefix: move prefix, rule: rule.clone(), predicates: move predicates }
+}
+
+priv fn gate_option(mut g: Gates, flag: str, value: str, review: bool) fails { Error } {
+    if value.is_empty() || value.contains("\x00") { fail err("ERR_INVALID_ARG") }
+    if flag == "--overlap-threshold" {
+        if !review || g.threshold != 0.0 || value.len() > 128 { fail err("ERR_INVALID_ARG") }
+        let score = std.num.parse_f64_bytes(value) catch { std.Malformed { .. } => fail err("ERR_INVALID_ARG") }
+        if !score.is_finite() || score <= 0.0 || score > 1.0 { fail err("ERR_INVALID_ARG") }
+        g.threshold = score
+        return
+    }
+    let count = match flag {
+        "--assert" => g.assertions.len()
+        "--atomic-prefix" => g.atomic.len()
+        "--unique-relation" => g.unique.len()
+        _ => g.disjoint_count
+    }
+    if count >= MAX_PREDICATES { fail err("ERR_LIMIT_EXCEEDED") }
+    if flag == "--assert" { g.assertions.push(assertion(value, value)?) }
+    else if flag == "--disjoint-relations" {
+        if value.len() > MAX_ID * 2 + 1 { fail err("ERR_LIMIT_EXCEEDED") }
+        let pair = std.text.split(value, ",")
+        if pair.len() != 2 || pair[0].is_empty() || pair[1].is_empty() || pair[0] == pair[1] { fail err("ERR_INVALID_ARG") }
+        check_id(pair[0])?
+        check_id(pair[1])?
+        // Count every flag against the limit, but diagnose each unordered pair once.
+        g.disjoint_count += 1
+        for prior in g.disjoint {
+            if (prior.a == pair[0] && prior.b == pair[1]) || (prior.a == pair[1] && prior.b == pair[0]) { return }
+        }
+        g.disjoint.push(RelationPair { a: pair[0].clone(), b: pair[1].clone() })
+    } else {
+        check_id(value)?
+        if flag == "--atomic-prefix" { g.atomic.push(value.clone()) }
+        else { g.unique.push(value.clone()) }
+    }
+}
+
+priv fn inline_gate(mut g: Gates, arg: str, review: bool) -> bool fails { Error } {
+    for flag in ["--assert", "--atomic-prefix", "--unique-relation", "--disjoint-relations", "--overlap-threshold"] {
+        if std.text.starts_with(arg, "$flag=") {
+            let value = std.text.strip_prefix(arg, "$flag=") ?? ""
+            gate_option(mut g, flag, value, review)?
+            return true
+        }
+    }
+    false
+}
+
+priv struct GateReport { blocked: bool = false, extra: str = "", warnings: bool = false }
+
+priv fn violation(mut items: str, item: str) fails { Error } {
+    if items.len() + item.len() > MAX_BATCH { fail err("ERR_LIMIT_EXCEEDED") }
+    if !items.is_empty() { items.push(",") }
+    items.push(item)
+}
+
+priv fn staged_value(raw: [u8], row: Row) -> [u8] from { raw } {
+    raw[row.start + 40 + row.h.id_len..row.start + row.h.size - 4]
+}
+
+priv fn removed_doc(tx: Tx, key: str) -> bool {
+    let .Some(link) = tx.delta.get_cloned_str(key) else { return false }
+    tx.data.byte(link.at - tx.base + 4) == 2
+}
+
+priv fn candidate_doc(fd: std.os.Fd, db: Database, tx: Tx, key: str, mut pc: PageCache, mut w: Window)
+    -> bool needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if std.text.starts_with(key, EDGE_PREFIX) || std.text.starts_with(key, VECTOR_PREFIX) { return false }
+    if tx.delta.get_cloned_str(key) is .Some(link) { return tx.data.byte(link.at - tx.base + 4) != 2 }
+    read_cell(fd, db.view, key, mut pc, mut w)?.row.is_some()
+}
+
+// Overlay staged edges on the target. Sorting decoded triples keeps groups
+// contiguous and target order independent of the key's percent escaping.
+priv fn candidate_graph(fd: std.os.Fd, db: Database, tx: Tx, mut live: std.SecureMap<str, bool>, mut pc: PageCache)
+    -> Vec<Edge> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let w = window()
+    let edges: Vec<Edge> = []
+    for e in entries_cached(fd, db.view, EDGE_PREFIX, mut pc)? {
+        if tx.delta.contains_str(e.key) { continue }
+        if read_cell_link(fd, db.view, e.key, e.link, true, mut w)?.row.is_some() {
+            live.insert(e.key.clone(), true)
+            if live.len() > MAX_ROWS { fail err("ERR_LIMIT_EXCEEDED") }
+        }
+    }
+    for key in live.keys() { edges.push(parse_edge(key)?) }
+    edges.sort_by(|x: Edge, y: Edge| -> Ordering {
+        if x.source != y.source { std.bytes.cmp(x.source, y.source) }
+        else if x.relation != y.relation { std.bytes.cmp(x.relation, y.relation) }
+        else { std.bytes.cmp(x.target, y.target) }
+    })
+    edges
+}
+
+priv fn check_graph(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, edges: [Edge],
+    live: std.SecureMap<str, bool>, touched: std.SecureMap<str, bool>, mut pc: PageCache)
+    -> str needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let items = ""
+    let w = window()
+    let start: u64 = 0
+    for i in 0..edges.len {
+        let e = edges[i]
+        let source = touched.contains_str(e.source)
+        let from = std.json.encode(e.source)
+        let to = std.json.encode(e.target)
+        let rel = std.json.encode(e.relation)
+        if i + 1 == edges.len || e.source != edges[i + 1].source || e.relation != edges[i + 1].relation {
+            if source && start < i {
+                for name in g.unique {
+                    if name != e.relation { continue }
+                    let targets: Vec<str> = []
+                    for j in start..i + 1 { targets.push(edges[j].target.clone()) }
+                    violation(mut items, "{\"kind\":\"unique_relation\",\"from\":$from,\"relation\":$rel,\"targets\":${std.json.encode(targets)}}")?
+                    break
+                }
+            }
+            start = i + 1
+        }
+        if !source && !touched.contains_str(e.target) { continue }
+        for pair in g.disjoint {
+            if e.relation != pair.a { continue }
+            let other = "$EDGE_PREFIX${escape_segment(e.source)}/${escape_segment(pair.b)}/${escape_segment(e.target)}"
+            if live.contains_str(other) {
+                violation(mut items, "{\"kind\":\"disjoint_relations\",\"from\":$from,\"to\":$to,\"relations\":[$rel,${std.json.encode(pair.b)}]}")?
+            }
+        }
+        if g.dangling && (tx.delta.contains_str(edge_key(e.source, e.relation, e.target)?) ||
+            removed_doc(tx, e.source) || removed_doc(tx, e.target)) {
+            let a = candidate_doc(fd, db, tx, e.source, mut pc, mut w)?
+            let b = candidate_doc(fd, db, tx, e.target, mut pc, mut w)?
+            if a && b { continue }
+            let missing = if a { "to" } else if b { "from" } else { "both" }
+            violation(mut items, "{\"kind\":\"dangling_edge\",\"from\":$from,\"relation\":$rel,\"to\":$to,\"missing\":\"$missing\"}")?
+        }
+    }
+    items
+}
+
+priv fn check_gates(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, incoming: [OverlapQuery], mut pc: PageCache)
+    -> GateReport needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let report = GateReport {}
+    if !needs_candidate(g) { return report }
+    let live: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
+    let touched: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
+    let vectors: Vec<Row> = []
+    let items = ""
+    let at: u64 = 0
+    for _ in 0..tx.count {
+        let row = decode_record(tx.data, at)?
+        at += row.h.size
+        let key = row.id
+        if db.memory && std.text.starts_with(key, EDGE_PREFIX) {
+            let edge = parse_edge(key)?
+            touched.insert(edge.source.clone(), true)
+            touched.insert(edge.target.clone(), true)
+            if !row.h.deleted { live.insert(key.clone(), true) }
+        } else if db.memory && std.text.starts_with(key, VECTOR_PREFIX) {
+            touched.insert(std.text.strip_prefix(key, VECTOR_PREFIX) ?? "", true)
+            if !row.h.deleted && g.threshold > 0.0 { vectors.push(row.clone()) }
+        } else {
+            touched.insert(key.clone(), true)
+            if row.h.deleted { continue }
+            for rule in g.assertions {
+                if !std.text.starts_with(key, rule.prefix) { continue }
+                if row.h.kind == 1 && matches_json(staged_value(tx.data, row), rule.predicates)? { continue }
+                let reason = if row.h.kind == 1 { "predicate_failed" } else { "not_json" }
+                violation(mut items, "{\"id\":${std.json.encode(key)},\"rule\":${std.json.encode(rule.rule)},\"reason\":\"$reason\"}")?
+            }
+        }
+    }
+    if !g.assertions.is_empty() {
+        report.extra.push(",\"invariant_violations\":[$items]")
+        report.blocked = !items.is_empty()
+    }
+    let edges: Vec<Edge> = []
+    if db.memory && ((ontology(g) && !touched.is_empty()) || incoming.len != 0) {
+        edges = candidate_graph(fd, db, tx, mut live, mut pc)?
+    }
+    if ontology(g) {
+        let problems = check_graph(fd, db, tx, g, edges, live, touched, mut pc)?
+        report.extra.push(",\"ontology_violations\":[$problems]")
+        report.blocked = report.blocked || !problems.is_empty()
+    }
+    if g.threshold > 0.0 { check_overlaps(fd, db, tx, incoming, vectors, edges, g.threshold, mut pc, mut report)? }
+    report
+}

@@ -20,6 +20,8 @@ JSONL
 
 The smoke test lists tools without creating a database. The default backend loads the [Python C ABI](../bindings/python/blooddb.py). If it cannot load the library, it selects this checkout's `build/blooddb` **before** any operation. `make build` alone is enough for CLI mode. Use `--backend native` to require the library or `--backend cli` to force the executable. Only the server operator can override `--library` or `--cli`. `--lock-timeout-ms N` waits up to `N` milliseconds for a contended database lock; the default `0` fails immediately. Keep `N` below the 60 second CLI timeout. Rebuild both after changing engine versions.
 
+Native mode reuses at most 32 path-bound sessions and evicts the least recently used handle. The server checks the allowed filename on each call. Each handle reopens and locks the file, checks its identity and publication state and refreshes after other writers. Failed calls evict the handle, including on traps and oversized replies. A later request can open a fresh one. An uncertain write is never replayed.
+
 ## Client configuration
 
 Replace `/absolute/BloodDB` with the checkout path and `/absolute/data` with an **existing private directory**. Merge the entry into existing settings. Start with a disposable file and review the client's tool permissions. The examples use one pinned file. The [verification record](../docs/validation.md) covers these commands, the official TypeScript MCP clients and scripted calls through Codex. Model-driven sessions in all four applications remain unverified.
@@ -101,6 +103,7 @@ All names below have the `blooddb_` prefix. The default view is the file's activ
 | `branch_create` / `branch_list` / `branch_delete` | Fork `name` from the active view, `from` branch or `snapshot`. List heads. Drop an inactive branch by `name`. |
 | `put` / `get` / `delete` | `id` and, for put, exactly one of `doc` (object), `text`, `base64`. Get accepts optional `rev`. Delete appends a tombstone. |
 | `get_many` | Read `keys` across a `branches` array or a `branches_prefix` string. Optional `limit` counts all rows. Returns `rows`. |
+| `blame` | Read-only [field provenance](../docs/branches.md#field-provenance) for a JSON `id`, with optional `rev` and one read view. |
 | `history` / `restore` | List `id` revisions. Restore a live value by `id` and positive `rev` as a new revision. |
 | `batch_atomic` | `edits` is an array of 1–1,024 [batch objects](../docs/memory.md) with op `put`, `delete`, `restore`, `vector`, `unvector`, `edge` or `unedge`. Returns `rows`. |
 | `diff` | `to`, optional `from`, `prefix` and `values`. Endpoints accept a branch, `snapshot:NAME`, `commit:N` or `@`. |
@@ -111,6 +114,7 @@ All names below have the `blooddb_` prefix. The default view is the file's activ
 | `merge` | `source`, optional target `branch`, `dry_run`, `json_fields` and either `only` or `exclude` as an array of literal IDs, including names such as `"--preview"`. Applying requires both `if_head` and `if_source`. |
 | `search` | Read-only BM25 over JSON strings and text. Required `text` without NUL, optional `vector` for hybrid RRF, `prefix`, `limit` and one of `at`, `branch`, `snapshot`, `commit`. |
 | `vector_put` / `vector_search` | `id` and `vector` for put. Search with `query` (stored ID or numeric array), optional `limit` and `prefix`. Supply your own embeddings. |
+| `context` | Read-only graph retrieval. Supply `text`, `vector`, `vector_id` or text with one vector source. Options include `hops`, `direction`, `relation`, `max_nodes` and `max_edges`. |
 | `edge_put` / `edge_list` | `from`, `relation`, `to`, optional `doc`. List by `id`, optional `incoming` and `relation`. Returns `edges`. |
 
 Use read-only `blooddb_get_many` with `{"branches":["main","release-a"],"keys":["meta","doc/1"]}` or `{"branches_prefix":"run-","keys":["meta"],"limit":10}`. Explicit branches and keys keep request order. Prefix matches use UTF-8 byte order and can return an empty array. An unknown explicit branch fails the call. Check `found` before using `rev`, `kind` and `doc`, `text` or `base64`. The [engine limits](../docs/branches.md#reading-keys-across-branches) allow 256 branches and 256 keys. Lists require distinct, nonempty strings without commas. The server's 2 MiB response limit still applies.
@@ -119,11 +123,25 @@ The [retrieval commands](../docs/query-engine.md#retrieval-regression) accept `b
 
 Use `blooddb_review` with `{"source":"agent","into":"main","protect":["policy/"]}`. Treat the verdict as advisory. Review flagged conflicts, stale embeddings and protected modifications before approval. Preview and apply with identical filters. [Selection](../docs/branches.md#review-and-selective-merge) includes matching vectors and incident links. The caller must enforce protection.
 
-Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.23 before starting this server.
+Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.25 before starting this server.
 
-For get, history, vector search and edge list choose at most one of `branch`, `snapshot` or `commit`. Value edits, restore, atomic batches, merge and memory edits accept `branch` and `if_head` (a commit, including zero). Names and IDs must also fit the engine's UTF-8 byte limits.
+`blooddb_search`, `blooddb_vector_search`, `blooddb_context`, `blooddb_search_diff`, `blooddb_bisect` and `blooddb_eval` accept `where` as one [predicate](../docs/query-engine.md#filtering-by-metadata) or a list of up to 16. The first three also accept `explain: true` and one of `branch`, `snapshot`, `commit`, `rev` or `at`. The 2 MiB response limit applies to explanations, node contents and edge properties together.
+
+For example, `blooddb_context` with `{"text":"setup","vector_id":"guide","where":["team=red","tags~=guide"],"direction":"both","hops":2,"max_nodes":24,"max_edges":48,"snapshot":"base","explain":true}` returns ranked `seeds`, `nodes`, `edges` and `truncated` in one locked call. Both `prefix` and `where` apply throughout expansion. Check each node’s `found` flag. See [graph traversal and bounds](../docs/memory.md#graph-context-in-one-call).
+
+For get, history and edge list choose at most one of `branch`, `snapshot` or `commit`. Value edits, restore, atomic batches, merge and memory edits accept `branch` and `if_head` (a commit, including zero). Names and IDs must also fit the engine's UTF-8 byte limits.
 
 Preview with `{"source":"agent-1","branch":"main","dry_run":true,"json_fields":true}`. Review both heads and all changes. For example, **only if** the preview returned `ours=5` and `theirs=4`, apply with `{"source":"agent-1","branch":"main","json_fields":true,"if_head":5,"if_source":4}`. A stale guard fails with `ERR_HEAD_CHANGED`. Reread the diff and preview before deciding again. Field merges combine independent **top-level** edits. Review the [branch rules](../docs/branches.md) before merging data from another agent.
+
+### Merge gates
+
+For `blooddb_review` on a pinned database, try the following arguments.
+
+```json
+{"source":"agent-travel","into":"main","json_fields":true,"assertions":["booking/:arrival<@departure"],"unique_relations":"tier","disjoint_relations":"approved,rejected","no_dangling_edges":true,"atomic_prefixes":["policy/"],"overlap_threshold":0.95}
+```
+
+For `blooddb_merge` use `branch` for the target, omit the review-only `overlap_threshold` and set `dry_run: true`. Carry the same [constraints and selection](../docs/branches.md#merge-gates) into the approved apply with both guards. Constraint failures return `ERR_INVARIANT` with violation details. Each repeatable option takes one string or 1–16 strings. Assertions accept up to 4,096 UTF-8 bytes each. Relation names and atomic prefixes follow ID limits. The tools accept literal option-like names and reject NUL. The server never retries a refused command.
 
 ## Scope and limits
 

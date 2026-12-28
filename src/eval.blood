@@ -60,9 +60,24 @@ priv fn parse_query(raw: [u8], seed: std.crypto.SipKey, k: u64) -> EvalQuery fai
 @derive(Copy)
 priv struct Metrics { recall: f64 = 0.0, mrr: f64 = 0.0, ndcg: f64 = 0.0 }
 
-priv fn measure(fd: std.os.Fd, db: Database, rev: u64, prefix: str, q: EvalQuery) -> Metrics
-    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let hits = ranked_search(fd, db, rev, prefix, q.text, q.vector)?
+priv fn measure_suite(fd: std.os.Fd, db: Database, rev: u64, prefix: str, mut plan: RankPlan, queries: [EvalQuery], mut pc: PageCache)
+    -> Vec<Metrics> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let corpus = read_corpus(fd, db, rev, prefix, mut plan, mut pc)?
+    let metrics: Vec<Metrics> = Vec.with_capacity(queries.len)
+    for i in 0..queries.len {
+        let hits = score_query(corpus, mut plan, i, queries[i].k)
+        metrics.push(measure(hits, queries[i]))
+    }
+    if !plan.channels.heads.is_empty() {
+        // The suite consumed the first view. Transfer only the unchanged
+        // channel data, never the text frequencies, ranks or document join.
+        std.mem.swap(mut plan.channels.ids, mut corpus.vector_ids)
+        std.mem.swap(mut plan.channels.scores, mut corpus.scores)
+    }
+    metrics
+}
+
+priv fn measure(hits: Vec<Candidate>, q: EvalQuery) -> Metrics {
     let m = Metrics {}
     let ideal: f64 = 0.0
     for i in 0..q.k {
@@ -115,13 +130,14 @@ priv fn comparison(a: Metrics, b: Metrics) -> str {
     "\"from\":${metrics_json(a)},\"to\":${metrics_json(b)},\"delta_recall\":${b.recall - a.recall},\"delta_mrr\":${b.mrr - a.mrr},\"delta_ndcg\":${b.ndcg - a.ndcg}"
 }
 
-priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, mut right: SearchView, views: str)
+priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, right: SearchView, views: str, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let buf = read_suite(o)?
     let raw = buf.view_of()
     let ids: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
-    let total_a: Vec<Metrics> = []
-    let total_b: Vec<Metrics> = []
+    let queries: Vec<EvalQuery> = []
+    let plan = rank_plan(db.seed)
+    plan.filters = o.filters.clone()
     let rows = ""
     let start: u64 = 0
     for i in 0..raw.len + 1 {
@@ -135,17 +151,28 @@ priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, 
         start = i + 1
         if ids.contains_str(q.id) { fail err("ERR_INVALID_ARG") }
         ids.insert(q.id.clone(), true)
-        let a = measure(fd, db, rev, o.prefix, q)?
-        std.mem.swap(mut db.view, mut right.view)
-        let b = measure(fd, db, right.rev, o.prefix, q)?
-        std.mem.swap(mut db.view, mut right.view)
-        total_a.push(a)
-        total_b.push(b)
-        if !rows.is_empty() { rows.push(",") }
-        rows.push("{\"id\":${std.json.encode(q.id)},\"k\":${q.k},\"regressed\":${regressed(a,b)},\"improved\":${regressed(b,a)},${comparison(a,b)}}")
+        if !q.vector.is_empty() && !db.memory { fail err("ERR_MEMORY_DISABLED") }
+        plan_query(mut plan, q.text, q.vector)?
+        queries.push(move q)
     }
     let n = ids.len()
     if n == 0 { fail err("ERR_INVALID_ARG") }
+    plan.remember = compare_full_views(db.view, rev, right)
+    let total_a = measure_suite(fd, db, rev, o.prefix, mut plan, queries, mut pc)?
+    let total_b = if rev == right.rev && same_link(db.view.point, right.point) {
+        total_a.clone()
+    } else {
+        select_cached_view(fd, mut db, right.point)?
+        plan.remember = false
+        measure_suite(fd, db, right.rev, o.prefix, mut plan, queries, mut pc)?
+    }
+    for i in 0..n {
+        let q = queries[i]
+        let a = total_a[i]
+        let b = total_b[i]
+        if !rows.is_empty() { rows.push(",") }
+        rows.push("{\"id\":${std.json.encode(q.id)},\"k\":${q.k},\"regressed\":${regressed(a,b)},\"improved\":${regressed(b,a)},${comparison(a,b)}}")
+    }
     let a = average_metrics(total_a)
     let b = average_metrics(total_b)
     let report = "{$views,\"count\":$n,\"aggregate\":{${comparison(a,b)}},\"regressed\":${regressed(a,b)},\"queries\":[$rows]}"

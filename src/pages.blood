@@ -77,6 +77,43 @@ priv fn read_page(fd: std.os.Fd, link: Link, upper: u64, level: u64, mut w: Wind
     verify_page(w.bytes.view_range(link.at - w.start, link.at - w.start + PAGE), link, level)?
 }
 
+// Owned by one open file (or one transient operation). A slot only becomes
+// visible after full page validation. Every hit still checks the caller's
+// parent bound and expected level. An offset alone is never an identity.
+priv const SESSION_PAGES: u64 = 64
+
+priv struct PageSlot {
+    file_tag: u32 = 0
+    link: Link = Link {}
+    bytes: std.bytes.Bytes
+}
+
+priv struct PageCache {
+    file_tag: u32 = 0
+    capacity: u64 = 8
+    slots: Vec<PageSlot> = []
+}
+
+priv fn cached_page(fd: std.os.Fd, link: Link, upper: u64, level: u64, mut cache: PageCache)
+    -> [u8] from { cache } needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if link.at < START || link.at >= upper || upper - link.at < PAGE { fail err("ERR_CORRUPT") }
+    // Page runs need not be aligned. Consecutive pages use consecutive slots.
+    let i = (link.at / PAGE) % cache.capacity
+    while cache.slots.len() <= i {
+        cache.slots.push(PageSlot { bytes: std.bytes.Bytes.new() })
+    }
+    if cache.slots[i].file_tag != cache.file_tag || !same_link(cache.slots[i].link, link) {
+        cache.slots[i].link = Link {}
+        exact(fd, link.at, PAGE, mut cache.slots[i].bytes)?
+        verify_page(cache.slots[i].bytes, link, level)?
+        cache.slots[i].file_tag = cache.file_tag
+        cache.slots[i].link = link
+    } else if level != MAX_DEPTH && level != cache.slots[i].bytes.byte(12).to_u64() {
+        fail err("ERR_CORRUPT")
+    }
+    cache.slots[i].bytes.view_of()
+}
+
 priv fn lower_slot(b: [u8], key: str) -> u64 {
     let lo: u64 = 0
     let hi = page_count(b)
@@ -88,14 +125,13 @@ priv fn lower_slot(b: [u8], key: str) -> u64 {
 }
 
 /// A single-path lookup. No RAM mirror of the leaf set on open.
-priv fn tree_get(fd: std.os.Fd, root: Link, end: u64, key: str, mut w: Window) -> Link
+priv fn tree_get(fd: std.os.Fd, root: Link, end: u64, key: str, mut cache: PageCache) -> Link
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let node = root
     let upper = end
     let level = MAX_DEPTH
     while node.at != 0 {
-        read_page(fd, node, upper, level, mut w)?
-        let b = w.bytes.view_range(node.at - w.start, node.at - w.start + PAGE)
+        let b = cached_page(fd, node, upper, level, mut cache)?
         let i = lower_slot(b, key)
         if i == page_count(b) { break }
         let next = get_link(b, slot(b, i))
@@ -117,31 +153,42 @@ priv fn entry_at(b: [u8], i: u64) -> Entry fails { Error } {
 }
 
 priv fn scan_pages(fd: std.os.Fd, node: Link, upper: u64, level: u64, prefix: str,
-    max: u64, mut result: Vec<Entry>)
+    max: u64, mut result: Vec<Entry>, mut cache: PageCache)
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if node.at == 0 { return }
-    let w = window()
-    read_page(fd, node, upper, level, mut w)?
-    let b = w.bytes.view_of()
+    let b = cached_page(fd, node, upper, level, mut cache)?
+    let depth = b[12].to_u64()
+    let children: Vec<Link> = []
     for i in lower_slot(b, prefix)..page_count(b) {
         let matches = std.bytes.starts_with(page_key(b, i), prefix)
-        if b[12] == 0 {
+        if depth == 0 {
             if !matches { break }
             if result.len() >= max { fail err("ERR_LIMIT_EXCEEDED") }
             result.push(entry_at(b, i)?)
         } else {
             // The first separator after the prefix can still cover matching keys.
-            scan_pages(fd, get_link(b, slot(b, i)), node.at, b[12].to_u64() - 1, prefix, max, mut result)?
+            children.push(get_link(b, slot(b, i)))
             if !matches { break }
         }
     }
+    // A child may evict its parent. Retain the checked links, never a
+    // borrowed slice into a slot across a recursive call.
+    for child in children {
+        scan_pages(fd, child, node.at, depth - 1, prefix, max, mut result, mut cache)?
+    }
+}
+
+priv fn scan_tree_cached(fd: std.os.Fd, root: Link, upper: u64, prefix: str, mut cache: PageCache) -> Vec<Entry>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let result: Vec<Entry> = []
+    scan_pages(fd, root, upper, MAX_DEPTH, prefix, std.u64.MAX, mut result, mut cache)?
+    result
 }
 
 priv fn tree_scan(fd: std.os.Fd, root: Link, upper: u64, prefix: str) -> Vec<Entry>
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let result: Vec<Entry> = []
-    scan_pages(fd, root, upper, MAX_DEPTH, prefix, std.u64.MAX, mut result)?
-    result
+    let cache = PageCache {}
+    scan_tree_cached(fd, root, upper, prefix, mut cache)?
 }
 
 /// Partition a sorted run by byte size. The returned separators are inclusive
@@ -202,19 +249,22 @@ priv fn pack_pages(mut run: PageRun, rows: [Entry], level: u64) -> Vec<Entry> fa
 }
 
 priv fn sorted_delta(delta: std.SecureMap<str, Link>, prefix: str) -> Vec<Entry> {
-    let keys = delta.keys()
-    keys.sort()
-    let result: Vec<Entry> = []
-    for key in keys {
-        if std.text.starts_with(key, prefix) {
-            result.push(Entry { key: key.clone(), link: delta.get_cloned_str(key) ?? Link {} })
+    // The aligned views avoid a second hash lookup and copy only keys
+    // selected by the prefix. Sort entries in canonical byte order.
+    let keys = delta.keys_view()
+    let values = delta.values_view()
+    let result: Vec<Entry> = Vec.with_capacity(if prefix.is_empty() { keys.len } else { 0 })
+    for i in 0..keys.len {
+        if std.text.starts_with(keys[i], prefix) {
+            result.push(Entry { key: keys[i].clone(), link: values[i] })
         }
     }
+    result.sort_by(|x: Entry, y: Entry| -> Ordering { std.bytes.cmp(x.key, y.key) })
     result
 }
 
 priv fn overlay(rows: [Entry], changes: [Entry]) -> Vec<Entry> {
-    let merged: Vec<Entry> = []
+    let merged: Vec<Entry> = Vec.with_capacity(rows.len + changes.len)
     let i: u64 = 0
     for change in changes {
         while i < rows.len && std.bytes.cmp(rows[i].key, change.key) is .Less {
@@ -228,12 +278,11 @@ priv fn overlay(rows: [Entry], changes: [Entry]) -> Vec<Entry> {
     merged
 }
 
-priv fn patch_page(fd: std.os.Fd, node: Link, upper: u64, level: u64, changes: [Entry], mut run: PageRun)
+// The caller passes a fully validated page for this node. Read the root
+// only once, and descend only into children with a nonempty change range.
+priv fn patch_page(fd: std.os.Fd, node: Link, b: [u8], changes: [Entry], mut run: PageRun)
     -> Vec<Entry> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let w = window()
-    read_page(fd, node, upper, level, mut w)?
-    let b = w.bytes.view_of()
-    let rows: Vec<Entry> = []
+    let rows: Vec<Entry> = Vec.with_capacity(page_count(b))
     if b[12] == 0 {
         for i in 0..page_count(b) { rows.push(entry_at(b, i)?) }
         let updated = overlay(rows, changes)
@@ -246,8 +295,10 @@ priv fn patch_page(fd: std.os.Fd, node: Link, upper: u64, level: u64, changes: [
             !(std.bytes.cmp(changes[j].key, page_key(b, i)) is .Greater)) { j += 1 }
         if j == start { rows.push(entry_at(b, i)?) }
         else {
-            let replaced = patch_page(fd, get_link(b, slot(b, i)), node.at, b[12].to_u64() - 1,
-                changes[start..j], mut run)?
+            let child = get_link(b, slot(b, i))
+            let w = window()
+            read_page(fd, child, node.at, b[12].to_u64() - 1, mut w)?
+            let replaced = patch_page(fd, child, w.bytes.view_of(), changes[start..j], mut run)?
             rows.append_move(move replaced)
         }
     }
@@ -269,7 +320,7 @@ priv fn patch_tree(fd: std.os.Fd, root: Link, upper: u64, changes: [Entry], mut 
         let w = window()
         read_page(fd, root, upper, MAX_DEPTH, mut w)?
         level = w.bytes.byte(12).to_u64()
-        rows = patch_page(fd, root, upper, level, changes, mut run)?
+        rows = patch_page(fd, root, w.bytes.view_of(), changes, mut run)?
     }
     while rows.len() > 1 {
         level += 1

@@ -3,12 +3,12 @@
 # --print TARGET reports the release pins without downloading or running anything.
 set -eu
 cd "$(dirname "$0")/.."
-version=0.0.23
-commit=f3fc22cb0beab5bef698feaf274a7d472deb61af
+version=0.0.25
+commit=427981f4d5a53da52eaa1f70b75170bd23c2de46
 base="https://github.com/anomalyco/blood/releases/download/v$version"
 installer="https://raw.githubusercontent.com/anomalyco/blood/$commit/tools/install/install.sh"
-installer_sha=efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
-manifest_sha=94ebc7de3960f5c4b0279d58216e9520788a4a682a566a12838d08e8ea55ffbb
+installer_sha=274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
+manifest_sha=d7dd09e1e62810dd0f5e1f4718a248fb5ba74f5f84a6119ba427ac52635c12f9
 
 if [ "$#" -eq 0 ]; then
     case "$(uname -sm)" in
@@ -23,18 +23,18 @@ else
     echo "Usage: $0 [--print macos-arm64|linux-x86_64|linux-arm64]" >&2
     exit 2
 fi
-# Archive digests are from v0.0.23/SHA256SUMS.txt. Compiler digests were
+# Archive digests are from v0.0.25/SHA256SUMS.txt. Compiler digests were
 # measured separately on the 'blood' member of each verified archive.
 case "$target" in
     macos-arm64)
-        archive_sha=f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
-        binary_sha=afa1d66753c45e036ff0764befcddab2395ea34f7819cd72b9e70ff7fcab03e3 ;;
+        archive_sha=d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+        binary_sha=50913458f1b8177e8a094bb49efec55f5c7d13c6fedd06feef828207a2eba1c6 ;;
     linux-x86_64)
-        archive_sha=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
-        binary_sha=94a976eface5c6d2aa6e47ecc67791e0efbd041c6cc01b56c430428855e3d654 ;;
+        archive_sha=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+        binary_sha=1b4f8035447afe307ce1c48239579948ddab8b0014e09f44661e7eafd63192de ;;
     linux-arm64)
-        archive_sha=d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e
-        binary_sha=58787b4af1d1a2a8b778aaa78e596a35dfcaf8ba29c133a1e56e534521871297 ;;
+        archive_sha=68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+        binary_sha=aaa7315603a5396171a94babf95bfb3b499df3a542764e7154ce1366ef841580 ;;
     *) echo "Unknown release target: $target" >&2; exit 2 ;;
 esac
 file="blood-$version-$target.tar.gz"
@@ -61,7 +61,7 @@ verified() {
     if [ ! -f "$name" ]; then
         download=$(mktemp "./download.XXXXXX")
         trap 'rm -f "$download"' EXIT
-        curl -q --proto '=https' --proto-redir '=https' -fLsS --retry 2 \
+        curl -q --proto '=https' --proto-redir '=https' -fLsS --retry 4 --retry-delay 2 \
             --connect-timeout 30 --max-time 600 -o "$download" "$url"
         check_sha "$digest" "$download"
         mv "$download" "$name"
