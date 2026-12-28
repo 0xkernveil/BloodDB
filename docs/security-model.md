@@ -1,6 +1,6 @@
 # BloodDB Security Model & Verifiable Safety Boundaries
 
-## Agent and SDK access in v0.8.0-dev
+## Agent and SDK access in v0.8.0
 
 - Before modifying an existing database, the engine checks the locked descriptor's Blood 0.0.25 `Stat.nlink`. Any count other than one returns `ERR_IO`, including for repair. Zero means unavailable or unlinked. Read-only engine calls still work through hard links. This check cannot prevent later link changes in an untrusted directory.
 - The [stdio server](../mcp/README.md) runs with the caller's OS permissions. Pin a single disposable file with `--db` in a private directory. Use `--root` only when the agent may read and modify every permitted database there. Filename and link checks rely on the directory remaining trusted throughout each call.

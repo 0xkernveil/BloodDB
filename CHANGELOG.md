@@ -1,15 +1,13 @@
 # Changelog
 
-## [0.8.0-dev] — Unreleased
+## [0.8.0] - 2026-12-28
 
-- Added opt-in [merge gates](docs/branches.md#merge-gates) for cross-field assertions, unique and disjoint relations, dangling edges and atomic prefixes. Review can flag similar vectors with shared graph neighbors. Try the Merge Gates demo in local Studio.
-- Pinned Blood `0.0.25`, verified all three Unix compiler archives and binaries, and increased bootstrap retries for transient download failures. The [platform matrix](docs/platforms.md) tracks native test results.
-- Restored the replay benchmark build by giving it a separate Blood namespace and retaining the CLI helpers used by the engine.
-- Added [metadata predicates](docs/query-engine.md#filtering-by-metadata) across search, context and regression tools. [Explanations](docs/query-engine.md#explaining-a-ranking) show BM25 terms, cosine scores and reciprocal-rank contributions.
-- Added [`context`](docs/memory.md#graph-context-in-one-call) for bounded graph expansion under one read lock and [`blame`](docs/branches.md#field-provenance) for the first-parent origins of current JSON fields. Both work through the CLI, native ABI, Python, Node.js, WASM, Studio and MCP.
-- Reused query norms and scored validated vectors in one pass. Batch evaluation shares the corpus scan across queries. Full-view comparisons can reuse verified rows and unchanged embedding rankings.
-- Added bounded native session page reuse and streamlined grouped writes, history, review and point reads. MCP discards failed handles without retrying commands.
-- Kept the format 2 feature masks and the C ABI unchanged. See [compatibility checks](docs/validation.md), [Apple M4 results](benchmarks/results/v080-dev.md) and [benchmark reproduction](benchmarks/retrieval.md).
+- Added opt-in [merge gates](docs/branches.md#merge-gates) for cross-field post-merge assertions (`--assert`, e.g. `booking/:arrival<@departure`), graph ontology constraints (`--unique-relation`, `--disjoint-relations`, `--no-dangling-edges`), entity-level `--atomic-prefix` guards, and deterministic `semantic_overlaps` warnings (`--overlap-threshold`) with shared graph neighbors. Includes a **Merge Gates (Write-Skew & Ontology)** demo in BloodDB Studio.
+- Added [metadata predicates](docs/query-engine.md#filtering-by-metadata) (`--where`) across search, vector search, context, and retrieval regression tools, plus [`--explain`](docs/query-engine.md#explaining-a-ranking) for per-term BM25, cosine, and RRF breakdowns.
+- Added [`context`](docs/memory.md#graph-context-in-one-call) (`blooddb_context`) for single-call bounded versioned Graph-RAG expansion under one read lock, and [`blame`](docs/branches.md#field-provenance) (`blooddb_blame`) for first-parent JSON field provenance. Both work across CLI, C ABI, native sessions, Python, Node/TS, WASM, Studio, and MCP.
+- Major performance optimizations with SHA-256 output parity: single-pass batched `eval` (up to 46.6× faster on mixed suites, 26.5× on distinct hybrid suites), bounded immutable CoW page reuse in native sessions (7.4× on repeated snapshot reads), faster `review` (17.6×), `bisect` (12.9×), `verify` (9.2×), `merge --dry-run` (9.1×), single-call `context` (7.0×), and SIMD vector scoring with precomputed query norms. Fixed stale Format 1 session index reuse after in-place restores and hardened MCP session eviction without retrying uncertain writes.
+- Pinned verified **Blood `0.0.25`** across macOS arm64, Linux x86-64, and Linux arm64 with extra bootstrap download retries. Format 2 feature masks and C ABI signatures remain unchanged and bidirectionally compatible with `v0.7.0`. See [validation record](docs/validation.md) and [Apple M4 measurements](benchmarks/results/v080-dev.md).
+- Merged community testing and benchmark contributions from [@willbohn](https://github.com/willbohn): offline Chrome responsive layout checks for Studio ([PR #13](https://github.com/0xkernveil/BloodDB/pull/13)), sandboxed Codex CLI MCP verification ([PR #14](https://github.com/0xkernveil/BloodDB/pull/14)), branch-history space benchmark ([PR #15](https://github.com/0xkernveil/BloodDB/pull/15)), and cross-version format 2 file-exchange checker ([PR #16](https://github.com/0xkernveil/BloodDB/pull/16)).
 
 ## [0.7.0] - 2026-12-27
 

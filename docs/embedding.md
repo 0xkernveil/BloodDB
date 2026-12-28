@@ -68,7 +68,7 @@ C callers use the existing argv ABI, for example `["merge","travel.bdb","agent-t
 
 ### Versioned retrieval
 
-The v0.8.0-dev commands use the same JSON argv and status contract for `blooddb_exec` and `blooddb_handle_exec`. For example, `["context","notes.bdb","--text","setup","--snapshot","base","--where","team=red","--explain","--hops","2"]` performs retrieval and expansion in one call. The handle still requires its bound database path. No new C symbols or disk feature bits are needed.
+The v0.8.0 commands use the same JSON argv and status contract for `blooddb_exec` and `blooddb_handle_exec`. For example, `["context","notes.bdb","--text","setup","--snapshot","base","--where","team=red","--explain","--hops","2"]` performs retrieval and expansion in one call. The handle still requires its bound database path. No new C symbols or disk feature bits are needed.
 
 ```python
 with Session("notes.bdb") as db:

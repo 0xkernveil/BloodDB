@@ -1,6 +1,6 @@
 # BloodDB queries
 
-## v0.8.0-dev on format 2
+## v0.8.0 on format 2
 
 - `get DB ID` resolves the current key through a bounded overlay and the primary tree. `--rev N` and `history DB ID` additionally follow decreasing offsets in the selected history.
 - [`get-many`](branches.md#reading-keys-across-branches) resolves an ordered set of keys at multiple branch heads under the same lock. Explicit names use catalog point lookups. A prefix uses a bounded catalog scan merged with the active and latest branch-specific heads. The engine loads one view at a time and shares page and record buffers across lookups.

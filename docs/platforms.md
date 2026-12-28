@@ -2,7 +2,7 @@
 
 The [Blood 0.0.25 release](https://github.com/anomalyco/blood/releases/tag/v0.0.25) includes the three Unix compiler archives supported by bootstrap. A compiler download, a successful link and a passing native test suite are separate checks.
 
-| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/README.md#get-started) | BloodDB v0.8.0-dev on Blood 0.0.25 |
+| Host | [Upstream prerequisites](https://github.com/anomalyco/blood/blob/427981f4d5a53da52eaa1f70b75170bd23c2de46/README.md#get-started) | BloodDB v0.8.0 on Blood 0.0.25 |
 | --- | --- | --- |
 | macOS arm64 | macOS 15+ and Xcode Command Line Tools | Local bootstrap, `make -j1 test-all`, `make test-node-types` and `make -j1 sanitize` passed on macOS 26.6.2 arm64 |
 | Linux x86_64 | glibc 2.27+, Clang 16+, Haswell or Zen or newer | Archive and compiler digests verified. Hosted CI pending a push |
@@ -10,7 +10,7 @@ The [Blood 0.0.25 release](https://github.com/anomalyco/blood/releases/tag/v0.0.
 
 Use a trusted checkout on a local filesystem. Install Make, curl, tar, gzip, SHA-256 tools and Python 3 (3.13 in CI). On Linux, native CLI builds require Clang 16+. WASM builds require Clang and LLD 19+ with `wasm-ld`. Clang 18 cannot parse the `getelementptr nuw` instruction emitted by Blood 0.0.19. Use Node 22 for the JS tests.
 
-The [v0.8.0-dev verification record](validation.md) covers macOS arm64. The [earlier hosted runs](#hosted-ci) used previous revisions.
+The [v0.8.0 verification record](validation.md) covers macOS arm64. The [earlier hosted runs](#hosted-ci) used previous revisions.
 
 ## Inspect the compiler before installing
 

@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1d34?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-v0.8.0--dev%20experimental-18181b?style=flat-square" alt="v0.8.0-dev experimental" />
+  <img src="https://img.shields.io/badge/version-v0.8.0%20experimental-18181b?style=flat-square" alt="v0.8.0 experimental" />
   <img src="https://img.shields.io/badge/written%20in-Blood%200.0.25-dc1d34?style=flat-square" alt="Written in Blood 0.0.25" />
   <img src="https://img.shields.io/badge/runtime-CLI%20%7C%20C%20%7C%20Python%20%7C%20WASM%20%7C%20Node%20%7C%20MCP-18181b?style=flat-square" alt="CLI C Python WASM Node MCP" />
 </p>
@@ -22,14 +22,14 @@ Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1
 > [!NOTE]
 > **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.25`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. See the [platform matrix](docs/platforms.md) for tested builds.
 
-## Try BloodDB v0.8.0-dev locally
+## Try BloodDB v0.8.0
 
-This development checkout reads and writes the same [format 2 files](docs/format-v2.md) as v0.7.0. Build locally for the new commands. The hosted demo may still run an earlier release.
+This release reads and writes the same [format 2 files](docs/format-v2.md) as v0.7.0.
 
 - **[Debug a ranking](docs/query-engine.md#explaining-a-ranking).** Narrow a query to live JSON documents with `--where`. Add `--explain` to see term frequencies, cosine similarity and each contribution to the fused rank.
 - **[Retrieve graph context](docs/memory.md#graph-context-in-one-call).** Return ranked seeds, neighboring documents and edges from one version in one read. Use [`blame`](docs/branches.md#field-provenance) to trace a field to the commit that last changed it.
 - **[Open BloodDB Studio](https://0xkernveil.github.io/BloodDB/)** or [build a single offline HTML file](docs/embedding.md#offline-playground). Drop a format 2 `.bdb` into the tab, scrub its timeline and inspect directed links in Knowledge Graph. The WASM engine works on a local copy. Download the file to keep edits.
-- **Try [Merge Gates](docs/branches.md#merge-gates) in local Studio.** Two valid edits put a hotel checkout before arrival. Inspect the failed date rule, two conflicting customer tiers and a warning about similar pricing notes.
+- **Try [Merge Gates](docs/branches.md#merge-gates) in BloodDB Studio.** Two valid edits put a hotel checkout before arrival. Inspect the failed date rule, two conflicting customer tiers and a warning about similar pricing notes.
 - **Try RAG Regression & Memory Review.** In Search Lab, bisect the loss of `deployment-guide` from the top three. In Memory Review, check the stale embedding and merge only the release notes.
 - **[Connect an agent over MCP](mcp/README.md).** Copy the local stdio configuration for OpenCode, Claude Code, Codex or Cursor. Start with one private database and ask your agent to preview a merge.
 - **[Use Node.js or TypeScript](bindings/node/README.md).** Import the local ES module and choose a file-backed CLI or a WASM volume. No npm dependencies.
