@@ -1,3 +1,5 @@
+[![BloodPkg](https://bloodpkg.org/badge/0xkernveil/blooddb.svg)](https://bloodpkg.org/pkg/0xkernveil/blooddb/)
+
 <p align="center">
   <img src="docs/assets/blooddb-hero.jpg" alt="BloodDB — Git for Local Data & Agent Memory, built in Blood" width="100%" />
 </p>
