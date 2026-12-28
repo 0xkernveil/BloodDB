@@ -86,6 +86,37 @@ class MergeGates(StoreCase):
         self.assertEqual(self.result("review", "draft", *args, "--exclude", "acme")["ontology_violations"], [])
         self.assertEqual(self.blocked(*args, "--only", "free")["ontology_violations"], got[1:])
 
+    def test_duplicate_disjoint_pairs_report_once_in_first_order(self):
+        self.fork()
+        self.edge("acme", "approved", "x")
+        self.edge("acme", "rejected", "x", "draft")
+        for repeat in ("approved,rejected", "rejected,approved"):
+            with self.subTest(repeat=repeat):
+                plan = self.blocked("--disjoint-relations", "approved,rejected", "--disjoint-relations", repeat)
+                self.assertEqual(plan["ontology_violations"], [
+                    {"kind": "disjoint_relations", "from": "acme", "to": "x", "relations": ["approved", "rejected"]}
+                ])
+
+    def test_stale_embedding_follows_vector_selection_and_rewrite_history(self):
+        self.put("a", {"v": 1})
+        self.raw("vector", "put", "a", "[1,0]")
+        self.fork()
+        self.put("a", {"v": 2}, "draft")
+        self.raw("vector", "put", "a", "[0,1]", "--branch", "draft")
+        skipped = self.result("review", "draft", "--exclude=@vector/a")
+        self.assertEqual(skipped["documents"]["updated"], ["a"])
+        self.assertEqual(skipped["vectors"]["updated"], [])
+        self.assertEqual(skipped["vectors"]["stale_embeddings"], ["a"])
+        self.assertEqual(skipped["verdict"], "REVIEW_REQUIRED")
+        selected = self.result("review", "draft", "--only=a")
+        self.assertEqual(selected["vectors"]["updated"], ["a"])
+        self.assertEqual(selected["vectors"]["stale_embeddings"], [])
+        self.assertEqual(selected["verdict"], "CLEAN")
+        # A selected rewrite of the original bytes still refreshes the embedding.
+        self.raw("vector", "put", "a", "[1,0]", "--branch", "draft")
+        self.assertEqual(self.result("review", "draft", "--only=a")["vectors"]["stale_embeddings"], [])
+        self.assertEqual(self.result("review", "draft", "--exclude=@vector/a")["vectors"]["stale_embeddings"], ["a"])
+
     def test_dangling_candidate_overlay_in_both_directions(self):
         for key in ["a", "b"]:
             self.put(key, {})

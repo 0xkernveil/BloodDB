@@ -111,7 +111,9 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
             !std.text.starts_with(key, EDGE_PREFIX) && key.len() + VECTOR_PREFIX.len() <= MAX_ID {
             let vector = "$VECTOR_PREFIX$key"
             let prior = find_link(fd, base, vector, mut pc)?
-            let next = find_link(fd, other, vector, mut pc)?
+            // Only a selected source rewrite can refresh the target embedding.
+            let included = opts.filter.is_empty() || selected_key(opts, vector, db.memory)? == (opts.filter == "--only")
+            let next = if included { find_link(fd, other, vector, mut pc)? } else { prior }
             if same_link(prior, next) {
                 // Vector offsets can be unrelated to document order. Read
                 // just the indexed record, preserving tag and ID checks.

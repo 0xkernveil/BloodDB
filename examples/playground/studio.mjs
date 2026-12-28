@@ -92,10 +92,9 @@ const gateInputs = {"assertions": "--assert", "unique-relations": "--unique-rela
 function gateOptions() {
   const args = [];
   for (const [id, flag] of Object.entries(gateInputs)) {
-    for (const line of el(id).value.split("\n")) {
-      // Preserve Unicode whitespace, including NBSP in paths and literals.
-      const value = line.replace(/^[ \t\r]+|[ \t\r]+$/g, "");
-      if (value) args.push(flag + "=" + value);
+    // Spaces and tabs can be part of a prefix, relation or literal.
+    for (const line of el(id).value.split(/\r?\n/)) {
+      if (line.length) args.push(flag + "=" + line);
     }
   }
   if (el("no-dangling-edges").checked) args.push("--no-dangling-edges");
@@ -123,6 +122,24 @@ function renderGates(plan, review) {
   return problems.length;
 }
 
+function renderSummary(report, full = report) {
+  const {documents: docs, vectors, edges, protected_modifications: locked, verdict, source, target} = report;
+  const counts = ["added", "updated", "deleted"].map((kind, i) => {
+    const total = docs[kind].length + vectors[kind].length + (edges[kind] ?? edges.removed).length;
+    return badge(["+ ", "~ ", "− "][i] + total + " " + kind);
+  });
+  const summary = el("summary");
+  summary.replaceChildren();
+  if (report !== full) summary.append(element("strong", "Selection"));
+  summary.append(badge(verdict, verdict === "CLEAN" ? "good" : verdict === "BLOCKED" ? "bad" : "warn"),
+    ...counts, badge(docs.conflicts.filter(c => !c.auto_mergeable).length + " conflicts"), badge(vectors.stale_embeddings.length + " stale embeddings"),
+    badge(locked.length + " protected modifications"), badge(target + " #" + report.ours + " ← " + source + " #" + report.theirs));
+  if (full.protected_modifications.length > locked.length) {
+    summary.append(element("strong", "Full proposal"), badge(full.verdict, "bad"),
+      badge(full.protected_modifications.length + " protected modifications"));
+  }
+}
+
 function reviewBranches() {
   clearReview();
   const source = el("source").value, target = el("target").value;
@@ -134,18 +151,10 @@ function reviewBranches() {
   const gates = gateOptions();
   const threshold = el("overlap-threshold").value;
   const reviewArgs = ["review", source, "--into", target, ...prefixes.flatMap(p => ["--protect", p])];
-  if (gates.length || threshold) reviewArgs.push("--json-fields", ...gates);
+  reviewArgs.push("--json-fields", ...gates);
   if (threshold) reviewArgs.push("--overlap-threshold", threshold);
   const report = db.json(reviewArgs);
-  renderGates(report, report);
-  const {documents: docs, vectors, edges, protected_modifications: locked, verdict} = report;
-  const counts = ["added", "updated", "deleted"].map((kind, i) => {
-    const total = docs[kind].length + vectors[kind].length + (edges[kind] ?? edges.removed).length;
-    return badge(["+ ", "~ ", "− "][i] + total + " " + kind);
-  });
-  el("summary").replaceChildren(badge(verdict, verdict === "CLEAN" ? "good" : verdict === "BLOCKED" ? "bad" : "warn"),
-    ...counts, badge(docs.conflicts.filter(c => !c.auto_mergeable).length + " conflicts"), badge(vectors.stale_embeddings.length + " stale embeddings"),
-    badge(locked.length + " protected modifications"), badge(target + " #" + report.ours + " ← " + source + " #" + report.theirs));
+  const {documents: docs, vectors, edges, protected_modifications: locked} = report;
   // The target may have unrelated edits that are absent from this proposal.
   const keys = new Set();
   for (const kind of ["added", "updated", "deleted"]) {
@@ -153,7 +162,11 @@ function reviewBranches() {
     for (const id of vectors[kind]) keys.add("@vector/" + id);
     for (const id of edges[kind] ?? edges.removed) keys.add(id);
   }
-  if (!keys.size) return;
+  if (!keys.size) {
+    renderSummary(report);
+    renderGates(report, report);
+    return;
+  }
   const diff = parseForDisplay(text(db.execute(["diff", "branch:" + target, "branch:" + source, "--values"])));
   const entries = [];
   const conflicts = new Map(docs.conflicts.map(c => [c.id, c]));
@@ -180,7 +193,7 @@ function reviewBranches() {
     el("changes").append(label, table(["Field", target, source], fields(before, after)));
   }
   if (entries.length !== keys.size) throw new Error("Incomplete comparison. Merge disabled.");
-  proposal = {report, entries, gates, reviewArgs, threshold};
+  proposal = {report, entries, gates, reviewArgs};
   el("proposal").hidden = false;
   previewMerge();
 }
@@ -194,7 +207,7 @@ function edgeParts(key) {
 function previewMerge() {
   el("merge").disabled = true;
   if (!proposal) return;
-  const {report, entries, gates, reviewArgs, threshold} = proposal;
+  const {report, entries, gates, reviewArgs} = proposal;
   proposal.args = null;
   el("gate-results").replaceChildren();
   const only = el("selection").value !== "exclude";
@@ -207,8 +220,11 @@ function previewMerge() {
     effective.textContent = included ? "Included" : "Skipped";
     if (included !== box.checked) blocked = true;
   }
-  if (blocked) return show("preview", "Resolve linked selections. Match the Included / Skipped labels or switch mode.");
-  if (!entries.some(e => e.box.checked)) return show("preview", "Select at least one change.");
+  if (blocked || !entries.some(e => e.box.checked)) {
+    renderSummary(report);
+    return show("preview", blocked ? "Resolve linked selections. Match the Included / Skipped labels or switch mode."
+      : "Select at least one change.");
+  }
   const selection = [...ids].map(id => (only ? "--only=" : "--exclude=") + id);
   const args = ["merge", report.source, "--branch", report.target, "--json-fields", ...gates,
     "--if-head", String(report.ours), "--if-source-head", String(report.theirs),
@@ -216,11 +232,16 @@ function previewMerge() {
   try {
     const plan = db.json([...args, "--preview"]);
     show("preview", plan.changes + (plan.changes === 1 ? " write · " : " writes · ") + plan.resolved + " resolved · " + plan.conflicts.length + " conflicts");
-    const selected = threshold && entries.some(e => !e.box.checked) ? db.json([...reviewArgs, ...selection]) : report;
+    // Equal-target vectors can contribute overlaps without a visible checkbox.
+    const selected = selection.length ? db.json([...reviewArgs, ...selection]) : report;
+    renderSummary(selected, report);
     const problems = renderGates(plan, selected);
     el("merge").disabled = !plan.changes || !!plan.conflicts.length || !!problems;
     if (!el("merge").disabled) proposal.args = args;
-  } catch (error) { show("preview", error.message); }
+  } catch (error) {
+    renderSummary(report);
+    show("preview", error.message);
+  }
 }
 
 function mergeProposal() {

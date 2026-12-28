@@ -593,3 +593,87 @@ test("Merge Gates demonstrates independent writes, blocked preview and similar n
   await ui.merge.click();
   assert.match(ui.summary.textContent, /Merged 5 changes/);
 });
+
+async function reviewFixture(t, commands) {
+  const {controls: ui, root} = await mount(t);
+  const volume = await createBloodDB(engine);
+  volume.json(["init", "--memory"]);
+  for (const command of commands) volume.json(command);
+  const file = new File([volume.image()], "review.bdb");
+  const loading = root.listeners.drop({preventDefault() {}, dataTransfer: {files: [file]}});
+  ui.dialog.close("ok");
+  await loading;
+  ui.selection.value = "only";
+  return ui;
+}
+
+test("Studio preserves spaces and tabs in gate operands and skips only empty lines", async t => {
+  const ui = await reviewFixture(t, [
+    ["branch", "create", "draft"],
+    ["put", " booking/1", '{"start":3,"end":2}', "--branch", "draft"],
+    ...["tier ", "\t"].flatMap(relation => [
+      ["edge", "add", "acme", relation, "free"],
+      ["edge", "add", "acme", relation, "paid", "--branch", "draft"]
+    ]),
+    ["edge", "add", "acme", " approved", "x"],
+    ["edge", "add", "acme", "rejected\t", "x", "--branch", "draft"]
+  ]);
+  const rule = " booking/:start<@end";
+  ui.assertions.value = "\r\n" + rule + "\r\n";
+  ui["unique-relations"].value = "tier \r\n\r\n\t\n";
+  ui["disjoint-relations"].value = " approved,rejected\t";
+  await ui["review-tab"].click();
+  const results = renderText(ui["gate-results"]);
+  assert.ok(results.includes(rule));
+  assert.ok(results.includes("Unique tier "));
+  assert.ok(results.includes("Unique \t"));
+  assert.ok(results.includes(" approved / rejected\t"));
+  assert.match(renderText(ui.summary), /BLOCKED/);
+  assert.equal(ui.merge.disabled, true);
+});
+
+test("Studio reviews only checked IDs even when all visible changes are checked", async t => {
+  const ui = await reviewFixture(t, [
+    ["branch", "create", "draft"],
+    ["vector", "put", "eq", "[1,0]"],
+    ["vector", "put", "eq", "[1,0]", "--branch", "draft"],
+    ["vector", "put", "peer", "[1,0]"],
+    ["put", "book", "{}", "--branch", "draft"]
+  ]);
+  ui["overlap-threshold"].value = "1";
+  await ui["review-tab"].click();
+  const labels = ui.changes.children.filter(c => c.tag === "label");
+  assert.deepEqual(labels.map(c => [c.children[1].textContent, c.children[0].checked]), [["book", true]]);
+  assert.equal(renderText(ui["gate-results"]), "");
+  assert.match(renderText(ui.summary), /CLEAN/);
+  assert.doesNotMatch(renderText(ui.summary), /REVIEW_REQUIRED/);
+  ui.selection.value = "exclude";
+  await ui.selection.listeners.change();
+  assert.match(renderText(ui["gate-results"]), /eqpeer/);
+  assert.match(renderText(ui.summary), /REVIEW_REQUIRED/);
+  ui.selection.value = "only";
+  await ui.selection.listeners.change();
+  assert.equal(renderText(ui["gate-results"]), "");
+  assert.match(renderText(ui.summary), /CLEAN/);
+});
+
+test("Studio reviews and merges disjoint JSON edits with empty gates", async t => {
+  const ui = await reviewFixture(t, [
+    ["put", " book", '{"a":1,"b":1}'],
+    ["branch", "create", "draft"],
+    ["put", " book", '{"a":2,"b":1}'],
+    ["put", " book", '{"a":1,"b":2}', "--branch", "draft"]
+  ]);
+  await ui["review-tab"].click();
+  assert.match(renderText(ui.summary), /CLEAN/);
+  assert.match(ui.preview.textContent, /^1 write · 1 resolved · 0 conflicts$/);
+  assert.equal(ui.merge.disabled, false);
+  ui["atomic-prefixes"].value = " ";
+  await ui.compare.click();
+  assert.match(renderText(ui.changes), /Atomic conflict/);
+  assert.equal(ui.merge.disabled, true);
+  ui["atomic-prefixes"].value = "";
+  await ui.compare.click();
+  await ui.merge.click();
+  assert.match(ui.summary.textContent, /Merged 1 changes/);
+});

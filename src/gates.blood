@@ -13,6 +13,7 @@ priv struct Gates {
     atomic: Vec<str> = []
     unique: Vec<str> = []
     disjoint: Vec<RelationPair> = []
+    disjoint_count: u64 = 0
     dangling: bool = false
     threshold: f64 = 0.0
 }
@@ -63,7 +64,7 @@ priv fn gate_option(mut g: Gates, flag: str, value: str, review: bool) fails { E
         "--assert" => g.assertions.len()
         "--atomic-prefix" => g.atomic.len()
         "--unique-relation" => g.unique.len()
-        _ => g.disjoint.len()
+        _ => g.disjoint_count
     }
     if count >= MAX_PREDICATES { fail err("ERR_LIMIT_EXCEEDED") }
     if flag == "--assert" { g.assertions.push(assertion(value, value)?) }
@@ -73,6 +74,11 @@ priv fn gate_option(mut g: Gates, flag: str, value: str, review: bool) fails { E
         if pair.len() != 2 || pair[0].is_empty() || pair[1].is_empty() || pair[0] == pair[1] { fail err("ERR_INVALID_ARG") }
         check_id(pair[0])?
         check_id(pair[1])?
+        // Count every flag against the limit, but diagnose each unordered pair once.
+        g.disjoint_count += 1
+        for prior in g.disjoint {
+            if (prior.a == pair[0] && prior.b == pair[1]) || (prior.a == pair[1] && prior.b == pair[0]) { return }
+        }
         g.disjoint.push(RelationPair { a: pair[0].clone(), b: pair[1].clone() })
     } else {
         check_id(value)?
