@@ -33,6 +33,10 @@ demo-memory: build
 benchmark-history: build
 	$(PYTHON) benchmarks/run_history.py --compiler "$(BLOOD)"
 
+.PHONY: benchmark-branch-space
+benchmark-branch-space: build
+	$(PYTHON) benchmarks/run_branch_space.py
+
 benchmark-get-many: build
 	$(PYTHON) benchmarks/run_get_many.py --compiler "$(BLOOD)"
 
