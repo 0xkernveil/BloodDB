@@ -19,6 +19,12 @@ Bootstrap checks pinned SHA-256 digests and installs the pre-alpha Blood 0.0.23 
 - Run `make sanitize` for the Python suite against ASan and UBSan builds. `LLVM_PREFIX` defaults to `/opt/homebrew/opt/llvm@22` on macOS and `/usr` elsewhere. Override it for other LLVM installations. These builds exercise the diagnostic CLI. The native library is built separately.
 - Report the exact host, toolchain, commands and any skipped or failing checks. See [recorded validation](docs/validation.md) for scope and limitations.
 
+### Check file exchange between releases
+
+With two trusted CLI builds, run `python3 tests/cross_version.py /path/to/v0.6.0/blooddb ./build/blooddb` from the repository root. This optional [compatibility check](docs/roadmap-and-open-questions.md#3-findings-and-remaining-questions) uses temporary format 2 databases. It does not download binaries or run during `make test-all`.
+
+Each CLI takes a turn creating the file. The other writes to it, loads the first CLI's dump and compacts the restored file. Both readers check the branch and snapshot values and revisions on all three files. Dump/load must preserve the bytes. Compaction may change commit IDs.
+
 ## Submit a focused change
 
 1. Describe the behavior and add a reproducer or regression test. Update the [contract](docs/semantics.md) and examples when behavior changes.

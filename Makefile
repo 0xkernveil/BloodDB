@@ -33,6 +33,10 @@ demo-memory: build
 benchmark-history: build
 	$(PYTHON) benchmarks/run_history.py --compiler "$(BLOOD)"
 
+.PHONY: benchmark-branch-space
+benchmark-branch-space: build
+	$(PYTHON) benchmarks/run_branch_space.py
+
 benchmark-get-many: build
 	$(PYTHON) benchmarks/run_get_many.py --compiler "$(BLOOD)"
 
@@ -91,6 +95,11 @@ test-node-types:
 
 test-mcp: build bindings
 	$(PYTHON) -m unittest tests/test_mcp.py
+
+# Optional Linux client check. See mcp/README.md for prerequisites.
+.PHONY: test-mcp-codex
+test-mcp-codex: bindings
+	$(PYTHON) tests/codex_mcp.py
 
 # Build the native and WASM adapters before Python discovery so a clean
 # checkout runs both the MCP ABI and cross-backend search tests.

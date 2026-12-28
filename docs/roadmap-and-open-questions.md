@@ -54,7 +54,7 @@
 
 ### v0.5.0 · Agent tools and Linux support
 
-The [MCP server](../mcp/README.md), [Node.js SDK](../bindings/node/README.md) and [offline playground](embedding.md#offline-playground) use the existing storage format. PR #1 added Linux x86-64 support. The [platform matrix](platforms.md) tracks native tests and compiler pins. Hosted CI later passed on macOS arm64 and both Linux hosts. Remaining open checks include browser layouts and end-to-end sessions in the four documented agent applications.
+The [MCP server](../mcp/README.md), [Node.js SDK](../bindings/node/README.md) and [offline playground](embedding.md#offline-playground) use the existing storage format. PR #1 added Linux x86-64 support. The [platform matrix](platforms.md) tracks native tests and compiler pins. Hosted CI later passed on macOS arm64 and both Linux hosts. [Scripted Codex calls](validation.md#codex-mcp-preview) reached merge preview on Linux, and PR #13 added desktop Chrome viewport layout coverage for offline Studio. Other browsers, physical devices, and model-driven end-to-end sessions in all four documented agent applications remain open.
 
 ---
 

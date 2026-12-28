@@ -24,7 +24,7 @@ Native mode reuses at most 32 path-bound sessions and evicts the least recently 
 
 ## Client configuration
 
-Replace `/absolute/BloodDB` with the checkout path and `/absolute/data` with an **existing private directory**. Merge the entry into existing settings. Start with a disposable file and review the client's tool permissions. The examples use one pinned file. The [verification record](../docs/validation.md) covers these commands and the official TypeScript MCP clients. Testing inside the four agent applications is still pending.
+Replace `/absolute/BloodDB` with the checkout path and `/absolute/data` with an **existing private directory**. Merge the entry into existing settings. Start with a disposable file and review the client's tool permissions. The examples use one pinned file. The [verification record](../docs/validation.md) covers these commands, the official TypeScript MCP clients and scripted calls through Codex. Model-driven sessions in all four applications remain unverified.
 
 ### OpenCode · `opencode.json`
 
@@ -68,6 +68,12 @@ Add this [stdio command and argument list](https://developers.openai.com/codex/c
 command = "python3"
 args = ["/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bdb"]
 ```
+
+#### Test Codex without signing in
+
+On Linux, run `make test-mcp-codex` from the repository root after bootstrap. This optional check requires Bubblewrap with unprivileged user namespaces and a system installation of Codex CLI (`/usr/bin` or `/usr/local/bin`). It uses the experimental app-server API tested with Codex 0.180.0. It is separate from `make test-all`.
+
+The [test](../tests/codex_mcp.py) runs `codex app-server --stdio` without network access, with a temporary home and a fresh database. It calls the native backend through MCP and stops at the [first agent task](#first-agent-task) merge preview. It checks that the preview leaves the file byte-identical. No personal configuration, model turn or API key is needed.
 
 ### Cursor · `.cursor/mcp.json`
 
