@@ -2,7 +2,7 @@
 
 ## v0.8.0-dev · Blood 0.0.25 · 2026-12-28
 
-The upgrade in `89d239e` was tested on macOS 26.6.2 arm64 with Python 3.14.5 and Node 22.22.3. After `make bootstrap`, the verified compiler reported `blood 0.0.25 (store vintage #e480e909)`. The [release pins](../scripts/bootstrap.sh) include the installer, manifest, three Unix archives and the compiler extracted from each. Linux x86_64 and arm64 binaries were hashed only. Hosted CI for this pin is pending a push.
+The upgrade in `89d239e` was tested on macOS 26.6.2 arm64 with Python 3.14.5 and Node 22.22.3. After `make bootstrap`, the verified compiler reported `blood 0.0.25 (store vintage #e480e909)`. The [release pins](../scripts/bootstrap.sh) include the installer, manifest, three Unix archives and the compiler extracted from each. Linux x86_64 and arm64 binaries were hashed only. Hosted CI for this pin is pending a PR, push to `main`, or manual dispatch.
 
 - `make check` passed with zero lint findings. `make -j1 test-all` passed 52 native Blood tests, 204 Python tests, 18 Studio guide tests, 24 Node SDK tests, static and dynamic C clients, Python sessions and WASM interchange with 500 lookups. The three 1,000-step differential runs passed with seeds 13, 42 and 129. Indexed history passed at 25,583 revisions and 5,935 live keys.
 - `make -j1 sanitize` passed all 204 Python tests with each diagnostic CLI (ASan and UBSan). Separately, `blood test --engine native` passed all 52 tests under each of `--asan`, `--ubsan` and `--release`. The C libraries and WASM module were built separately without sanitizer instrumentation.

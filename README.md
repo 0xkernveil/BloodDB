@@ -219,7 +219,7 @@ JSONL
 We publish limits upfront so you never hit surprises:
 
 - **File links:** Opening an existing file for mutation fails with `ERR_IO` if the locked descriptor reports zero or multiple hard links. Keep the directory trusted against concurrent link changes.
-- **Platforms:** Blood `0.0.25` is pre-alpha. The full suite passed locally on macOS arm64. Hosted Linux x86-64 and arm64 CI for this pin is pending a push. See the [platform matrix](docs/platforms.md). Windows is unverified.
+- **Platforms:** Blood `0.0.25` is pre-alpha. The full suite passed locally on macOS arm64. Hosted Linux x86-64 and arm64 CI for this pin is pending a PR, push to `main`, or manual dispatch. See the [platform matrix](docs/platforms.md). Windows is unverified.
 - **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention by default; `--lock-timeout-ms` may wait up to 60000 ms; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.
