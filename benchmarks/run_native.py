@@ -187,13 +187,16 @@ def build_meter(tmp):
     src = project / "src"
     src.mkdir(parents=True)
     for path in (ROOT / "src").glob("*.blood"):
-        if path.name != "main.blood" and not path.name.endswith("_tests.blood"):
+        if not path.name.endswith("_tests.blood"):
             shutil.copyfile(path, src / path.name)
-    shutil.copyfile(HERE / "measure.blood", src / "main.blood")
-    manifest = (ROOT / "package.blood").read_text().replace(".Random]", ".Random, .Clock]")
+    shutil.copyfile(HERE / "measure.blood", src / "measure.blood")
+    manifest = (ROOT / "package.blood").read_text()
+    if manifest.count('"blooddb.main"') != 1:
+        raise ValueError("Expected one BloodDB CLI entry point")
+    manifest = manifest.replace('"blooddb.main"', '"blooddb.meter.main"')
     (project / "package.blood").write_text(manifest)
     meter = tmp / "measure"
-    checked([BUILD / "toolchain/bin/blood", "build", "-o", meter], cwd=project)
+    checked([BUILD / "toolchain/bin/blood", "--db", "store", "build", "-o", meter], cwd=project)
     return meter
 
 
