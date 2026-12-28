@@ -1,5 +1,14 @@
 # BloodDB verification record
 
+## v0.8.0-dev · Selective review and Studio gate fixes · 2026-12-28
+
+Local checks of `6546780` on macOS 26.6.2 arm64 used Blood 0.0.25 (store vintage `#e480e909`), Python 3.14.5 and Node 22.22.3.
+
+- `make -j1 test-all` passed 54 Blood, 218 Python, 22 Studio and 26 Node SDK tests with zero lint findings. Both C linkage modes, native sessions, the 500-lookup WASM exchange, three 1,000-step differential runs (13, 42, 129) and indexed history (25,583 revisions) passed. `make test-node-types` passed with TypeScript 6.0.3.
+- `make -j1 sanitize` passed all 218 Python tests with each diagnostic CLI (ASan and UBSan). The native libraries and WASM were built separately without instrumentation.
+- [CLI regressions](../tests/test_merge_gates.py) cover excluded vector updates, selected rewrites and duplicate or reversed disjoint pairs. A separate 60-case selection check left all 12 databases byte-identical. [Studio regressions](../tests/playground_guides.test.mjs) cover literal gate whitespace, equal-target overlap queries and field merges with empty gates.
+- `make test-playground` passed in offline Chrome at 1536×1024, 390×844 and 320×640. All three generated pages matched at 1,846,496 bytes each (SHA-256 `293c69a7cea4c4efe5121be32ea6f3a8778ae1fbc295e327816aec767f5db98c`). The Format 2 source matched local main.
+
 ## v0.8.0-dev · Merge gates · 2026-12-28
 
 Local checks at `2dbe928` ran on macOS 26.6.2 arm64 with Blood 0.0.25 (store vintage `#e480e909`), Python 3.14.5 and Node 22.22.3. Linux and Windows execution remain unverified for this change.
