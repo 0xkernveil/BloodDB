@@ -138,6 +138,18 @@ class MergeGates(StoreCase):
         self.assertEqual([p["ours_id"] for p in got["semantic_overlaps"]], keys[:64])
         self.assertEqual(self.result(*args), got)
 
+    def test_overlap_queries_include_conflicts_and_equal_target_edits(self):
+        self.fork()
+        for branch in ("main", "draft"):
+            self.raw("vector", "put", "equal", "[1,0]", "--branch", branch)
+        self.raw("vector", "put", "clash", "[0,1]")
+        self.raw("vector", "put", "clash", "[1,0]", "--branch", "draft")
+        self.raw("vector", "put", "peer", "[1,0]")
+        got = self.result("review", "draft", "--overlap-threshold", "1")
+        self.assertFalse(got["ready"])
+        self.assertEqual([(h["theirs_id"], h["ours_id"]) for h in got["semantic_overlaps"]],
+                         [("clash", "equal"), ("clash", "peer"), ("equal", "peer")])
+
     def test_limits_and_invalid_rules(self):
         self.fork()
         for flag, value in [("--assert", "n?"), ("--unique-relation", "x"),

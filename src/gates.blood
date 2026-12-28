@@ -182,7 +182,7 @@ priv fn check_graph(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, edges: [Edge]
     items
 }
 
-priv fn check_gates(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, mut pc: PageCache)
+priv fn check_gates(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, incoming: [OverlapQuery], mut pc: PageCache)
     -> GateReport needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let report = GateReport {}
     if !needs_candidate(g) { return report }
@@ -219,7 +219,7 @@ priv fn check_gates(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, mut pc: PageC
         report.blocked = !items.is_empty()
     }
     let edges: Vec<Edge> = []
-    if db.memory && (ontology(g) || !vectors.is_empty()) {
+    if db.memory && ((ontology(g) && !touched.is_empty()) || incoming.len != 0) {
         edges = candidate_graph(fd, db, tx, mut live, mut pc)?
     }
     if ontology(g) {
@@ -227,6 +227,6 @@ priv fn check_gates(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, mut pc: PageC
         report.extra.push(",\"ontology_violations\":[$problems]")
         report.blocked = report.blocked || !problems.is_empty()
     }
-    if g.threshold > 0.0 { check_overlaps(fd, db, tx, vectors, edges, g.threshold, mut pc, mut report)? }
+    if g.threshold > 0.0 { check_overlaps(fd, db, tx, incoming, vectors, edges, g.threshold, mut pc, mut report)? }
     report
 }

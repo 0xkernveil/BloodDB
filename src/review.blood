@@ -64,6 +64,7 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     // Only opt-in checks materialize candidate writes. The session bridge
     // discards the selected view on errors, including gate refusals.
     let tx = edit_tx(db)?
+    let incoming = ProposalVectors {}
     let gated = needs_candidate(opts.gates)
     let blocked = false
     let changes = empty_changes()
@@ -78,6 +79,8 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
         let old = read_cell(fd, base, key, mut pc, mut x)?
         let theirs = read_cell(fd, other, key, mut pc, mut z)?
         if equal_cell(old, x, theirs, z) { continue }
+        if opts.gates.threshold > 0.0 && db.memory && std.text.starts_with(key, VECTOR_PREFIX) &&
+            theirs.row is .Some(row) { collect_query(mut incoming, row, z)? }
         let ours = if at_base { Cell {} } else { read_cell(fd, db.view, key, mut pc, mut y)? }
         if !at_base && equal_cell(ours, y, theirs, z) { continue }
         record_change(mut changes, key, db.memory, old.row.is_some(), theirs.row.is_none())
@@ -119,7 +122,7 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
             }
         }
     }
-    let checks = check_gates(fd, db, tx, opts.gates, mut pc)?
+    let checks = check_gates(fd, db, tx, opts.gates, incoming.queries, mut pc)?
     blocked = blocked || checks.blocked || !protected.is_empty()
     let verdict = if blocked { "BLOCKED" }
         else if checks.warnings || !stale.is_empty() || !changes.documents.deleted.is_empty() ||

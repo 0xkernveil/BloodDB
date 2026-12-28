@@ -189,7 +189,7 @@ priv fn merge_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCac
     }
     if opts.choices.len() != 0 { fail err("ERR_INVALID_ARG") }
     let details = "\"base\":${base.state.gen},\"ours\":${db.view.state.gen},\"theirs\":${other.state.gen},\"changes\":${tx.count},\"resolved\":$resolved,\"conflicts\":[$conflicts]"
-    let report = check_gates(fd, db, tx, opts.gates, mut pc)?
+    let report = check_gates(fd, db, tx, opts.gates, [], mut pc)?
     details.push(report.extra)
     if opts.dry {
         out("{\"dry_run\":true,$details}")?

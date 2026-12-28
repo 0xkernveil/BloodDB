@@ -1,6 +1,29 @@
 namespace blooddb
 
 priv const MAX_OVERLAPS: u64 = 64
+// Read incoming queries before conflict resolution. A conflicting source
+// vector still merits review, even though its target keeps the old value.
+priv struct OverlapQuery {
+    key: str
+    value: std.bytes.Bytes
+    energy: f64
+}
+
+priv struct ProposalVectors {
+    queries: Vec<OverlapQuery> = []
+    bytes: u64 = 0
+}
+
+priv fn collect_query(mut incoming: ProposalVectors, row: Row, w: Window) fails { Error } {
+    stored_vector(row, w)?
+    let raw = payload(w, row)
+    incoming.bytes += raw.len
+    if incoming.bytes > MAX_BATCH || incoming.queries.len() >= MAX_ROWS { fail err("ERR_LIMIT_EXCEEDED") }
+    let value = std.bytes.Bytes.new()
+    value.push_bytes(raw)
+    incoming.queries.push(OverlapQuery { key: row.id.clone(), value: move value, energy: query_energy(raw) })
+}
+
 priv struct Overlap { score: f64, theirs: str, ours: str }
 
 impl std.Ord for Overlap {
@@ -29,17 +52,14 @@ priv fn shared_neighbors(edges: [Edge], a: str, b: str, seed: std.crypto.SipKey)
     ids
 }
 
-priv fn compare_incoming(raw: [u8], vectors: [Row], energies: [f64], key: str, value: [u8],
+priv fn compare_incoming(incoming: [OverlapQuery], key: str, value: [u8],
     threshold: f64, mut best: std.BinaryHeap<Overlap>) fails { Error } {
-    for i in 0..vectors.len {
-        let v = vectors[i]
-        if v.id == key { continue }
-        let query = staged_value(raw, v)
-        if value.len != query.len { continue }
-        let score = cosine(value, query, energies[i])
+    for v in incoming {
+        if v.key == key || value.len != v.value.len() { continue }
+        let score = cosine(value, v.value, v.energy)
         if !score.is_finite() { fail err("ERR_CORRUPT") }
         if score < threshold { continue }
-        let hit = Overlap { score, theirs: std.text.strip_prefix(v.id, VECTOR_PREFIX) ?? "",
+        let hit = Overlap { score, theirs: std.text.strip_prefix(v.key, VECTOR_PREFIX) ?? "",
             ours: std.text.strip_prefix(key, VECTOR_PREFIX) ?? "" }
         // Keep one extra pair to distinguish an exact fit from truncation.
         if best.len() > MAX_OVERLAPS {
@@ -51,13 +71,11 @@ priv fn compare_incoming(raw: [u8], vectors: [Row], energies: [f64], key: str, v
     }
 }
 
-priv fn check_overlaps(fd: std.os.Fd, db: Database, tx: Tx, vectors: [Row], edges: [Edge],
+priv fn check_overlaps(fd: std.os.Fd, db: Database, tx: Tx, incoming: [OverlapQuery], vectors: [Row], edges: [Edge],
     threshold: f64, mut pc: PageCache, mut report: GateReport)
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let best: std.BinaryHeap<Overlap> = std.BinaryHeap.with_capacity(MAX_OVERLAPS + 1)
-    if vectors.len != 0 {
-        let energies: Vec<f64> = []
-        for v in vectors { energies.push(query_energy(staged_value(tx.data, v))) }
+    if incoming.len != 0 {
         let entries = entries_cached(fd, db.view, VECTOR_PREFIX, mut pc)?
         let w = window()
         for loc in physical_order(entries) {
@@ -66,10 +84,10 @@ priv fn check_overlaps(fd: std.os.Fd, db: Database, tx: Tx, vectors: [Row], edge
             let c = read_cell_link(fd, db.view, e.key, e.link, true, mut w)?
             let .Some(row) = c.row else { continue }
             stored_vector(row, w)?
-            compare_incoming(tx.data, vectors, energies, e.key, payload(w, row), threshold, mut best)?
+            compare_incoming(incoming, e.key, payload(w, row), threshold, mut best)?
         }
         for v in vectors {
-            compare_incoming(tx.data, vectors, energies, v.id, staged_value(tx.data, v), threshold, mut best)?
+            compare_incoming(incoming, v.id, staged_value(tx.data, v), threshold, mut best)?
         }
     }
     let truncated = best.len() > MAX_OVERLAPS
