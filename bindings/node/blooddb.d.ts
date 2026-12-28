@@ -18,9 +18,14 @@ export type GetManyRow = { branch: string; commit: number; key: string } & (
   | { found: true; rev: number; kind: "text"; text: string }
   | { found: true; rev: number; kind: "bytes"; base64: string });
 export interface Write { branch?: string; ifHead?: number }
-export type PreviewOptions = { branch?: string; jsonFields?: boolean; base?: number } & (
+export type MergeGates = {
+  jsonFields?: boolean; assertions?: Where; uniqueRelations?: Where; disjointRelations?: Where;
+  noDanglingEdges?: boolean; atomicPrefixes?: Where;
+} & (
   | { only?: readonly string[]; exclude?: never }
   | { exclude: readonly string[]; only?: never });
+export type PreviewOptions = MergeGates & { branch?: string; base?: number };
+export type ReviewOptions = MergeGates & { into?: string; protect?: readonly string[]; overlapThreshold?: number };
 export type MergeOptions = PreviewOptions & { ifHead: number; ifSource: number };
 export interface TextQuery { text: string; vector?: Embedding }
 export interface BlameResult {
@@ -37,9 +42,19 @@ export interface SearchDiff {
     to_text_rank: number | null; from_vector_rank: number | null; to_vector_rank: number | null }>;
 }
 export interface ChangeSet { added: string[]; updated: string[]; deleted: string[] }
-export interface Review {
+export type OntologyViolation =
+  | { kind: "unique_relation"; from: string; relation: string; targets: string[] }
+  | { kind: "disjoint_relations"; from: string; to: string; relations: [string, string] }
+  | { kind: "dangling_edge"; from: string; relation: string; to: string; missing: "from" | "to" | "both" };
+export interface GateResults {
+  invariant_violations?: Array<{ id: string; rule: string; reason: "predicate_failed" | "not_json" }>;
+  ontology_violations?: OntologyViolation[];
+}
+export interface Review extends GateResults {
+  ready?: boolean; overlaps_truncated?: boolean;
+  semantic_overlaps?: Array<{ theirs_id: string; ours_id: string; cosine: number; shared_neighbors: string[] }>;
   source: string; target: string; base: number; ours: number; theirs: number;
-  documents: ChangeSet & { conflicts: Array<Conflict & { fields: string[]; auto_mergeable: boolean; reason?: "field_limit_exceeded" }> };
+  documents: ChangeSet & { conflicts: Array<Conflict & { fields: string[]; auto_mergeable: boolean; reason?: "field_limit_exceeded" | "atomic_prefix" }> };
   vectors: ChangeSet & { stale_embeddings: string[] };
   edges: Omit<ChangeSet, "deleted"> & { removed: string[] };
   protected_modifications: string[]; verdict: "BLOCKED" | "REVIEW_REQUIRED" | "CLEAN";
@@ -116,7 +131,7 @@ export type Cell = Summary | (Payload & { rev: number }) | null;
 export interface Change { id: string; change: "added" | "removed" | "modified"; before: Cell; after: Cell }
 export interface Diff { from: number; to: number; count: number; changes: Change[] }
 export interface Conflict { id: string; base: Summary | null; ours: Summary | null; theirs: Summary | null }
-export interface MergeReview {
+export interface MergeReview extends GateResults {
   base: number;
   ours: number;
   theirs: number;
@@ -210,7 +225,7 @@ export interface Database {
   restore(id: string, rev: number, options?: Write): WriteResult & { restored_from_rev: number };
   batchAtomic(edits: readonly Edit[], options?: Write): WriteResult[];
   diff(from: string, to: string, options?: { prefix?: string; values?: boolean }): Diff;
-  review(source: string, options?: { into?: string; protect?: readonly string[] }): Review;
+  review(source: string, options?: ReviewOptions): Review;
   searchDiff(from: string, to: string, query: TextQuery, options?: { limit?: number; prefix?: string; where?: Where }): SearchDiff;
   bisect(query: TextQuery, options: { expect: string; top: number; branch?: string; from?: number;
     to?: number; prefix?: string; where?: Where; maxSteps?: number }): BisectResult;

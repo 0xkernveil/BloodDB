@@ -28,6 +28,33 @@ for (const backend of ["cli", "wasm"]) {
     return db;
   }
 
+  test(backend + " / candidate gates across review, preview and guarded apply", async t => {
+    const db = await fresh(t, true);
+    db.put("booking/101", {a: 10, b: 20});
+    db.branch("agent");
+    db.put("booking/101", {a: 18, b: 20});
+    db.putVector("main", [1, 0]);
+    db.batchAtomic([
+      {op: "vector", id: "agent", vector: [1, 0]},
+      {op: "put", id: "booking/101", doc: {a: 10, b: 15}},
+      {op: "edge", from: "agent", relation: "r", to: "other"}
+    ], {branch: "agent"});
+    const gates = {jsonFields: true, assertions: ["booking/:a<@b"], atomicPrefixes: "--dry-run",
+      uniqueRelations: ["r"], disjointRelations: "r,s", noDanglingEdges: true};
+    const review = db.review("agent", {...gates, overlapThreshold: 0.9});
+    assert.equal(review.ready, false);
+    assert.equal(review.semantic_overlaps[0].ours_id, "main");
+    assert.equal(review.ontology_violations[0].missing, "both");
+    const plan = db.previewMerge("agent", gates);
+    assert.deepEqual(plan.invariant_violations, review.invariant_violations);
+    assert.throws(() => db.merge("agent", {...gates, ifHead: plan.ours, ifSource: plan.theirs}), error("ERR_INVARIANT", 5));
+    assert.equal(db.status().commit, plan.ours);
+    assert.equal(db.review("agent", {...gates, only: ["@vector/agent"]}).ready, true);
+    assert.equal(db.previewMerge("agent", {...gates, atomicPrefixes: "booking/"}).conflicts.length, 1);
+    for (const opts of [{assertions: "x\0?"}, {uniqueRelations: Array(17).fill("a")}, {overlapThreshold: NaN},
+      {overlapThreshold: true}, {noDanglingEdges: "yes"}]) assert.throws(() => db.review("agent", opts));
+  });
+
   test(backend + " / review, retrieval regression and selective merge", async t => {
     const db = await fresh(t, true);
     db.put("d", "hit");

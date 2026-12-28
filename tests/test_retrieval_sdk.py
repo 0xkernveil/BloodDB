@@ -61,6 +61,34 @@ class RetrievalSDK(StoreCase):
         self.addCleanup(self.reader.close)
         self.adapters = [Database(self.db), self.reader]
 
+    def test_gate_refusal_drops_selected_view_before_next_session_write(self):
+        for name in ("target", "source"):
+            self.raw("branch", "create", name)
+        self.raw("put", "book", '{"n":4,"limit":3}', "--branch", "source")
+        self.raw("vector", "put", "book", "[1,0]", "--branch", "source")
+        opts = dict(assertions="book:n<=@limit", unique_relations=["--preview"],
+                    no_dangling_edges=True, atomic_prefixes="-foo", disjoint_relations="yes,no")
+        before = self.db.read_bytes()
+        for db in self.adapters:
+            report = db.review("source", into="target", overlap_threshold=1, **opts)
+            self.assertEqual(report["semantic_overlaps"][0]["ours_id"], "a")
+            self.assertTrue(db.review("source", exclude=["book"], **opts)["ready"])
+            self.assertEqual(db.merge("source", branch="target", preview=True, **opts)["invariant_violations"],
+                             report["invariant_violations"])
+            for invalid in [True, float("inf"), 0]:
+                with self.assertRaises(ValueError):
+                    db.review("source", overlap_threshold=invalid)
+            with self.assertRaises(ValueError):
+                db.review("source", assertions="n?\0")
+            with self.assertRaises(BloodDBError) as caught:
+                db.merge("source", branch="target", **opts)
+            self.assertEqual(caught.exception.code, "ERR_INVARIANT")
+            self.assertEqual(before, self.db.read_bytes())
+        self.reader.result("put", "marker", "{}")
+        self.assertEqual(self.result("get", "marker", "--branch", "main")["doc"], {})
+        self.fail_with("ERR_NOT_FOUND", "get", "marker", "--branch", "target", rc=3)
+        self.assertTrue(self.result("verify")["ok"])
+
     def test_native_search_and_context_parity(self):
         before = self.db.read_bytes()
         where = ["n>=2", "n<4"]

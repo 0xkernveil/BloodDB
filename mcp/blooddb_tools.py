@@ -63,6 +63,12 @@ WHERE = {"oneOf": [PREDICATE, {"type": "array", "minItems": 1, "maxItems": 16, "
 RETRIEVAL = {"limit": K, "prefix": PREFIX, "at": REV, "rev": REV, "where": WHERE, "explain": BOOL, **VIEW}
 SELECTOR = {**STRING, "pattern": r"^(?:(?:branch|snapshot):[^\u0000\r\n:]{1,96}|rev:[0-9]+)$"}
 IDS = {**POINT_LIST, "items": ID}
+GATE_RULES = {"assertions": ("assert", PREDICATE), "atomic_prefixes": ("atomic-prefix", ID),
+              "unique_relations": ("unique-relation", ID),
+              "disjoint_relations": ("disjoint-relations", {**ID, "maxLength": 513})}
+GATES = {"json_fields": BOOL, "only": IDS, "exclude": IDS, "no_dangling_edges": BOOL,
+         **{key: {"oneOf": [item, {"type": "array", "minItems": 1, "maxItems": 16, "items": item}]}
+            for key, (_, item) in GATE_RULES.items()}}
 QUERY = obj({"id": ID, "text": TEXT, "vector": VECTOR, "relevant": {**IDS, "maxItems": 1024},
              "k": K}, "id", "text", "relevant")
 POINT_KEYS = {**POINT_LIST, "items": {**ID, "pattern": r"^[^\u0000\r\n,]+$"}}
@@ -132,10 +138,10 @@ def catalog(pinned):
         {"from": ENDPOINT, "to": ENDPOINT, "prefix": PREFIX, "values": BOOL}, "to", read=True)
     add("merge", "Preview with dry_run=true. To apply, pass preview.ours as if_head and "
         "preview.theirs as if_source. json_fields combines independent top-level changes.",
-        {"source": NAME, "dry_run": BOOL, "json_fields": BOOL, "if_source": HEAD,
-         "only": IDS, "exclude": IDS, **WRITE}, "source")
-    add("review", "Review the source relative to the merge base. Protect ID prefixes.",
-        {"source": NAME, "into": NAME, "protect": IDS}, "source", read=True)
+        {"source": NAME, "dry_run": BOOL, "if_source": HEAD, **GATES, **WRITE}, "source")
+    add("review", "Review the source relative to the merge base. Check assertions and graph rules. Overlaps warn only.",
+        {"source": NAME, "into": NAME, "protect": IDS, **GATES,
+         "overlap_threshold": {"type": "number", "exclusiveMinimum": 0, "maximum": 1}}, "source", read=True)
     add("search_diff", "Compare top hits between branch:NAME, snapshot:NAME or rev:N views.",
         {"from": SELECTOR, "to": SELECTOR, "text": TEXT, "vector": VECTOR,
          "limit": K, "prefix": PREFIX, "where": WHERE}, "from", "to", "text", read=True)
@@ -298,14 +304,9 @@ def command(name, args):
         if args.get("fail_on_regression"):
             argv.append("--fail-on-regression")
     elif op == "merge":
-        if "only" in args and "exclude" in args:
-            raise InvalidInput("Choose only or exclude")
         if not args.get("dry_run") and not {"if_head", "if_source"} <= args.keys():
             raise InvalidInput("Preview with dry_run=true, then supply if_head and if_source")
         argv = ["merge", args["source"]]
-        for key in ("only", "exclude"):
-            for item in args.get(key, []):
-                argv.append(f"--{key}={item}")
     elif op == "vector_put":
         argv = ["vector", "put", args["id"], "--stdin"]
         data = encode(args["vector"]).encode()
@@ -345,12 +346,33 @@ def command(name, args):
     for key in ("rev", "at", "branch", "snapshot", "commit", "if_head", "if_source", "prefix", "limit"):
         if key in args:
             argv += ["--" + key.replace("_", "-"), str(args[key])]
+    if op in ("merge", "review"):
+        if "only" in args and "exclude" in args:
+            raise InvalidInput("Choose only or exclude")
+        for key in ("only", "exclude"):
+            for item in args.get(key, []):
+                argv.append(f"--{key}={item}")
+        for key, (flag, schema) in GATE_RULES.items():
+            items = args.get(key, [])
+            for item in [items] if isinstance(items, str) else items:
+                if len(item.encode()) > schema["maxLength"]:
+                    raise InvalidInput(f"{key} exceeds byte limit")
+                if key == "disjoint_relations":
+                    pair = item.split(",")
+                    if len(pair) != 2 or pair[0] == pair[1] or any(not v or len(v.encode()) > 256 for v in pair):
+                        raise InvalidInput("Expected two distinct relations separated by a comma")
+                argv.append(f"--{flag}={item}")
+        if "overlap_threshold" in args:
+            score = encode(args["overlap_threshold"])
+            if not 0 < float(score) <= 1:
+                raise InvalidInput("Expected overlap_threshold in (0, 1]")
+            argv += ["--overlap-threshold", score]
     where = args.get("where", [])
     for predicate in [where] if isinstance(where, str) else where:
         if len(predicate.encode()) > 4096:
             raise InvalidInput("Predicate exceeds 4096 UTF-8 bytes")
         argv += ["--where", predicate]
-    for key in ("memory", "dry_run", "json_fields", "values", "incoming", "explain"):
+    for key in ("memory", "dry_run", "json_fields", "no_dangling_edges", "values", "incoming", "explain"):
         if args.get(key):
             argv.append("--" + key.replace("_", "-"))
     return argv, data, rows

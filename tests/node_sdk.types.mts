@@ -2,6 +2,20 @@
 import {openCli, openWasm, type Database, type Edit, type Row} from "../bindings/node/blooddb.mjs";
 
 function exercise(db: Database) {
+  const gates = {assertions: ["booking/:arrival<@departure"], uniqueRelations: "tier",
+    disjointRelations: ["approved,rejected"], noDanglingEdges: true, atomicPrefixes: "policy/"};
+  const gated = db.review("agent", {...gates, overlapThreshold: 0.95, jsonFields: true});
+  gated.semantic_overlaps?.[0].cosine.toFixed();
+  gated.invariant_violations?.[0].rule.toUpperCase();
+  const plan = db.previewMerge("agent", gates);
+  for (const issue of plan.ontology_violations ?? []) {
+    if (issue.kind === "unique_relation") issue.targets.join(",");
+  }
+  db.merge("agent", {...gates, ifHead: plan.ours, ifSource: plan.theirs});
+  // @ts-expect-error Overlap warnings belong to review.
+  db.previewMerge("agent", {overlapThreshold: 1});
+  // @ts-expect-error Select only one filter.
+  db.review("agent", {only: ["x"], exclude: ["y"]});
   const branch = db.branch("agent", {snapshot: "before"});
   const edits: Edit[] = [
     {op: "put", id: "guide", doc: {tags: ["first"], active: true}},

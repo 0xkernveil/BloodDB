@@ -66,7 +66,12 @@ function record(value) {
 const view = ["branch", "snapshot", "commit"];
 const retrieval = [...view, "at", "rev", "prefix", "limit", "where", "explain"];
 const write = ["branch", "ifHead"];
-const switches = ["explain", "failOnRegression", "dryRun", "jsonFields", "values", "incoming", "memory"];
+const gateRules = {
+  assertions: ["--assert", 4096], uniqueRelations: ["--unique-relation", 256],
+  disjointRelations: ["--disjoint-relations", 513], atomicPrefixes: ["--atomic-prefix", 256]
+};
+const mergeFlags = ["jsonFields", "only", "exclude", "noDanglingEdges", ...Object.keys(gateRules)];
+const switches = ["noDanglingEdges", "explain", "failOnRegression", "dryRun", "jsonFields", "values", "incoming", "memory"];
 function flags(options, allowed) {
   const keys = Object.keys(record(options));
   if (keys.filter(k => view.includes(k) || k === "at" || (k === "rev" && allowed.includes("at"))).length > 1) {
@@ -78,7 +83,18 @@ function flags(options, allowed) {
     if (!allowed.includes(key)) throw new TypeError("Unknown option " + key);
     const flag = "--" + key.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
     const value = options[key];
-    if (key === "where") {
+    if (Object.hasOwn(gateRules, key)) {
+      const [option, width] = gateRules[key];
+      const rules = typeof value === "string" ? [value] : value;
+      if (!Array.isArray(rules) || !rules.length || rules.length > 16) throw new TypeError("Expected 1 to 16 rules");
+      for (const rule of rules) {
+        if (!string(rule) || Buffer.byteLength(rule) > width) throw new TypeError("Invalid rule length");
+        result.push(option + "=" + rule);
+      }
+    } else if (key === "overlapThreshold") {
+      if (!Number.isFinite(value) || value <= 0 || value > 1) throw new RangeError("Expected a threshold in (0, 1]");
+      result.push(flag, String(value));
+    } else if (key === "where") {
       const predicates = typeof value === "string" ? [value] : value;
       if (!Array.isArray(predicates) || !predicates.length || predicates.length > 16) {
         throw new TypeError("Expected 1 to 16 predicates");
@@ -206,7 +222,7 @@ function database(backend, invoke) {
       return json(["diff", from, to, ...flags(options, ["values", "prefix"])]);
     },
     review(source, options = {}) {
-      return json(["review", source, ...flags(options, ["into", "protect"])]);
+      return json(["review", source, ...flags(options, ["into", "protect", "overlapThreshold", ...mergeFlags])]);
     },
     searchDiff(from, to, query, options = {}) {
       return ranked("search-diff", query, ["--from", from, "--to", to, ...flags(options, ["limit", "prefix", "where"])]);
@@ -227,10 +243,10 @@ function database(backend, invoke) {
         ...flags(extra, ["prefix", "where", "k", "failOnRegression"])], data);
     },
     previewMerge(source, options = {}) {
-      return json(["merge", source, "--dry-run", ...flags(options, ["branch", "jsonFields", "base", "only", "exclude"])]);
+      return json(["merge", source, "--dry-run", ...flags(options, ["branch", "base", ...mergeFlags])]);
     },
     merge(source, options = {}) {
-      const args = flags(options, [...write, "jsonFields", "ifSource", "base", "only", "exclude"]);
+      const args = flags(options, [...write, "ifSource", "base", ...mergeFlags]);
       if (!Object.keys(options).includes("ifHead") || !Object.keys(options).includes("ifSource")) {
         throw new TypeError("Pass ifHead and ifSource from previewMerge");
       }

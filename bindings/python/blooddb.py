@@ -307,19 +307,52 @@ class Database:
             return [f"{flag}={value}" for value in values]
         return [arg for value in values for arg in (flag, value)]
 
-    def review(self, source, *, into=None, protect=None, capacity=2097152):
-        args = [] if into is None else ["--into", into]
+    @classmethod
+    def _merge_flags(cls, json_fields, only, exclude, assertions, unique_relations,
+                     disjoint_relations, no_dangling_edges, atomic_prefixes):
+        if only is not None and exclude is not None:
+            raise ValueError("Choose only or exclude")
+        args = cls._repeat("--only", only) + cls._repeat("--exclude", exclude)
+        for flag, enabled in (("--json-fields", json_fields), ("--no-dangling-edges", no_dangling_edges)):
+            if type(enabled) is not bool:
+                raise TypeError(f"{flag} expects a boolean")
+            if enabled:
+                args.append(flag)
+        for flag, values, width in (("--assert", assertions, 4096), ("--unique-relation", unique_relations, 256),
+                                    ("--disjoint-relations", disjoint_relations, 513),
+                                    ("--atomic-prefix", atomic_prefixes, 256)):
+            if values is None:
+                continue
+            if isinstance(values, str):
+                values = [values]
+            if not isinstance(values, (list, tuple)) or not 1 <= len(values) <= 16:
+                raise ValueError(f"{flag} requires 1 to 16 strings")
+            for item in values:
+                if not isinstance(item, str) or not item or "\0" in item or len(item.encode()) > width:
+                    raise ValueError(f"Invalid {flag} operand")
+                args.append(f"{flag}={item}")
+        return args
+
+    def review(self, source, *, into=None, protect=None, json_fields=False, only=None, exclude=None,
+               assertions=None, unique_relations=None, disjoint_relations=None, no_dangling_edges=False,
+               atomic_prefixes=None, overlap_threshold=None, capacity=2097152):
+        args = self._merge_flags(json_fields, only, exclude, assertions, unique_relations,
+                                 disjoint_relations, no_dangling_edges, atomic_prefixes)
+        if into is not None:
+            args.extend(["--into", into])
+        if overlap_threshold is not None:
+            if type(overlap_threshold) not in (int, float) or not 0 < overlap_threshold <= 1:
+                raise ValueError("overlap_threshold must be in (0, 1]")
+            args.extend(["--overlap-threshold", str(overlap_threshold)])
         return self.result("review", source, *args, *self._repeat("--protect", protect), capacity=capacity)
 
     def merge(self, source, *, branch=None, preview=False, json_fields=False, only=None, exclude=None,
-              if_head=None, if_source_head=None, base=None, capacity=2097152):
-        if only is not None and exclude is not None:
-            raise ValueError("Choose only or exclude")
-        args = self._repeat("--only", only) + self._repeat("--exclude", exclude)
+              assertions=None, unique_relations=None, disjoint_relations=None, no_dangling_edges=False,
+              atomic_prefixes=None, if_head=None, if_source_head=None, base=None, capacity=2097152):
+        args = self._merge_flags(json_fields, only, exclude, assertions, unique_relations,
+                                 disjoint_relations, no_dangling_edges, atomic_prefixes)
         if preview:
             args.append("--preview")
-        if json_fields:
-            args.append("--json-fields")
         for key, value in (("--branch", branch), ("--if-head", if_head),
                            ("--if-source-head", if_source_head), ("--base", base)):
             if value is not None:

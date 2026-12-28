@@ -357,6 +357,33 @@ class Workflows(StdioCase):
         self.call("get_many", keys=keys, branches=["main", "unknown"], limit=1, error="ERR_NOT_FOUND")
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_merge_gates_and_closed_arguments(self):
+        self.call("put", id="a", doc={"n": 1, "limit": 4})
+        self.call("branch_create", name="agent")
+        self.call("put", id="a", doc={"n": 1, "limit": 2}, branch="agent")
+        self.call("put", id="a", doc={"n": 3, "limit": 4})
+        self.call("edge_put", **{"from": "a", "relation": "tier", "to": "free", "branch": "agent"})
+        self.call("vector_put", id="a", vector=[1, 0], branch="agent")
+        self.call("vector_put", id="b", vector=[1, 0])
+        before = self.db.read_bytes()
+        opts = dict(source="agent", assertions=["n<@limit"], json_fields=True, unique_relations="tier",
+                    disjoint_relations=["yes,no"], no_dangling_edges=True, atomic_prefixes="--dry-run")
+        review = self.call("review", overlap_threshold=0.9, **opts)
+        self.assertFalse(review["ready"])
+        self.assertEqual(review["semantic_overlaps"][0]["ours_id"], "b")
+        self.assertTrue(self.call("review", exclude=["a"], **opts)["ready"])
+        plan = self.call("merge", dry_run=True, **opts)
+        self.assertEqual(plan["ontology_violations"][0]["missing"], "to")
+        failure = self.call("merge", if_head=plan["ours"], if_source=plan["theirs"], error="ERR_INVARIANT", **opts)
+        self.assertEqual(failure["invariant_violations"], review["invariant_violations"])
+        for bad in [dict(overlap_threshold=True), dict(overlap_threshold=0), dict(overlap_threshold=2),
+                    dict(assertions=["n?"] * 17), dict(assertions="a\0?"), dict(assertions="é" * 2049),
+                    dict(unique_relations=[False]), dict(disjoint_relations="a,a"), dict(no_dangling_edges="yes"),
+                    dict(atomic_prefixes=[]), dict(only=["a"], exclude=["b"])]:
+            self.call("review", source="agent", error="ERR_INVALID_ARG", **bad)
+        self.call("merge", source="agent", atomic_prefixes="--dry-run", error="ERR_INVALID_ARG")
+        self.assertEqual(before, self.db.read_bytes())
+
     def test_branch_review_guarded_merge_and_rollback(self):
         first = {"state": "open", "owner": "Jo"}
         self.call("put", id="task", doc=first, if_head=0)
