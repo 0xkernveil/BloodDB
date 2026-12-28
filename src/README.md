@@ -17,6 +17,7 @@ Run `make build` from the project root using Blood 0.0.25. The executable is `bu
 ## Views and adapters
 
 - [graph](graph.blood), [diff](diff.blood), [merge](merge.blood) and [merge_json](merge_json.blood) traverse commits, compare visible data and reconcile two histories.
+- [gates](gates.blood) checks staged documents and graph constraints before publication. [overlap](overlap.blood) ranks source vectors against the candidate view during review.
 - [get_many](get_many.blood) pins multiple branch heads for ordered point reads. [review](review.blood) classifies proposed edits. [blame](blame.blood) follows current field values through first parents.
 - [search](search.blood) tokenizes text. [predicate](predicate.blood) compiles and evaluates JSON metadata constraints. [corpus](corpus.blood) shares a physical scan, term frequencies and ranked channels. [explain](explain.blood) formats the scoring details.
 - [analysis](analysis.blood), [bisect](bisect.blood) and [eval](eval.blood) compare selected views. [context](context.blood) expands versioned graph edges from ranked seeds under the same lock.

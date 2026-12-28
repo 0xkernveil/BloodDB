@@ -2,6 +2,7 @@
 
 ## [0.8.0-dev] — Unreleased
 
+- Added opt-in [merge gates](docs/branches.md#merge-gates) for cross-field assertions, unique and disjoint relations, dangling edges and atomic prefixes. Review can flag similar vectors with shared graph neighbors. Try the Merge Gates demo in local Studio.
 - Pinned Blood `0.0.25`, verified all three Unix compiler archives and binaries, and increased bootstrap retries for transient download failures. The [platform matrix](docs/platforms.md) tracks native test results.
 - Restored the replay benchmark build by giving it a separate Blood namespace and retaining the CLI helpers used by the engine.
 - Added [metadata predicates](docs/query-engine.md#filtering-by-metadata) across search, context and regression tools. [Explanations](docs/query-engine.md#explaining-a-ranking) show BM25 terms, cosine scores and reciprocal-rank contributions.

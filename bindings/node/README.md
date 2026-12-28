@@ -47,3 +47,18 @@ console.log(db.get("guide").doc, db.search("guide").hits, db.edges("guide"), db.
 - `BloodDBError` carries `code`, `status` and `details`. Re-review after `ERR_HEAD_CHANGED`. Inspect the file after a timeout, output limit or I/O error. A write may have succeeded. Neither backend automatically retries. Use low-level `execute`, `json` and `rows` only with trusted argument arrays, as CLI commands may access additional files.
 
 See [API types](blooddb.d.ts), [backend parity tests](../../tests/node_sdk.test.mjs) and the [compile-time checks](../../tests/node_sdk.types.mts).
+
+## Merge gates
+
+The CLI and WASM drivers share [merge gates](../../docs/branches.md#merge-gates). Each repeatable option accepts a string or an array of 1–16 strings.
+
+```js
+const gates = {jsonFields: true, assertions: ["booking/:arrival<@departure"],
+  uniqueRelations: "tier", disjointRelations: "approved,rejected",
+  noDanglingEdges: true, atomicPrefixes: ["policy/"]};
+const report = db.review("agent-travel", {into: "main", ...gates, overlapThreshold: 0.95});
+const plan = db.previewMerge("agent-travel", {branch: "main", ...gates});
+console.log(report.semantic_overlaps, plan.invariant_violations, plan.ontology_violations);
+```
+
+After approval, pass the same options to `db.merge` with `ifHead: plan.ours` and `ifSource: plan.theirs`. A refused apply raises `BloodDBError` with code `ERR_INVARIANT` and the violation arrays in `details`. The overlap threshold belongs only to review.

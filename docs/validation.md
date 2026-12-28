@@ -1,5 +1,15 @@
 # BloodDB verification record
 
+## v0.8.0-dev · Merge gates · 2026-12-28
+
+Local checks at `2dbe928` ran on macOS 26.6.2 arm64 with Blood 0.0.25 (store vintage `#e480e909`), Python 3.14.5 and Node 22.22.3. Linux and Windows execution remain unverified for this change.
+
+- `make -j1 test-all` passed 54 native Blood tests, 216 Python tests including 42 MCP cases, 19 Studio tests and 26 Node SDK tests. Both C linkage modes, native sessions, the 500-lookup WASM exchange, three 1,000-step differential runs (13, 42, 129) and indexed history (25,583 revisions, 5,935 live keys) passed. Blood lint reported zero findings. `make test-node-types` passed with TypeScript 6.0.3.
+- The [merge gate tests](../tests/test_merge_gates.py) cover blocked publication with byte comparisons, corrected retries, selection, candidate edge deletions, date and numeric skew, atomic conflicts and overlap ordering. A separate local comparison matched 180 graph selections across 60 synthetic forks (seed 231). After rejected scoped merges with extra stdin, successful input-bearing writes on the same native handle reached the active branch and an independent CLI read returned the exact bytes.
+- `make -j1 sanitize` passed 216 Python tests with each diagnostic CLI (ASan and UBSan). The native libraries and WASM were built separately without sanitizer instrumentation. All 54 Blood tests passed separately under `--asan`, `--ubsan` and `--release`.
+- Offline Chrome passed [Studio checks](../tests/playground.mjs) at 1536×1024, 390×844 and 320×640, including the Merge Gates scenario and horizontal overflow checks. All three generated pages matched at 1,844,399 bytes each (SHA-256 `2a4bb94abf1ad05abe7927dbd0cba44e698104d26bfec8f9e8e319d0f0f4380a`).
+- With both versions built on Blood 0.0.25, v0.7.0 (`809feab`) and this build passed [bidirectional exchange](../tests/cross_version.py), [77 byte-identical CLI replies and writes on masks 39, 47, 55 and 63](../tests/compat_v070.py), and [469 byte-identical native replies plus 216 filtered scenarios](../tests/compat_retrieval.py). The Format 2 source matched local main.
+
 ## v0.8.0-dev · Blood 0.0.25 · 2026-12-28
 
 The upgrade in `89d239e` was tested on macOS 26.6.2 arm64 with Python 3.14.5 and Node 22.22.3. After `make bootstrap`, the verified compiler reported `blood 0.0.25 (store vintage #e480e909)`. The [release pins](../scripts/bootstrap.sh) include the installer, manifest, three Unix archives and the compiler extracted from each. Linux x86_64 and arm64 binaries were hashed only. Hosted CI for this pin is pending a PR, push to `main`, or manual dispatch.

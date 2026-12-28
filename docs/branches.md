@@ -92,6 +92,26 @@ Use repeated `--only ID` to admit matches or repeated `--exclude ID` to skip the
 
 Matching includes the exact stored key and, in memory databases, the vector for a selected ID and any edge incident to it. An edge matches either endpoint. Excluding one endpoint excludes the whole edge. This never selects the document at the opposite end implicitly. A filtered merge stages selected keys together, aborts on any unresolved selected conflict, and publishes one ordinary first-parent edit if anything changed. It leaves the merge base intact so later reviews can still see omitted changes. Further edits to copied keys may require explicit resolution. `--preview` aliases `--dry-run` and `--if-source-head` aliases `--if-source`.
 
+## Merge gates
+
+Two valid edits can yield an invalid booking. Given June 10–20, moving arrival to June 18 on main and departure to June 15 on the agent branch leaves zero overlapping fields. Try this in the local Studio **Merge Gates** scenario. The following commands inspect its downloaded database.
+
+```sh
+set -- --json-fields --assert 'booking/:arrival<@departure' --unique-relation tier
+blooddb review travel.bdb agent-travel --into main "$@" --overlap-threshold 0.95
+blooddb merge travel.bdb agent-travel --branch main "$@" --dry-run
+```
+
+The preview has an empty `conflicts` list, a failed booking assertion and two targets for the customer’s tier. Correct the data or adjust the selection, then repeat the preview. After approval, repeat the same flags with `--if-head OURS --if-source THEIRS` in place of `--dry-run`. Gates apply to **one command**. No rules are stored in the file. A client that needs mandatory constraints must supply them on every apply.
+
+- Both commands accept `--only`, `--exclude` and `--json-fields`. Review keeps its per-key conflict diagnostics. With `--json-fields`, an auto-mergeable row contributes the combined object and no longer blocks review. Unresolved keys retain the target value during checks of other changes. On apply the checks see all staged writes after explicit conflict resolution.
+- `--assert '[PREFIX:]PREDICATE'` checks each matching live document written by the merge. Prefixes use case-sensitive UTF-8 bytes. The first colon before any of `= ! ? < > ~` separates a nonempty prefix. Those characters and colons cannot appear in the prefix. A colon after the operator stays in the literal, as in `site="https://example.org"`. Unscoped rules check every staged live document. Tombstones and reserved memory rows are skipped. Matched text or bytes yield `not_json`. A missing field or false [predicate](query-engine.md#filtering-by-metadata) yields `predicate_failed`. Each entry in `invariant_violations` carries `id`, the original `rule` and `reason`.
+- `--atomic-prefix booking/` keeps divergent edits to matching stored keys in conflict even when `--json-fields` could combine them. Review reports `atomic_prefix`. An explicit whole-value resolution remains available. Equal versions still require no write.
+- [Graph checks](memory.md#checking-a-proposed-graph) populate `ontology_violations`. Review can also request `--overlap-threshold 0.95`. Similarities are warnings.
+- Each of `--assert`, `--atomic-prefix`, `--unique-relation` and `--disjoint-relations` accepts up to 16 occurrences. Each assertion is at most 4,096 UTF-8 bytes including scope. Prefixes and relation names follow the 256-byte ID limit. Use inline operands for values starting with two hyphens, e.g. `--atomic-prefix=--private/`.
+- With gates enabled, `ready` means no blocking finding. Unresolved conflicts, protected changes and constraint failures yield `BLOCKED` and `ready: false`. Warnings alone yield `REVIEW_REQUIRED` and `ready: true`. Review and dry run report violations without publishing. Apply checks again under the write lock. A violation returns `ERR_INVARIANT` (exit 5) with the arrays in `error` and leaves the file byte-identical.
+- Materialized review candidates share the transaction limits of 65,536 writes and 32 MiB of encoded rows. Each violation list is bounded to 32 MiB. Oversized checks fail closed with `ERR_LIMIT_EXCEEDED`. Requesting no new options preserves the previous result shape.
+
 ## Field provenance
 
 `blame DB ID [--branch NAME | --snapshot NAME | --commit N] [--rev R]` traces the top-level fields of a live JSON object along the selected branch’s first-parent history. The result names the `id`, selected tip `commit`, visible document `rev` and an array of `fields` in UTF-8 byte order. Each entry has `field`, `rev`, `commit` and `truncated`. A missing or deleted document returns `ERR_NOT_FOUND`. Text and byte documents return `ERR_INVALID_ARG`.

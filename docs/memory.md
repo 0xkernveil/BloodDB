@@ -61,6 +61,18 @@ The [SIMD kernel](../src/vector_math.blood) folds groups of four f32 components 
 - `edge DB list ID [--relation REL] [--incoming]` emits JSONL. The default lists outgoing edges via a prefix scan. The optional incoming view scans the edge namespace. Self-loops are valid.
 - `edge DB remove FROM REL TO` appends a tombstone. There are no foreign keys or cascading deletes. An edge can precede its endpoints. Editing or deleting a document does not implicitly change vectors or links.
 
+## Checking a proposed graph
+
+On a memory database, [merge gates](branches.md#merge-gates) overlay selected changes and tombstones on the target. An unchanged target edge still participates when a related document changes. The checks use decoded node IDs and relation names.
+
+- `--unique-relation tier` limits each touched source to one distinct outgoing target for that relation. The diagnostic lists all live targets in UTF-8 order.
+- `--disjoint-relations approved,rejected` rejects both relations on the same directed pair when either endpoint is touched. Use two distinct names separated by one comma, with no trimming. Document changes, vector changes and incident edge edits mark nodes as touched.
+- `--no-dangling-edges` checks new or updated edges and surviving edges incident to a deleted document. The `missing` value identifies `from`, `to` or `both`. Removing the edge in the same selection avoids the violation. Existing unrelated orphans are outside the check.
+
+`review --overlap-threshold T` accepts a finite number in (0, 1]. Each selected source vector that changed since the base is a query, even if its key conflicts. The exact cosine scan compares it with other live candidate vectors of equal dimension. Self IDs are omitted. Two new vectors can each appear as the incoming side. Scores at least T appear in `semantic_overlaps`, ordered by descending cosine then UTF-8 `theirs_id` and `ours_id`. Each pair includes up to eight distinct common neighbors in UTF-8 order across both edge directions. The best 64 pairs are retained and `overlaps_truncated` indicates more hits. These warnings flag similarity for human review and never block publication.
+
+Scan cost grows with incoming vectors times live vectors times dimension. Incoming queries are bounded to 65,536 vectors and 32 MiB of component bytes. Graph checks and neighbor lookup support up to 65,536 live candidate edges. Exceeding these bounds returns `ERR_LIMIT_EXCEEDED`. No embedding service is called.
+
 ## Graph context in one call
 
 `context` ranks seeds, reads their documents and follows directed edges under one read lock on a memory-enabled format 2 file. All three stages share one branch, snapshot, commit or first-parent revision ceiling. No model or embedding service is invoked.

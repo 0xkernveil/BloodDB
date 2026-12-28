@@ -52,6 +52,9 @@ blooddb eval notes.bdb --compare snapshot:base branch:draft --suite cases.jsonl 
 | `a.b=value`, `a.b!=value` | A present scalar equals or differs from the typed value. Different scalar types are unequal |
 | `a.b<value`, `<=`, `>`, `>=` | Two numbers in decimal order or two strings in UTF-8 byte order |
 | `tags~=value` | An array contains the typed scalar as a direct element |
+| `a.b<@c.d`, `spent<=@limit`, `start!=@end` | Compare two scalar fields on the same JSON document |
+
+The right side of `=`, `!=`, `<`, `<=`, `>` or `>=` can be a path prefixed with `@`. This works for `--where` and [merge assertions](branches.md#merge-gates). Both fields must exist and have the same scalar type, even for `!=`. Numbers use exact decimal comparison and decoded strings use UTF-8 byte order. Fixed-width ISO dates sort chronologically in that order. Booleans and null support equality and inequality only. Write `name="@owner"` for a literal string starting with `@`. Array membership accepts only a literal.
 
 Paths are case-sensitive object keys separated by dots. Each component starts with an ASCII letter, underscore or non-ASCII character. Following characters may also include ASCII digits and hyphens. Literal dots inside a key and array indexing are unsupported. Each predicate is limited to 4,096 UTF-8 bytes and 16 path components. Use a JSON scalar for a value. A bare identifier following the same character rules is string shorthand, except for `true`, `false` and `null`. Quote strings such as `"true"`, `"123"`, `"NaN"` and `"two words"` explicitly. Escapes in strings and keys are decoded. JSON numbers must pass document validation. Predicates compare the original decimal digits, so `1e0` equals `1.0` and `9007199254740993` differs from `9007199254740992`. The independent `find --eq` index keeps its existing spelling-based semantics.
 

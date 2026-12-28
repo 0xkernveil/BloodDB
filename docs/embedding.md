@@ -50,6 +50,22 @@ For [multi-branch reads](branches.md#reading-keys-across-branches), pass `["get-
 
 Check `row["found"]` before reading `rev`, `kind` or the value. Supply enough `capacity` up front (default 65,536 bytes). `get_many` raises `ResponseTooLarge` without retrying, so a call always observes one set of heads. Use `db.execute("get-many", "--branches", "main", "--keys", "meta")` for the original NDJSON number spellings.
 
+### Checking a merge
+
+`Database` and `Session` share the [merge gate options](branches.md#merge-gates). Use a string or a list of strings for each repeatable rule.
+
+```python
+rules = dict(json_fields=True, assertions=["booking/:arrival<@departure"],
+             unique_relations="tier", disjoint_relations="approved,rejected",
+             no_dangling_edges=True, atomic_prefixes=["policy/"])
+review = db.review("agent-travel", into="main", overlap_threshold=0.95, **rules)
+plan = db.merge("agent-travel", branch="main", preview=True, **rules)
+# After checking both reports and approving the changes, pass the same rules
+# with if_head=plan["ours"] and if_source_head=plan["theirs"] to db.merge.
+```
+
+C callers use the existing argv ABI, for example `["merge","travel.bdb","agent-travel","--json-fields","--assert","booking/:arrival<@departure","--dry-run"]`. WASM omits the database path. On a blocked apply, status 5 carries `ERR_INVARIANT` and violation details. The native session drops its cached view after a refusal and remains usable.
+
 ### Versioned retrieval
 
 The v0.8.0-dev commands use the same JSON argv and status contract for `blooddb_exec` and `blooddb_handle_exec`. For example, `["context","notes.bdb","--text","setup","--snapshot","base","--where","team=red","--explain","--hops","2"]` performs retrieval and expansion in one call. The handle still requires its bound database path. No new C symbols or disk feature bits are needed.
@@ -104,6 +120,8 @@ Open or drop a format 2 `.bdb` file of up to 64 MiB. The engine verifies a copy 
 - **Field history** in the Explorer console shows [top-level JSON field origins](branches.md#field-provenance) for the saved key at the selected branch, snapshot or timeline entry. It leaves unsaved editor contents intact.
 - **Knowledge Graph** follows the Explorer view. The SVG shows up to nine nodes at once, prioritizing neighbors. Focus any node to inspect its document and all incoming and outgoing links.
 
+Use **Demo scenario → Merge Gates (Write-Skew & Ontology)** to open Memory Review with a failed booking date check, contradictory customer tiers and similar pricing notes. Expand **Merge gates & overlap warnings** to change rules. Each textarea takes one entry per line. Run review again after edits. The selected preview recomputes findings, and Guarded merge reuses the same constraints.
+
 The demo switcher replaces the Studio image after confirmation. **Guided Walkthroughs** runs each demo in its own WASM volume. Switch between light and dark modes, inspect the commands, or copy a demo into the editor after confirming replacement of its current contents.
 
 - **AI Agent Gone Rogue** shows a fabricated receipt and refund. Drop the fork or remove the false data, review a JSON field merge and preserve an independent change on main.
@@ -111,7 +129,7 @@ The demo switcher replaces the Studio image after confirmation. **Guided Walkthr
 - **Branchable Vector + Graph Memory** changes a document, its vector and its links together. Compare exact cosine rankings and directed edges on two branches with different queries.
 - **Time-Travel Search Bisect & Memory Review** uses the RAG Regression & Memory Review scenario. Follow the `deployment` query from rank one to a missing guide at revision 10. Detect a stale embedding, then merge only `release-notes` and check both queries again.
 
-`make test-wasm` checks native file interchange, the embedded module and all four [scenario implementations](../tests/playground_guides.test.mjs) in Node. It exercises the bundled event handlers with simulated controls. Browser rendering is a separate check.
+`make test-wasm` checks native file interchange, the embedded module and all five [scenario implementations](../tests/playground_guides.test.mjs) in Node. It exercises the bundled event handlers with simulated controls. Browser rendering is a separate check.
 
 The console accepts a command without a database path. Quote JSON arguments using single quotes. The editor supports text, JSON and base64 for binary data. The lists page through 100 names at a time. Saving an unedited text value preserves a leading BOM and CRLF bytes. Edited text uses the textarea's normalized line endings. On Chrome with source-aware JSON parsing the console retains large integers and decimal spellings. Use `execute(["get", key, "--raw"])` to preserve original JSON bytes in JavaScript. `json` and `rows` decode numbers as standard JavaScript numbers. Use the CLI for large datasets and exact byte-oriented editing.
 

@@ -133,6 +133,16 @@ For get, history and edge list choose at most one of `branch`, `snapshot` or `co
 
 Preview with `{"source":"agent-1","branch":"main","dry_run":true,"json_fields":true}`. Review both heads and all changes. For example, **only if** the preview returned `ours=5` and `theirs=4`, apply with `{"source":"agent-1","branch":"main","json_fields":true,"if_head":5,"if_source":4}`. A stale guard fails with `ERR_HEAD_CHANGED`. Reread the diff and preview before deciding again. Field merges combine independent **top-level** edits. Review the [branch rules](../docs/branches.md) before merging data from another agent.
 
+### Merge gates
+
+For `blooddb_review` on a pinned database, try the following arguments.
+
+```json
+{"source":"agent-travel","into":"main","json_fields":true,"assertions":["booking/:arrival<@departure"],"unique_relations":"tier","disjoint_relations":"approved,rejected","no_dangling_edges":true,"atomic_prefixes":["policy/"],"overlap_threshold":0.95}
+```
+
+For `blooddb_merge` use `branch` for the target, omit the review-only `overlap_threshold` and set `dry_run: true`. Carry the same [constraints and selection](../docs/branches.md#merge-gates) into the approved apply with both guards. Constraint failures return `ERR_INVARIANT` with violation details. Each repeatable option takes one string or 1–16 strings. Assertions accept up to 4,096 UTF-8 bytes each. Relation names and atomic prefixes follow ID limits. The tools accept literal option-like names and reject NUL. The server never retries a refused command.
+
 ## Scope and limits
 
 - `--db /private/agent.bdb` pins one file. A per-call `db` may only repeat its basename. For multiple files, use `--root /private` instead and pass `"db":"agent.bdb"` on each call. Without either flag the directory is the launch working directory. Only visible regular `.bdb` filenames without directory components, leading dashes, symlinks or hard links are accepted. Use a directory trusted against concurrent link or path replacement. Branches provide no authorization boundary.
