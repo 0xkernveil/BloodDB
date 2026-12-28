@@ -1,0 +1,79 @@
+{
+  "cli": "blooddb 0.7.0",
+  "cli_sha256": "98e2fedfd026966677b09ab8b426dca886565d7489341a938507cadee73e973d",
+  "seed": 42,
+  "keys": 1024,
+  "groups": 256,
+  "batch": 64,
+  "puts_sha256": "66de430bfab8325d15d4a3bf998d8b6253ea8fd6162d2aa27c3ad551e8446997",
+  "cases": [
+    {
+      "branches": 1,
+      "indexed": false,
+      "bytes": [
+        115505,
+        615217,
+        1114929,
+        1617954,
+        2121762
+      ],
+      "growth_per_edit": 122.45220947265625,
+      "packed_bytes": 1343970,
+      "pages": [
+        175,
+        13
+      ]
+    },
+    {
+      "branches": 1,
+      "indexed": true,
+      "bytes": [
+        161014,
+        6968566,
+        14111990,
+        21459431,
+        28844519
+      ],
+      "growth_per_edit": 1750.7022094726562,
+      "packed_bytes": 1459111,
+      "pages": [
+        6699,
+        41
+      ]
+    },
+    {
+      "branches": 16,
+      "indexed": false,
+      "bytes": [
+        183725,
+        753429,
+        1327229,
+        2297558,
+        2875454
+      ],
+      "growth_per_edit": 164.29010009765625,
+      "packed_bytes": 2875454,
+      "pages": [
+        357,
+        357
+      ]
+    },
+    {
+      "branches": 16,
+      "indexed": true,
+      "bytes": [
+        229234,
+        6521050,
+        13251138,
+        20123803,
+        27152899
+      ],
+      "growth_per_edit": 1643.2901000976562,
+      "packed_bytes": 27152899,
+      "pages": [
+        6284,
+        6284
+      ]
+    }
+  ]
+}

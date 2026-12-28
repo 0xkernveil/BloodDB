@@ -1,5 +1,24 @@
 # BloodDB Benchmark Methodology
 
+## Branch history space
+
+Run `make benchmark-branch-space` with Python assertions enabled. The [driver](../benchmarks/run_branch_space.py) measures logical file length for the [roadmap's space question](roadmap-and-open-questions.md#3-findings-and-remaining-questions), not allocated blocks, latency or a disk budget.
+
+Each fresh format 2 file starts with 1,024 JSON keys in one atomic batch, an optional scalar index on `state`, and snapshot `base`. One writer sends the same 16,384 updates in 256 buffered atomic batches of 64, either all to `main` or round-robin across `main` and 15 forks. Seed 42 samples distinct keys within each batch. Documents hold the revision number and its remainder modulo seven. Total writes match, but each branch in the second schedule gets less history.
+
+`build/branch-space.json` records bytes after setup and every 4,096 updates. Growth per edit excludes setup. `pages` gives the counts from `verify` before and after [full-retention compaction](branches.md#compaction-and-retention). On both files the driver checks branch and snapshot revisions, then compares normalized SHA-256 hashes of scans and full first-parent exports against the generated edits.
+
+| Branches | Scalar index | Growth (bytes/edit) | Final bytes | Compacted bytes |
+| ---: | :--- | ---: | ---: | ---: |
+| 1 | off | 122.45 | 2,121,762 | 1,343,970 |
+| 1 | on | 1,750.70 | 28,844,519 | 1,459,111 |
+| 16 | off | 164.29 | 2,875,454 | 2,875,454 |
+| 16 | on | 1,643.29 | 27,152,899 | 27,152,899 |
+
+Indexing added 1,628.25 bytes per update on one branch and 1,479 on 16. Compaction can combine adjacent groups on the same branch. The indexed single-branch file went from 6,699 pages to 41. With branches alternating every batch, neither file shrank. These observations apply to this schedule and payload, not to all branched histories.
+
+Five consecutive runs gave [identical reports](../benchmarks/results/branch-space-linux.json) on BloodDB v0.7.0 (`809feab`), Blood 0.0.23 (`304e45c1`), Clang 23.1.7 and Python 3.14.10. Host: Arch Linux x86-64 7.3.10-arch1-1, Ryzen AI 9 HX 370, Btrfs. No cache eviction or timing measurements.
+
 ## Multi-branch CLI reads
 
 On macOS arm64, run `make benchmark-get-many` with Python assertions enabled. The [driver](../benchmarks/run_get_many.py) builds fresh format 2 fixtures with 1, 10 and 100 sibling branches. Seed 42 shuffles creation order. Each branch has a distinct JSON value for `meta`. Setup uses default durable writes and verification outside the timer.
