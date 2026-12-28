@@ -17,7 +17,10 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
   branch create NAME [--from BRANCH | --snapshot NAME] | branch list | branch drop NAME
   use BRANCH | status | log [--branch NAME | --snapshot NAME] [--limit N]
   diff [FROM] TO [--values] [--prefix KEY]    BRANCH, snapshot:NAME, commit:N or @
-  review SOURCE [--into TARGET] [--protect PREFIX]...
+  review SOURCE [--into TARGET] [--protect PREFIX]... [--overlap-threshold SCORE]
+  review and merge accept --only/--exclude, --json-fields, --atomic-prefix PREFIX,
+        --assert [PREFIX:]PREDICATE, --unique-relation REL, --disjoint-relations A,B,
+        --no-dangling-edges. Example: --assert booking/:arrival<@departure
   merge SOURCE [--branch TARGET] [--only ID | --exclude ID]... [--preview | --dry-run]
         [--json-fields] [--ours | --theirs] [--resolve ID ours|theirs] [--base N]
         [--if-head N] [--if-source-head N | --if-source N]

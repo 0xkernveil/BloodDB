@@ -49,19 +49,9 @@ priv fn protected_key(key: str, memory: bool, prefixes: Vec<str>) -> bool fails 
 
 priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
-    if a.len < 3 || !valid_name(a[2]) { fail err("ERR_INVALID_ARG") }
-    let source = a[2]
-    let target = ""
-    let prefixes: Vec<str> = []
-    let i: u64 = 3
-    while i < a.len {
-        if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
-        let arg = a[i + 1]
-        if a[i] == "--into" && target.is_empty() && valid_name(arg) { target = arg.clone() }
-        else if a[i] == "--protect" && !arg.is_empty() { prefixes.push(arg.clone()) }
-        else { fail err("ERR_INVALID_ARG") }
-        i += 2
-    }
+    let opts = merge_options(a, db.seed)?
+    let source = opts.source
+    let target = opts.target.clone()
     if target.is_empty() { target = db.current.active.clone() }
     if target == source { fail err("ERR_INVALID_ARG") }
     select_read_view(fd, mut db, "--branch", target, mut pc)?
@@ -71,6 +61,11 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let other = load_view(fd, point, db.slot.end, db.seed)?
     let at_base = same_link(common, db.view.point)
     let keys = candidate_keys(fd, db, common, point, "")?
+    // Only opt-in checks materialize candidate writes. The session bridge
+    // discards the selected view on errors, including gate refusals.
+    let tx = edit_tx(db)?
+    let gated = needs_candidate(opts.gates)
+    let blocked = false
     let changes = empty_changes()
     let protected: Vec<str> = []
     let stale: Vec<str> = []
@@ -79,28 +74,36 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let y = window()
     let z = window()
     for key in keys {
+        if !opts.filter.is_empty() && selected_key(opts, key, db.memory)? != (opts.filter == "--only") { continue }
         let old = read_cell(fd, base, key, mut pc, mut x)?
         let theirs = read_cell(fd, other, key, mut pc, mut z)?
         if equal_cell(old, x, theirs, z) { continue }
         let ours = if at_base { Cell {} } else { read_cell(fd, db.view, key, mut pc, mut y)? }
         if !at_base && equal_cell(ours, y, theirs, z) { continue }
         record_change(mut changes, key, db.memory, old.row.is_some(), theirs.row.is_none())
-        if protected_key(key, db.memory, prefixes)? { protected.push(key.clone()) }
+        if protected_key(key, db.memory, opts.protect)? { protected.push(key.clone()) }
         if !at_base && !equal_cell(ours, y, old, x) {
             let fields: Vec<str> = []
             let reason = ""
-            let merged = reconcile_json(old, x, ours, y, theirs, z, db.seed, mut fields) catch {
+            let merged: Option<std.bytes.Bytes> = if atomic_key(opts.gates, key) {
+                reason = ",\"reason\":\"atomic_prefix\""
+                .None
+            } else { reconcile_json(old, x, ours, y, theirs, z, db.seed, mut fields) catch {
                 Error { code, .. } if code == "ERR_LIMIT_EXCEEDED" => {
                     fields = []
                     reason = ",\"reason\":\"field_limit_exceeded\""
                     .None
                 }
                 _ => ?
-            }
+            } }
             let automatic = merged.is_some()
+            if !opts.fields || !automatic { blocked = true }
+            if gated && opts.fields && merged is .Some(result) {
+                let _ = stage(fd, db, mut tx, key, 1, result)?
+            }
             if !conflicts.is_empty() { conflicts.push(",") }
             conflicts.push("{\"id\":${std.json.encode(key)},\"base\":${cell_summary(old)},\"ours\":${cell_summary(ours)},\"theirs\":${cell_summary(theirs)},\"fields\":${std.json.encode(fields)},\"auto_mergeable\":$automatic$reason}")
-        }
+        } else if gated { copy_cell(fd, db, mut tx, key, theirs, z)? }
         if db.memory && theirs.row.is_some() && !std.text.starts_with(key, VECTOR_PREFIX) &&
             !std.text.starts_with(key, EDGE_PREFIX) && key.len() + VECTOR_PREFIX.len() <= MAX_ID {
             let vector = "$VECTOR_PREFIX$key"
@@ -116,8 +119,10 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
             }
         }
     }
-    let verdict = if !conflicts.is_empty() || !protected.is_empty() { "BLOCKED" }
-        else if !stale.is_empty() || !changes.documents.deleted.is_empty() ||
+    let checks = check_gates(fd, db, tx, opts.gates, mut pc)?
+    blocked = blocked || checks.blocked || !protected.is_empty()
+    let verdict = if blocked { "BLOCKED" }
+        else if checks.warnings || !stale.is_empty() || !changes.documents.deleted.is_empty() ||
             !changes.vectors.deleted.is_empty() || !changes.edges.deleted.is_empty() { "REVIEW_REQUIRED" }
         else { "CLEAN" }
     let heads = "\"base\":${base.state.gen},\"ours\":${db.view.state.gen},\"theirs\":${other.state.gen}"
@@ -126,6 +131,7 @@ priv fn review_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCa
     let edges = change_json(changes.edges, "removed")
     let report = "{\"source\":${std.json.encode(source)},\"target\":${std.json.encode(target)},$heads,"
     report.push("\"documents\":{$docs,\"conflicts\":[$conflicts]},\"vectors\":{$vectors,\"stale_embeddings\":${std.json.encode(stale)}},")
+    if gated || !opts.gates.atomic.is_empty() { report.push("\"ready\":${!blocked}${checks.extra},") }
     report.push("\"edges\":{$edges},\"protected_modifications\":${std.json.encode(protected)},\"verdict\":\"$verdict\"}")
     out(report)?
 }

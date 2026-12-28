@@ -170,7 +170,7 @@ priv fn execute2(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
             // Inline --only=ID and --exclude=ID consume just one argument.
             let n: u64 = if i < first { 1 } else if a[i] == "--resolve" { 3 }
                 else if a[i] == "--file" || a[i] == "--type" || a[i] == "--base" || a[i] == "--if-source" ||
-                    a[i] == "--if-source-head" || a[i] == "--only" || a[i] == "--exclude" { 2 } else { 1 }
+                    (a[0] == "merge" && gate_operand(a[i])) || a[i] == "--if-source-head" || a[i] == "--only" || a[i] == "--exclude" { 2 } else { 1 }
             for _ in 0..n {
                 if i < a.len { args.push(a[i].clone()); i += 1 }
             }
