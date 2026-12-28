@@ -219,12 +219,15 @@ function refresh(prefer, preview = true) {
   updateViews(branches, snaps, timeline);
 }
 
-const demoKeys = {agent: "order/1042", time: "launch/banner", memory: "guide", rag: "deployment-guide"};
+const demoKeys = {agent: "order/1042", time: "launch/banner", memory: "guide", rag: "deployment-guide", gates: "booking/101"};
 
 function loadVolume(volume, key) {
   db = volume;
   snapshot = historical = null;
   el("filter").value = el("protect").value = el("vector").value = "";
+  for (const id of Object.keys(gateInputs)) el(id).value = "";
+  el("overlap-threshold").value = "";
+  el("no-dangling-edges").checked = el("gate-panel").open = false;
   el("terms").value = "deployment";
   el("id-prefix").value = el("predicates").value = el("relation").value = "";
   el("explain").checked = false;
@@ -280,7 +283,7 @@ function mergePreview(args) {
     const flag = args[i];
     if (flag === "--preview" || flag === "--dry-run") return true;
     if (flag === "--resolve") i += 2;
-    else if (["--branch", "--if-head", "--if-source", "--if-source-head", "--base", "--only", "--exclude"].includes(flag)) i++;
+    else if (["--branch", "--if-head", "--if-source", "--if-source-head", "--base", "--only", "--exclude", ...Object.values(gateInputs)].includes(flag)) i++;
   }
   return false;
 }
@@ -485,8 +488,15 @@ on("scenario", "change", async () => {
   el("scenario").value = "";
   if (!kind || !await ask("Replace all in-memory data and edits with this demo?", "Load demo")) return;
   const volume = await createBloodDB(engine);
-  startScenario(kind, volume);
+  const demo = startScenario(kind, volume);
   loadVolume(volume, demoKeys[kind]);
+  if (kind === "gates") {
+    el("gate-panel").open = true;
+    el("assertions").value = demo.assertion;
+    el("unique-relations").value = demo.unique;
+    el("overlap-threshold").value = demo.threshold;
+    workspace("review");
+  }
 });
 on("filter", "input", filterKeys);
 on("new", "click", async () => {
@@ -514,7 +524,7 @@ on("latest", "click", () => {
   refresh(current);
 });
 for (const id of ["workbench", "guide", "search", "review", "graph"]) on(id + "-tab", "click", () => workspace(id));
-for (const id of ["source", "target", "protect"]) on(id, "input", clearReview);
+for (const id of ["source", "target", "protect", ...Object.keys(gateInputs), "overlap-threshold", "no-dangling-edges"]) on(id, "input", clearReview);
 for (const id of ["terms", "vector", "top", "from", "to", "track", "expected", "suite", "id-prefix", "predicates", "explain"]) {
   on(id, "input", clearAnalysis);
 }

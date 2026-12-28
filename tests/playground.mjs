@@ -184,6 +184,13 @@ try {
     await selectedKey.waitFor();
     assert.match(await content("#position"), /main · rev 8/);
     await checkLayout("workbench");
+    await page.locator("#scenario").selectOption("gates");
+    await dialog.getByRole("button", {name: "Load demo", exact: true}).click();
+    await page.locator("#gate-results").getByText("booking/:arrival<@departure", {exact: true}).waitFor();
+    assert.match(await content("#gate-results"), /enterprise · free/);
+    assert.match(await content("#gate-results"), /fact\/pricing-agent/);
+    assert.ok(await merge.isDisabled());
+    await checkLayout("review");
     console.log(`PASS Studio ${width}×${height}, five tabs, RAG search diff and guarded preview`);
   }
   assert.deepEqual(error, []);

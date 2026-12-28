@@ -556,3 +556,40 @@ test("linked edges cannot silently bypass a Memory Review exclusion", async t =>
   assert.equal(ui.changes.children.length, 2);
   assert.match(renderText(ui.changes), /@edge\/guide\/links\/faq/);
 });
+
+test("Merge Gates demonstrates independent writes, blocked preview and similar notes", async t => {
+  const volume = await createBloodDB(engine);
+  const demo = startScenario("gates", volume);
+  const {preview, review} = demo.view();
+  assert.equal(preview.conflicts.length, 0);
+  assert.equal(review.invariant_violations[0].id, "booking/101");
+  assert.deepEqual(review.ontology_violations[0].targets, ["enterprise", "free"]);
+  assert.deepEqual(review.semantic_overlaps[0].shared_neighbors, ["customer/acme"]);
+  assert.ok(demo.verify().ok);
+
+  const {controls: ui} = await mount(t);
+  ui.scenario.value = "gates";
+  const loading = ui.scenario.listeners.change();
+  ui.dialog.close("ok");
+  await loading;
+  assert.equal(ui.review.hidden, false);
+  assert.equal(ui.merge.disabled, true);
+  const results = ui["gate-results"];
+  assert.match(renderText(results), /booking\/:arrival<@departure/);
+  assert.match(renderText(results), /enterprise · free/);
+  assert.match(renderText(results), /fact\/pricing-agent/);
+  assert.match(renderText(results), /fact\/pricing-main/);
+  const literal = 'booking/:arrival="<img> "';
+  ui.assertions.value = literal + "\nbooking/:owner ?";
+  await ui.assertions.listeners.input();
+  assert.equal(ui.proposal.hidden, true);
+  await ui.compare.click();
+  assert.ok(renderText(results).includes(literal));
+  assert.ok(renderText(results).includes("owner ?"));
+  ui.assertions.value = ui["unique-relations"].value = "";
+  await ui.compare.click();
+  assert.match(renderText(results), /warning only/);
+  assert.equal(ui.merge.disabled, false);
+  await ui.merge.click();
+  assert.match(ui.summary.textContent, /Merged 5 changes/);
+});

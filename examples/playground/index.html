@@ -23,6 +23,7 @@
     <span class="runtime" id="status">Starting WebAssembly</span>
     <select id="scenario" aria-label="Load demo scenario">
       <option value="">Demo scenario…</option>
+      <option value="gates">Merge Gates (Write-Skew &amp; Ontology)</option>
       <option value="rag">RAG Regression &amp; Memory Review</option>
       <option value="agent">AI Agent Gone Rogue</option>
       <option value="time">Time Travel &amp; Key Restore</option>
@@ -180,7 +181,20 @@
       <label>Protected prefixes<input id="protect" placeholder="system/, policy/"></label>
       <button id="compare" class="primary">Run review</button>
     </div>
+    <details id="gate-panel">
+      <summary>Merge gates &amp; overlap warnings</summary>
+      <p>Enter one rule per line. Assertions check the combined JSON. Graph constraints block publication. Similar notes are flagged for review.</p>
+      <div class="controls">
+        <label>Invariants<textarea id="assertions" rows="2" placeholder="booking/:arrival&lt;@departure"></textarea></label>
+        <label>Unique relations<textarea id="unique-relations" rows="2" placeholder="tier"></textarea></label>
+        <label>Disjoint pairs<textarea id="disjoint-relations" rows="2" placeholder="approved,rejected"></textarea></label>
+        <label>Atomic prefixes<textarea id="atomic-prefixes" rows="2" placeholder="policy/"></textarea></label>
+        <label>Overlap threshold<input id="overlap-threshold" inputmode="decimal" placeholder="0.85"></label>
+        <label class="explain-toggle"><input id="no-dangling-edges" type="checkbox">No dangling edges</label>
+      </div>
+    </details>
     <div id="summary" class="strip" role="status"></div>
+    <div id="gate-results" aria-live="polite"></div>
     <section id="proposal" hidden>
       <div class="controls">
         <label>Selection mode<select id="selection"><option value="only">Only checked IDs</option><option value="exclude">Exclude unchecked IDs</option></select></label>

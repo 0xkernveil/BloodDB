@@ -127,3 +127,17 @@ try {
 } finally {
   rmSync(dir, {recursive: true, force: true});
 }
+
+const guarded = await createBloodDB(module);
+guarded.json(["init", "--memory"]);
+guarded.json(["branch", "create", "proposed"]);
+guarded.json(["put", "booking/101", '{"start":18,"end":15}', "--branch", "proposed"]);
+guarded.json(["edge", "add", "x", "tier", "free", "--branch", "proposed"]);
+guarded.json(["edge", "add", "x", "tier", "enterprise"]);
+const image = guarded.image();
+const gates = ["proposed", "--assert", "booking/:start<@end", "--unique-relation", "tier"];
+assert.equal(guarded.json(["review", ...gates]).ready, false);
+assert.equal(guarded.json(["merge", ...gates, "--dry-run"]).ontology_violations.length, 1);
+assert.throws(() => guarded.json(["merge", ...gates]), {code: "ERR_INVARIANT", status: 5});
+assert.throws(() => guarded.json(["merge", "proposed", "--assert", "x?\0"]), {code: "ERR_INVALID_ARG"});
+assert.deepEqual(guarded.image(), image);
