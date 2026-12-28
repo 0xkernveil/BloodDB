@@ -123,7 +123,7 @@ The [retrieval commands](../docs/query-engine.md#retrieval-regression) accept `b
 
 Use `blooddb_review` with `{"source":"agent","into":"main","protect":["policy/"]}`. Treat the verdict as advisory. Review flagged conflicts, stale embeddings and protected modifications before approval. Preview and apply with identical filters. [Selection](../docs/branches.md#review-and-selective-merge) includes matching vectors and incident links. The caller must enforce protection.
 
-Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.23 before starting this server.
+Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.25 before starting this server.
 
 `blooddb_search`, `blooddb_vector_search`, `blooddb_context`, `blooddb_search_diff`, `blooddb_bisect` and `blooddb_eval` accept `where` as one [predicate](../docs/query-engine.md#filtering-by-metadata) or a list of up to 16. The first three also accept `explain: true` and one of `branch`, `snapshot`, `commit`, `rev` or `at`. The 2 MiB response limit applies to explanations, node contents and edge properties together.
 

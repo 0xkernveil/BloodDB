@@ -1,5 +1,15 @@
 # BloodDB verification record
 
+## v0.8.0-dev · Blood 0.0.25 · 2026-12-28
+
+The upgrade in `89d239e` was tested on macOS 26.6.2 arm64 with Python 3.14.5 and Node 22.22.3. After `make bootstrap`, the verified compiler reported `blood 0.0.25 (store vintage #e480e909)`. The [release pins](../scripts/bootstrap.sh) include the installer, manifest, three Unix archives and the compiler extracted from each. Linux x86_64 and arm64 binaries were hashed only. Hosted CI for this pin is pending a push.
+
+- `make check` passed with zero lint findings. `make -j1 test-all` passed 52 native Blood tests, 204 Python tests, 18 Studio guide tests, 24 Node SDK tests, static and dynamic C clients, Python sessions and WASM interchange with 500 lookups. The three 1,000-step differential runs passed with seeds 13, 42 and 129. Indexed history passed at 25,583 revisions and 5,935 live keys.
+- `make -j1 sanitize` passed all 204 Python tests with each diagnostic CLI (ASan and UBSan). Separately, `blood test --engine native` passed all 52 tests under each of `--asan`, `--ubsan` and `--release`. The C libraries and WASM module were built separately without sanitizer instrumentation.
+- `make test-node-types` passed with TypeScript 6.0.3. After `make wasm`, the three Studio HTML files were byte-identical at 1,717,289 bytes each (SHA-256 `fc20e88c3160f75759396852ac03f53f70a32b1ab2d8535b1d250ce73e66f51b`). Studio tests ran in Node. Browser rendering was outside this run.
+- A fresh build of v0.7.0 (`809feab`, Blood 0.0.23) exchanged format 2 files with v0.8.0-dev in both directions. [Cross-version tests](../tests/cross_version.py) passed dump, load, compaction and both readers. [CLI compatibility](../tests/compat_v070.py) matched 77 replies byte for byte and verified writes under masks 39, 47, 55 and 63. No new required features were added. [Native session comparisons](../tests/compat_retrieval.py) matched 469 replies byte for byte and verified 216 filtered scenarios with seed 800213.
+- The [vector probe](../research/vector-probe/main.blood) passed 10,009 checks. The [replay meter](../benchmarks/measure.blood) built with the production modules and returned revisions `[1, 0]` for one present and one absent key. The earlier [A/B timings](../benchmarks/results/v080-dev.md) were collected with Blood 0.0.23.
+
 ## v0.8.0-dev · 2026-12-28
 
 Local execution of `d50df7f` used Blood `0.0.23 (#d1b78d0b, store vintage #ce5d0f30)`, macOS 26.6.2 arm64 on Apple M4, Python 3.14.5 and Node 22.22.3. The comparison build was v0.7.0 `809feab` on the same host.

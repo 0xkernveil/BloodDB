@@ -2,6 +2,8 @@
 
 ## [0.8.0-dev] — Unreleased
 
+- Pinned Blood `0.0.25`, verified all three Unix compiler archives and binaries, and increased bootstrap retries for transient download failures. The [platform matrix](docs/platforms.md) tracks native test results.
+- Restored the replay benchmark build by giving it a separate Blood namespace and retaining the CLI helpers used by the engine.
 - Added [metadata predicates](docs/query-engine.md#filtering-by-metadata) across search, context and regression tools. [Explanations](docs/query-engine.md#explaining-a-ranking) show BM25 terms, cosine scores and reciprocal-rank contributions.
 - Added [`context`](docs/memory.md#graph-context-in-one-call) for bounded graph expansion under one read lock and [`blame`](docs/branches.md#field-provenance) for the first-parent origins of current JSON fields. Both work through the CLI, native ABI, Python, Node.js, WASM, Studio and MCP.
 - Reused query norms and scored validated vectors in one pass. Batch evaluation shares the corpus scan across queries. Full-view comparisons can reuse verified rows and unchanged embedding rankings.

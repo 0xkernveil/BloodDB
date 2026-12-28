@@ -7,7 +7,7 @@ description: Use BloodDB (.bdb) through MCP tools, the CLI, Python or the Node.j
 
 Use one local file for related history. Give parallel agents separate writable branches and serialize file access. Branches provide no access control and cannot undo changes to external files or services.
 
-**v0.8.0-dev experimental** · Build with pinned Blood 0.0.23. See [platform evidence](../../docs/platforms.md). For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
+**v0.8.0-dev experimental** · Build with pinned Blood 0.0.25. See [platform evidence](../../docs/platforms.md). For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
 
 ## Before touching data
 

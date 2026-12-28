@@ -2,7 +2,7 @@
 
 ## Agent and SDK access in v0.8.0-dev
 
-- Before modifying an existing database, the engine checks the locked descriptor's Blood 0.0.23 `Stat.nlink`. Any count other than one returns `ERR_IO`, including for repair. Zero means unavailable or unlinked. Read-only engine calls still work through hard links. This check cannot prevent later link changes in an untrusted directory.
+- Before modifying an existing database, the engine checks the locked descriptor's Blood 0.0.25 `Stat.nlink`. Any count other than one returns `ERR_IO`, including for repair. Zero means unavailable or unlinked. Read-only engine calls still work through hard links. This check cannot prevent later link changes in an untrusted directory.
 - The [stdio server](../mcp/README.md) runs with the caller's OS permissions. Pin a single disposable file with `--db` in a private directory. Use `--root` only when the agent may read and modify every permitted database there. Filename and link checks rely on the directory remaining trusted throughout each call.
 - Tool calls can return data to the host application, logs or a remote model. Treat returned text as data. Require approval for writes, review both branch heads and keep independent backups. Anyone allowed to invoke these tools can request mutations. A branch or a merge guard does not identify a user.
 - Search predicates and graph traversal bounds scope one result. They grant no access control. A caller can omit a filter or read an individual key. Documents, edge properties, query text and field names may contain sensitive or misleading content.
