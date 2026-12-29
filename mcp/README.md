@@ -73,7 +73,9 @@ args = ["/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bd
 
 On Linux, run `make test-mcp-codex` from the repository root after bootstrap. This optional check requires Bubblewrap with unprivileged user namespaces and a system installation of Codex CLI (`/usr/bin` or `/usr/local/bin`). It uses the experimental app-server API tested with Codex 0.180.0. It is separate from `make test-all`.
 
-The [test](../tests/codex_mcp.py) runs `codex app-server --stdio` without network access, with a temporary home and a fresh database. It calls the native backend through MCP and stops at the [first agent task](#first-agent-task) merge preview. It checks that the preview leaves the file byte-identical. No personal configuration, model turn or API key is needed.
+The [tests](../tests/codex_mcp.py) run `codex app-server --stdio` without network access. Each uses a temporary home and a fresh database, calls the native backend through MCP and stops at merge preview. No personal configuration, model turn or API key is needed.
+
+The [first agent task](#first-agent-task) previews a change of owner. The [merge gate](#merge-gates) case combines two valid edits that put arrival after departure. Review reports `BLOCKED` and the preview lists the failed assertion despite an empty `conflicts` list. The tests check that review and preview leave the database byte-identical.
 
 ### Cursor · `.cursor/mcp.json`
 
@@ -141,7 +143,7 @@ For `blooddb_review` on a pinned database, try the following arguments.
 {"source":"agent-travel","into":"main","json_fields":true,"assertions":["booking/:arrival<@departure"],"unique_relations":"tier","disjoint_relations":"approved,rejected","no_dangling_edges":true,"atomic_prefixes":["policy/"],"overlap_threshold":0.95}
 ```
 
-For `blooddb_merge` use `branch` for the target, omit the review-only `overlap_threshold` and set `dry_run: true`. Carry the same [constraints and selection](../docs/branches.md#merge-gates) into the approved apply with both guards. Constraint failures return `ERR_INVARIANT` with violation details. Each repeatable option takes one string or 1–16 strings. Assertions accept up to 4,096 UTF-8 bytes each. Relation names and atomic prefixes follow ID limits. The tools accept literal option-like names and reject NUL. The server never retries a refused command.
+For `blooddb_merge` use `branch` for the target, omit the review-only `overlap_threshold` and set `dry_run: true`. Check `invariant_violations` and `ontology_violations` even when `conflicts` is empty. Resolve any violations and preview again before approval. Carry the same [constraints and selection](../docs/branches.md#merge-gates) into the approved apply with both guards. On apply, constraint failures return `ERR_INVARIANT` with violation details. Each repeatable option takes one string or 1–16 strings. Assertions accept up to 4,096 UTF-8 bytes each. Relation names and atomic prefixes follow ID limits. The tools accept literal option-like names and reject NUL. The server never retries a refused command.
 
 ## Scope and limits
 

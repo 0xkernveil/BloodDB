@@ -1,4 +1,4 @@
-"""Optional Linux check of the first agent task through Codex, without a model turn."""
+"""Optional Linux checks of merge previews through Codex, without a model turn."""
 from __future__ import annotations
 
 import json
@@ -33,6 +33,12 @@ def timeout(signum: int, frame: FrameType | None) -> None:
 
 class CodexMCP(unittest.TestCase):
     def test_preview(self) -> None:
+        self.run_codex(gated=False)
+
+    def test_blocked_preview(self) -> None:
+        self.run_codex(gated=True)
+
+    def run_codex(self, *, gated: bool) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             (root / "data").mkdir(mode=0o700)
@@ -55,7 +61,7 @@ class CodexMCP(unittest.TestCase):
                 previous = signal.signal(signal.SIGALRM, timeout)
                 signal.alarm(60)
                 try:
-                    self.exercise(proc, root / "data/task.bdb")
+                    self.exercise(proc, root / "data/task.bdb", gated=gated)
                     proc.communicate(timeout=10)
                     self.assertEqual(proc.returncode, 0)
                 finally:
@@ -64,7 +70,7 @@ class CodexMCP(unittest.TestCase):
                     if proc.poll() is None:
                         proc.kill()
 
-    def exercise(self, proc: subprocess.Popen[str], db: Path) -> None:
+    def exercise(self, proc: subprocess.Popen[str], db: Path, *, gated: bool) -> None:
         serial = 0
 
         def send(**message: object) -> None:
@@ -115,7 +121,7 @@ class CodexMCP(unittest.TestCase):
                 previewed = True
             else:
                 self.assertIn(tool, ("init", "status", "put", "snapshot_create", "branch_create",
-                                     "branch_list", "get", "diff"))
+                                     "branch_list", "get", "diff", "review"))
             name = "blooddb_" + tool
             self.assertIn(name, servers[0]["tools"])
             result = rpc("mcpServer/tool/call", threadId=thread["id"], server="blooddb",
@@ -126,10 +132,35 @@ class CodexMCP(unittest.TestCase):
                 self.assertEqual(value, result["structuredContent"])
             return value
 
-        original = {"status": "open", "owner": "Sam"}
-        updated = {**original, "owner": "Alex"}
         call("init", memory=True)
         self.assertIs(call("status")["memory"], True)
+        if gated:
+            # Each stay is valid on its own, but the combined dates are reversed.
+            key = "booking/101"
+            rule = "booking/:arrival<@departure"
+            call("put", id=key, doc={"arrival": 10, "departure": 20}, branch="main", if_head=0)
+            base = call("snapshot_create", name="base")["commit"]
+            call("branch_create", name="agent-1", snapshot="base")
+            call("put", id=key, doc={"arrival": 18, "departure": 20}, branch="main", if_head=base)
+            call("put", id=key, doc={"arrival": 10, "departure": 15}, branch="agent-1", if_head=base)
+
+            before = db.read_bytes()
+            review = call("review", source="agent-1", into="main", json_fields=True, assertions=[rule])
+            self.assertIs(review["ready"], False)
+            self.assertEqual(review["verdict"], "BLOCKED")
+            expected = [{"id": key, "rule": rule, "reason": "predicate_failed"}]
+            self.assertEqual(review["invariant_violations"], expected)
+            self.assertEqual(db.read_bytes(), before, "Review modified the database")
+            preview = call("merge", source="agent-1", branch="main", dry_run=True,
+                           json_fields=True, assertions=[rule])
+            self.assertIs(preview["dry_run"], True)
+            self.assertEqual(preview["conflicts"], [])
+            self.assertEqual(preview["invariant_violations"], expected)
+            self.assertEqual(db.read_bytes(), before, "Preview modified the database")
+            return
+
+        original = {"status": "open", "owner": "Sam"}
+        updated = {**original, "owner": "Alex"}
         call("put", branch="main", id="task", doc=original, if_head=0)
         base = call("snapshot_create", name="base")["commit"]
         call("branch_create", name="agent-1", snapshot="base")
