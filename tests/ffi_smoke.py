@@ -69,7 +69,14 @@ def smoke(path):
     else:
         raise AssertionError("expected short output")
     assert len(db.result("history", "once")["revisions"]) == 1
-    assert db.result("verify")["latest_rev"] == 5
+    for invalid in (False, True, -1, 1.5):
+        try:
+            db.execute("put", "never", "{}", capacity=invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted invalid capacity {invalid!r}")
+    assert Database(path).result("verify")["latest_rev"] == 5
     db = Database(path.with_suffix(".memory.bdb"), buffered=True)
     db.result("init", "--memory")
     assert len(db.batch([
