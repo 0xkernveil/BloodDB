@@ -39,6 +39,8 @@ Regular database files use advisory shared or exclusive locks. The default `--lo
 
 Success is exit 0. Standalone errors are JSON on stderr. A streaming consumer must check final status even if output has already arrived. Native ABI callers use the [packed result](embedding.md).
 
+Python `Database.execute` and `Session.execute` raise `ValueError` for negative or non-`int` capacities, including booleans, before executing a command. A valid but undersized buffer raises `ResponseTooLarge` **after** execution. See [native calls](embedding.md#native-calls).
+
 | Exit | Meaning |
 | ---: | --- |
 | 1 | `ERR_REGRESSION` when `eval --fail-on-regression` detects an aggregate decrease beyond the [scoring tolerance](query-engine.md#retrieval-regression). The diagnostic includes `error.report`. |
