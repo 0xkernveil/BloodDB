@@ -1,6 +1,6 @@
 """Read and update the same Format 2 files with two real BloodDB CLI builds.
 
-Run after make build, with --previous pointing at a trusted 809feab build.
+Run after make build, with --previous pointing at a trusted v0.7.0 or v0.8.0 build.
 No network access or checkout changes. All databases are synthetic and local.
 """
 import argparse
@@ -145,8 +145,8 @@ def main():
     if not __debug__:
         parser.error("Use normal Python with assertions")
     previous, current = args.previous.resolve(), args.current.resolve()
-    if subprocess.check_output([previous, "--version"]).strip() != b"blooddb 0.7.0":
-        parser.error("--previous must be a v0.7.0 CLI")
+    if subprocess.check_output([previous, "--version"]).strip() not in (b"blooddb 0.7.0", b"blooddb 0.8.0"):
+        parser.error("--previous must be a v0.7.0 or v0.8.0 CLI")
     if previous.samefile(current):
         parser.error("Supply two different binaries")
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:

@@ -1,3 +1,4 @@
+BLOOD_VERSION := 0.0.28
 BLOOD ?= $(if $(wildcard build/toolchain/bin/blood),$(CURDIR)/build/toolchain/bin/blood,blood)
 PYTHON ?= python3
 NODE ?= node
@@ -10,6 +11,7 @@ build:
 
 bootstrap:
 	sh scripts/bootstrap.sh
+	$(CURDIR)/build/toolchain/bin/blood --version | grep -F "$(BLOOD_VERSION)"
 
 check:
 	$(BLOOD) check

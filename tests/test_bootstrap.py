@@ -34,15 +34,15 @@ class Bootstrap(unittest.TestCase):
     def test_release_plan(self):
         archives = {}
         binaries = {
-            "macos-arm64": "50913458f1b8177e8a094bb49efec55f5c7d13c6fedd06feef828207a2eba1c6",
-            "linux-x86_64": "1b4f8035447afe307ce1c48239579948ddab8b0014e09f44661e7eafd63192de",
-            "linux-arm64": "aaa7315603a5396171a94babf95bfb3b499df3a542764e7154ce1366ef841580",
+            "macos-arm64": "b08e3888f5d24aa9f7974c3585361fc6866b51a3793bbb1fc89dbab342969eef",
+            "linux-x86_64": "988ce52183d0709b86602a9cc49d8a83282b25a636c196c384806868568cba10",
+            "linux-arm64": "352096ddb14ad462c8464e39ce1c2222098fda6a1f8b16ab679fafea10199853",
         }
         installer = (
             "https://raw.githubusercontent.com/anomalyco/blood/"
-            "427981f4d5a53da52eaa1f70b75170bd23c2de46/tools/install/install.sh"
+            "c3b7430d145ebedb7248e0b92a86780d14c8c211/tools/install/install.sh"
         )
-        installer_sha = "274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3"
+        installer_sha = "29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251"
         for target in ("macos-arm64", "linux-x86_64", "linux-arm64"):
             proc = self.invoke("--print", target)
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -50,8 +50,8 @@ class Bootstrap(unittest.TestCase):
             self.assertEqual(len(manifest), 4)
             for digest, _ in manifest:
                 self.assertRegex(digest, "^[0-9a-f]{64}$")
-            archive = f"blood-0.0.25-{target}.tar.gz"
-            base = "https://github.com/anomalyco/blood/releases/download/v0.0.25/"
+            archive = f"blood-0.0.28-{target}.tar.gz"
+            base = "https://github.com/anomalyco/blood/releases/download/v0.0.28/"
             self.assertEqual(manifest[0][0], installer_sha)
             self.assertEqual(manifest[0][1], installer)
             self.assertEqual(manifest[1][1], base + "SHA256SUMS.txt")
@@ -63,13 +63,13 @@ class Bootstrap(unittest.TestCase):
         self.assertEqual(len(set(binaries.values())), 3)
         # Reconstruct the released manifest, including Windows and non-compiler
         # assets, so changing one platform pin without the manifest fails.
-        entries = [f"{archives['blood-0.0.25-' + t + '.tar.gz']}  blood-0.0.25-{t}.tar.gz"
+        entries = [f"{archives['blood-0.0.28-' + t + '.tar.gz']}  blood-0.0.28-{t}.tar.gz"
                    for t in ("linux-x86_64", "linux-arm64", "macos-arm64")]
         entries.extend([
-            "5a1b0c39c73243f5371d05e60f9f9880255f1d8e3b5069a86c4c77f4bf81b914  blood-0.0.25-windows-x86_64.zip",
-            "e27a21eb6a7d4a70166361d9e279723ab1d937bdebb50fae3d56ec487ebba78c  UPGRADE.md",
-            "473cb3baf2f74785f944a80adedfd0ad52503e3d3a95dcf73db1f6bf545d41ae  api-diff.txt",
-            "883caa2f849d8f7f03694a097e93ef65e1ef83fe80e18307e02a44de76405721  api-sigs.tar.gz",
+            "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b  blood-0.0.28-windows-x86_64.zip",
+            "34c3cd5235948ec4c146a093ac40543cc0b104efbae07a57be6a61ce447ed544  UPGRADE.md",
+            "83c93220651f27afe7ab42e2012e9b829a580230c8c4d9bac142797534abb964  api-diff.txt",
+            "b6a2a760bc9904b9bd4be4f73f3260d7b47dcf38fd9e62f34aabcd608e3e6a7f  api-sigs.tar.gz",
         ])
         self.assertEqual(hashlib.sha256(("\n".join(entries) + "\n").encode()).hexdigest(), manifest[1][0])
         self.assertFalse((self.root / "build").exists())
@@ -79,7 +79,7 @@ class Bootstrap(unittest.TestCase):
         self.stub("uname", 'echo "Other unsupported"')
         self.assertEqual(self.invoke().returncode, 1)
         self.assertFalse((self.root / "build").exists())
-        build = self.root / "build/v0.0.25"
+        build = self.root / "build/v0.0.28"
         build.mkdir(parents=True)
         installer = build / "install-blood.sh"
         installer.write_text("touch should-not-run\n")
