@@ -25,44 +25,60 @@ priv fn traversal_option(mut o: Traversal, flag: str, arg: str) fails { Error } 
     if o.hops > 8 || o.max_nodes > MAX_HITS || o.max_edges > 4096 { fail err("ERR_LIMIT_EXCEEDED") }
 }
 
-// Outgoing adjacency is a key range. For reverse traversal group the key
-// offsets by target once per selected tip, preserving encoded key order in each
-// bucket. Neither document bodies nor edge properties enter this directory.
-priv struct Incoming {
-    point: Link = Link {}
-    decoded: std.SecureMap<str, str>
-    keys: Vec<Entry> = []
-    buckets: Vec<Vec<u64>> = []
+// Keep the checked tree and pending heads separate. A new edit under
+// the same root only rebuilds the bounded delta. Each bucket retains
+// encoded key order, including tombstones for historical traversal.
+priv struct Adjacency {
     targets: std.SecureMap<str, u64>
+    buckets: Vec<Vec<Entry>> = []
+}
+
+priv struct Incoming {
+    point: Link
+    root: Link
+    base: Adjacency
+    delta: Adjacency
+    count: u64 = 0
+}
+
+priv fn adjacency(seed: std.crypto.SipKey, keys: [Entry]) -> Adjacency fails { Error } {
+    let index = Adjacency { targets: std.SecureMap.with_key(seed) }
+    index.buckets.push([]) // Slot zero represents a missing target.
+    for item in keys {
+        let edge = parse_edge(item.key) catch { Error { .. } => fail err("ERR_CORRUPT") }
+        let pos = index.targets.get_cloned_str(edge.target) ?? index.buckets.len()
+        if pos == index.buckets.len() {
+            index.targets.insert(move edge.target, pos)
+            index.buckets.push([])
+        }
+        index.buckets[pos].push(item.clone())
+    }
+    index
 }
 
 priv fn reverse_edges(fd: std.os.Fd, db: Database, o: Traversal, mut pc: PageCache)
     -> Incoming needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let index = Incoming { targets: std.SecureMap.with_key(db.seed), decoded: std.SecureMap.with_key(db.seed) }
-    if o.direction == "out" { return index }
-    // Keep decoded destinations across commits. Reproject buckets from
-    // the selected ordered heads only when the immutable tip changes.
-    if pc.incoming.take() is .Some(prior) {
-        if same_link(prior.point, db.view.point) { return prior }
-        if prior.decoded.len() < MAX_REUSED_ROWS { std.mem.swap(mut index.decoded, mut prior.decoded) }
+    let point = db.view.point
+    let root = db.view.state.root
+    if o.direction == "out" {
+        return Incoming { point, root, base: adjacency(db.seed, [])?, delta: adjacency(db.seed, [])? }
     }
-    index.point = db.view.point
-    index.keys = entries_cached(fd, db.view, EDGE_PREFIX, mut pc)?
-    for i in 0..index.keys.len() {
-        let key = index.keys[i].key
-        let target = if index.decoded.get_cloned_str(key) is .Some(saved) { saved } else {
-            let edge = parse_edge(key) catch { Error { .. } => fail err("ERR_CORRUPT") }
-            if db.keep_view && index.decoded.len() < MAX_REUSED_ROWS { index.decoded.insert(key.clone(), edge.target.clone()) }
-            edge.target.clone()
+    if root.at != 0 && root.at >= point.at { fail err("ERR_CORRUPT") }
+    if pc.incoming.take() is .Some(prior) && same_link(prior.root, root) {
+        if !same_link(prior.point, point) {
+            prior.point = point
+            prior.delta = adjacency(db.seed, sorted_delta(db.view.delta, EDGE_PREFIX))?
         }
-        let pos = index.targets.get_cloned_str(target) ?? index.buckets.len()
-        if pos == index.buckets.len() {
-            index.targets.insert(move target, pos)
-            index.buckets.push([])
-        }
-        index.buckets[pos].push(i)
+        return prior
     }
-    index
+    let keys = scan_tree_cached(fd, root, point.at, EDGE_PREFIX, mut pc)?
+    Incoming { point, root, count: keys.len(), base: adjacency(db.seed, keys)?,
+        delta: adjacency(db.seed, sorted_delta(db.view.delta, EDGE_PREFIX))? }
+}
+
+priv fn incoming_bucket(index: Adjacency, id: str) -> [Entry] from { index } {
+    let pos = index.targets.get_cloned_str(id) ?? 0
+    index.buckets[pos].view_of()
 }
 
 priv struct Expansion {
@@ -154,7 +170,7 @@ priv fn expand_edges(fd: std.os.Fd, db: Database, o: Traversal, mut g: Expansion
     if g.queue.is_empty() { return }
     let reverse = reverse_edges(fd, db, o, mut pc)?
     walk_edges(fd, db, o, reverse, mut g, mut pc)?
-    if db.keep_view && o.direction != "out" && reverse.keys.len() <= MAX_REUSED_ROWS {
+    if db.keep_view && o.direction != "out" && reverse.count <= MAX_REUSED_ROWS {
         pc.incoming = .Some(move reverse)
     }
 }
@@ -176,9 +192,20 @@ priv fn walk_edges(fd: std.os.Fd, db: Database, o: Traversal, reverse: Incoming,
                     if g.truncated && g.emitted.len() >= o.max_edges { return }
                 }
             }
-            if reverse.targets.get_cloned_str(id) is .Some(pos) {
-                for i in reverse.buckets[pos] {
-                    follow_edge(fd, db, o, reverse.keys[i], true, hop + 1, mut g, mut w, mut pc)?
+            if o.direction != "out" {
+                let base = incoming_bucket(reverse.base, id)
+                let delta = incoming_bucket(reverse.delta, id)
+                let i: u64 = 0
+                let k: u64 = 0
+                while i < base.len || k < delta.len {
+                    if k == delta.len || (i < base.len && std.bytes.cmp(base[i].key, delta[k].key) is .Less) {
+                        follow_edge(fd, db, o, base[i], true, hop + 1, mut g, mut w, mut pc)?
+                        i += 1
+                    } else {
+                        if i < base.len && base[i].key == delta[k].key { i += 1 }
+                        follow_edge(fd, db, o, delta[k], true, hop + 1, mut g, mut w, mut pc)?
+                        k += 1
+                    }
                     if g.truncated && g.emitted.len() >= o.max_edges { return }
                 }
             }
