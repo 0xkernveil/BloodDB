@@ -1,6 +1,6 @@
 # BloodDB queries
 
-## v0.8.0 on format 2
+## v0.9.0 on format 2
 
 - `get DB ID` resolves the current key through a bounded overlay and the primary tree. `--rev N` and `history DB ID` additionally follow decreasing offsets in the selected history.
 - [`get-many`](branches.md#reading-keys-across-branches) resolves an ordered set of keys at multiple branch heads under the same lock. Explicit names use catalog point lookups. A prefix uses a bounded catalog scan merged with the active and latest branch-specific heads. The engine loads one view at a time and shares page and record buffers across lookups.
@@ -25,6 +25,12 @@ Select at most one of `--branch B`, `--snapshot S`, `--commit N` or `--at R`. Th
 5. Sort descending by score, breaking every tie by ascending UTF-8 ID. Compare RRF sums as exact fractions, including single-channel hits. For example, ranks (12, 28) and (6, 39) both yield 5/198, so the smaller ID wins even at the cutoff. Only the returned RRF score uses floating point. Apply `--limit` last (1–1,024, default 10). Each entry in `hits` contains `id`, `score` (BM25 alone or fused RRF), `text_score`, `vector_score`, `text_rank` and `vector_rank`. A missing channel has null score and rank.
 
 [Search](../src/search.blood) scans matching rows on demand, retaining key offsets, matching term counts and candidate ranks in memory. For Top K, the [fusion step](../src/corpus.blood) can omit single-channel hits below K from the final sort. A hit with **both** ranks above `60 + 2K` contributes strictly less than `1/(60+K)` and cannot outrank the K leaders of either channel. Equality stays eligible for the ID tie-break. Both channels still rank their entire input, so a small K does not cap scan memory. No tokenizer data, new required features or indexes are written. Use the existing vector-only command when a bounded top-K heap is preferable.
+
+## Native session indexes
+
+A reusable native handle builds [postings](../src/postings.blood) lazily for live JSON and text heads. An offset lookup also checks the row tag, ID, revision and extent. New versions add postings. Each query projects the selected heads and prefix onto those postings to recompute document count, total length, document frequencies and byte-order ties. Old postings cannot make a deleted row visible. The session still enumerates heads and scores requested vectors exactly. Closing the handle or invalidating its file cache drops the indexes.
+
+The cache allows 8,192 selected entries, 8,192 retained document versions, 131,072 word/document pairs, 65,536 distinct tokens and 4 MiB of token bytes. On overflow the scan supplies the answer. One-shot commands, filtered searches, earlier revision ceilings and hybrid explanations also use the scan. Native context queries separately cache [reverse adjacency](memory.md#graph-context-in-one-call). Neither cache changes the file format.
 
 ## Explaining a ranking
 

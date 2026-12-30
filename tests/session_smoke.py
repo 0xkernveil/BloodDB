@@ -73,6 +73,10 @@ def smoke(path):
         mem.put("after", {"ok": True})
         oracle.put("p", {"note": "external"})
         assert mem.search(text="external") == oracle.search(text="external")
+        # A partial index must never supply results after the dictionary fills.
+        mem.put("large", {"body": " ".join(f"t{i}" for i in range(66000))})
+        for query in ("external", "t65536", "external t65999"):
+            assert mem.search(text=query) == oracle.search(text=query)
 
     gone = path.with_name("gone.bdb")
     session = Session(gone, buffered=True)

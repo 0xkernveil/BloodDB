@@ -1,5 +1,40 @@
 # BloodDB verification record
 
+## v0.9.0 local candidate · 2026-12-30
+
+Apple M4, macOS 26.6.2 arm64, Blood 0.0.28 (store vintage `#b6a0044a`), Python 3.14.5, PyArrow 27.0.0, Node 22.22.3 and TypeScript 6.0.3. All three archives and their extracted compiler binaries were checked. Only the macOS compiler ran. The installer and manifest were pinned separately. Both dependencies resolved at Blood commit `c3b7430d145ebedb7248e0b92a86780d14c8c211`.
+
+- `make -j1 test-all` using Python with PyArrow passed 55 Blood tests, 231 Python tests (including 46 MCP), 24 Studio tests and 30 Node SDK tests. Zero lint findings. Dynamic and static C clients, session refresh, WASM interchange with 500 lookups, indexed history with 25,583 revisions and three 1,000-step differential runs (13, 42, 129) passed. The separate MCP run and strict `make test-node-types` passed.
+- [CLI compatibility](../tests/compat_v070.py) against a separate `3e335c6` build on Blood 0.0.25 matched 77 byte-identical replies and exchanged writes both ways on masks 39, 47, 55 and 63. No changes to the Format 2 codec. [Cross-library comparison](../tests/compat_retrieval.py) matched 469 replies (SHA-256 `c4d43bf37415b24fcac96f3a1b8d286984f5a3ca48d290cc031634829569fcaf`) and 216 filtered scenarios.
+- `python3 tests/retrieval_fuzz.py` compared indexed sessions with one-shot scans across 125 edit rounds. All 500 replies matched byte for byte (SHA-256 `6c21d85244cdf8ce89a676d48b8dda60524049662c956d4ecdb901075f77ecfc`). Another local check compared 500 randomized searches with the independent Python ranking model.
+- [Parquet tests](../tests/test_parquet.py) checked both magic strings and footer boundaries. PyArrow independently decoded the Thrift schema, metadata and data pages, including 1,102 snapshot rows split 512/512/78, alternate views, a historical prefix, empty output and oversized single-row groups.
+- All three Studio pages were byte-identical at 1,861,902 bytes each (SHA-256 `1becaeda0ce2e88d6012d80cc04e07bef6d75a783d9e12e35fc6c075688db539`). The bundled WASM digest was `01885447a72c5122fad93e37b6d400470c030ded1d9a1ad8ace2caad845b0d7f`. Studio used Node control stand-ins. No browser, Linux, Windows, sanitizer or power-loss checks ran for this candidate.
+
+### Retrieval on Apple M4
+
+Both builds used Blood 0.0.28, the same Python adapter and synthetic inputs. The scan baseline came from `3e335c6`. The [raw measurements](../benchmarks/results/v090.json) record binary hashes, all samples and full answer digests. One warm-up preceded 31 timed calls per metric. Values are median milliseconds. The ratio divides scan time by indexed time. All seven output hashes matched.
+
+| Workload | Scan | Indexed | Ratio | SHA-256 prefix |
+| --- | ---: | ---: | ---: | --- |
+| `lexical_first` | 3.739 | 5.062 | 0.74x | `b13d0d14baf2` |
+| `lexical` | 1.704 | 0.223 | 7.64x | `b13d0d14baf2` |
+| `lexical_unicode` | 1.515 | 0.230 | 6.59x | `198f53bf20f9` |
+| `hybrid` | 3.566 | 1.450 | 2.46x | `ca0beef4839b` |
+| `eval_32` | 3.789 | 1.443 | 2.63x | `6f541b73f149` |
+| `context_one_hop` | 0.344 | 0.173 | 1.99x | `ced0521f8781` |
+| `context_incoming` | 0.314 | 0.212 | 1.48x | `adc4fdd03dc3` |
+
+The first lexical call includes creating and closing a new session on each round. It was 35% slower with index construction. Other cases reuse the session. Retrieval uses 2,048 documents and 2,048 vectors of dimension 128. The context cases include ranking on 1,024 documents with 24 edges at a pinned snapshot. They measure the complete call, so the incoming result includes lexical reuse. No cold filesystem or throughput claim follows from these timings.
+
+To reproduce, build the baseline CLI and native library into `build/before` and the candidate into `build`. Use the candidate benchmark script for both.
+
+```sh
+python3 benchmarks/run_retrieval.py --rounds 31 --artifacts build/before --only lexical_first lexical lexical_unicode hybrid eval_32 --out build/scan.json
+python3 benchmarks/run_retrieval.py --rounds 31 --only lexical_first lexical lexical_unicode hybrid eval_32 --compare build/scan.json --out build/index.json
+python3 benchmarks/run_retrieval.py --rounds 31 --artifacts build/before --context native --incoming --out build/graph-scan.json
+python3 benchmarks/run_retrieval.py --rounds 31 --context native --incoming --compare build/graph-scan.json --out build/graph-index.json
+```
+
 ## v0.8.0-dev · Selective review and Studio gate fixes · 2026-12-28
 
 Local checks of `6546780` on macOS 26.6.2 arm64 used Blood 0.0.25 (store vintage `#e480e909`), Python 3.14.5 and Node 22.22.3.

@@ -1,6 +1,10 @@
 # BloodDB source map
 
-Run `make build` from the project root using Blood 0.0.25. The executable is `build/blooddb`. Product code is Blood. The [bindings](../bindings/blood/) adapt the same command implementation to native C callers and WebAssembly. Python and JavaScript provide host adapters and tests.
+Run `make build` from the project root using Blood 0.0.28. The executable is `build/blooddb`. Product code is Blood. The [bindings](../bindings/blood/) adapt the same command implementation to native C callers and WebAssembly. Python and JavaScript provide host adapters and tests.
+
+## Retrieval and export
+
+[Postings](postings.blood) and [reverse adjacency](context.blood) are session-local. [Retrieval gates](retrieval_gate.blood) score transaction overlays. [Parquet export](parquet_export.blood) streams leaf pages and pending heads to the first-party writer.
 
 ## Storage
 

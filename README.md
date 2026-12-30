@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1d34?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-v0.8.0%20experimental-18181b?style=flat-square" alt="v0.8.0 experimental" />
-  <img src="https://img.shields.io/badge/written%20in-Blood%200.0.25-dc1d34?style=flat-square" alt="Written in Blood 0.0.25" />
+  <img src="https://img.shields.io/badge/version-v0.9.0%20experimental-18181b?style=flat-square" alt="v0.9.0 experimental" />
+  <img src="https://img.shields.io/badge/written%20in-Blood%200.0.28-dc1d34?style=flat-square" alt="Written in Blood 0.0.28" />
   <img src="https://img.shields.io/badge/runtime-CLI%20%7C%20C%20%7C%20Python%20%7C%20WASM%20%7C%20Node%20%7C%20MCP-18181b?style=flat-square" alt="CLI C Python WASM Node MCP" />
 </p>
 
@@ -20,9 +20,11 @@
 Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1 GiB database, fork an isolated **writable branch** for an AI agent, inspect a field-level **diff**, run a guarded **3-way merge**, and query **exact SIMD vector embeddings and knowledge-graph edges** across any branch or point in history — all inside one `.bdb` file with zero servers, zero daemons, and zero hidden engines.
 
 > [!NOTE]
-> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.25`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. See the [platform matrix](docs/platforms.md) for tested builds.
+> **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.28`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. See the [platform matrix](docs/platforms.md) for tested builds.
 
-## Try BloodDB v0.8.0
+## Try BloodDB v0.9.0
+
+New in this version, native sessions reuse [lexical postings and reverse edges](docs/query-engine.md#native-session-indexes). Run [retrieval checks on a proposed merge](docs/branches.md#retrieval-gates) or stream [a snapshot to Parquet](docs/parquet.md). Existing Format 2 files need no migration.
 
 This release reads and writes the same [format 2 files](docs/format-v2.md) as v0.7.0.
 
@@ -59,6 +61,8 @@ Use [`review`](docs/branches.md#review-and-selective-merge) to flag protected ch
 ---
 
 ## Verified Performance (Apple M4)
+
+On the [v0.9.0 Apple M4 workload](docs/validation.md#retrieval-on-apple-m4), warm lexical search fell from 1.704 to 0.223 ms and hybrid search from 3.566 to 1.450 ms. Building the index increased the first lexical call in a fresh session from 3.739 to 5.062 ms.
 
 The [v0.8.0-dev measurements](benchmarks/results/v080-dev.md) compare `d50df7f` with v0.7.0 on one 16 GiB Apple M4. With 2,048 documents and 2,048 embeddings, median time for a two-view `eval` with 32 distinct hybrid queries fell from 181.40 to 6.84 ms. When the second view also replaced 64 embeddings, median time fell from 185.12 to 10.91 ms. The 10,000 × 768 CLI vector search went from 13.30 to 11.34 ms. All five ranking digests matched.
 
@@ -122,7 +126,7 @@ Install Python 3, Make and curl. On macOS arm64, install the Xcode Command Line 
 git clone https://github.com/0xkernveil/BloodDB.git
 cd BloodDB
 
-make bootstrap    # downloads pinned Blood 0.0.25 compiler into build/toolchain (SHA-256 verified)
+make bootstrap    # downloads pinned Blood 0.0.28 compiler into build/toolchain (SHA-256 verified)
 make build        # compiles standalone native ./build/blooddb
 make demo-memory  # runs end-to-end versioned agent memory walkthrough
 ```
@@ -220,7 +224,7 @@ JSONL
 We publish limits upfront so you never hit surprises:
 
 - **File links:** Opening an existing file for mutation fails with `ERR_IO` if the locked descriptor reports zero or multiple hard links. Keep the directory trusted against concurrent link changes.
-- **Platforms:** Blood `0.0.25` is pre-alpha. The full suite passed locally on macOS arm64. Hosted Linux x86-64 and arm64 CI for this pin is pending a PR, push to `main`, or manual dispatch. See the [platform matrix](docs/platforms.md). Windows is unverified.
+- **Platforms:** Blood `0.0.28` is pre-alpha. The full suite passed locally on macOS arm64. Hosted Linux x86-64 and arm64 CI for this pin is pending a PR, push to `main`, or manual dispatch. See the [platform matrix](docs/platforms.md). Windows is unverified.
 - **Single writer per file:** Cooperative shared read locks + exclusive write lock (fails immediately on contention by default; `--lock-timeout-ms` may wait up to 60000 ms; use branches + `--if-head` for multi-agent workflows).
 - **Plaintext local storage:** Files, histories, dumps, and backups are unencrypted. Do not store secrets; deletion appends a tombstone and preserves prior revisions until `compact --keep-last`.
 - **Exhaustive vector search:** Exact cosine scan over selected branch/prefix (`14.08 ms` p95 on `10k × 768d`), no ANN index yet; your app supplies embeddings.

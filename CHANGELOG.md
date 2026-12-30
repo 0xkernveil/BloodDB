@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0] - 2026-12-30
+
+- Pinned Blood 0.0.28 and locked its Parquet and Snappy packages. Format 2 and the C ABI signatures are unchanged.
+- Native sessions reuse [lexical postings and reverse adjacency](docs/query-engine.md#native-session-indexes) across searches, context expansion and view changes.
+- Added [retrieval gates](docs/branches.md#retrieval-gates) to review, merge preview and apply across the CLI, C ABI, Python, Node, MCP and Studio.
+- Added [streaming Parquet export](docs/parquet.md) with typed values, revision ceilings and branch, snapshot or commit selection. See the [local validation record](docs/validation.md).
+
 ## [0.8.0] - 2026-12-28
 
 - Added opt-in [merge gates](docs/branches.md#merge-gates) for cross-field post-merge assertions (`--assert`, e.g. `booking/:arrival<@departure`), graph ontology constraints (`--unique-relation`, `--disjoint-relations`, `--no-dangling-edges`), entity-level `--atomic-prefix` guards, and deterministic `semantic_overlaps` warnings (`--overlap-threshold`) with shared graph neighbors. Includes a **Merge Gates (Write-Skew & Ontology)** demo in BloodDB Studio.

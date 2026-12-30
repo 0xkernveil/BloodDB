@@ -125,7 +125,7 @@ The [retrieval commands](../docs/query-engine.md#retrieval-regression) accept `b
 
 Use `blooddb_review` with `{"source":"agent","into":"main","protect":["policy/"]}`. Treat the verdict as advisory. Review flagged conflicts, stale embeddings and protected modifications before approval. Preview and apply with identical filters. [Selection](../docs/branches.md#review-and-selective-merge) includes matching vectors and incident links. The caller must enforce protection.
 
-Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.25 before starting this server.
+Use `blooddb_search` with `{"text":"ERR_CORRUPT","vector":[1,0,0],"snapshot":"base","limit":5}` on a memory-enabled database. Omit the vector for BM25 alone on any format 2 file. The tool returns the selected commit and [ranked hits](../docs/query-engine.md#text-and-hybrid-search) with nullable per-channel ranks and scores. Rebuild the CLI and native library with Blood 0.0.28 before starting this server.
 
 `blooddb_search`, `blooddb_vector_search`, `blooddb_context`, `blooddb_search_diff`, `blooddb_bisect` and `blooddb_eval` accept `where` as one [predicate](../docs/query-engine.md#filtering-by-metadata) or a list of up to 16. The first three also accept `explain: true` and one of `branch`, `snapshot`, `commit`, `rev` or `at`. The 2 MiB response limit applies to explanations, node contents and edge properties together.
 
@@ -152,3 +152,13 @@ For `blooddb_merge` use `branch` for the target, omit the review-only `overlap_t
 - [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) uses one UTF-8 JSON-RPC object per line, without Content-Length headers. The server supports [per-request metadata and discovery](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) for 2026-07-28 and the `initialize` handshake for 2025-11-25, 2025-06-18 and 2024-11-05. A request for 2025-03-26 negotiates 2025-11-25 instead. The [March revision](https://modelcontextprotocol.io/specification/2025-03-26/basic#batching) requires JSON-RPC batches, which [June removed](https://modelcontextprotocol.io/specification/2025-06-18/changelog). Request arrays are rejected without executing any calls. Use `blooddb_batch_atomic` for several edits in one transaction. Close stdin to exit. Calls are serialized. A running native operation cannot be interrupted by a notification.
 - Results contain JSON text and, where supported, `structuredContent`. Invalid arguments and database failures return `isError: true` with `error.code`. Protocol errors use JSON-RPC errors. Requests allow 4 MiB per line, engine output 2 MiB before packaging and 100 tool calls per second. Native capture may use more memory before that check. CLI timeout is 60 seconds. Use smaller views or the CLI for bulk workloads. The server preserves JSON number spellings on the wire. Clients may round numbers. Tokens over 128 characters, non-finite numbers and nonzero values that round to binary64 zero fail with `-32700` before dispatch. The engine checks document integers against signed 64-bit limits.
 - **Never automatically retry a write** after a timeout, lost response, backend fault or `ERR_RESPONSE_TOO_LARGE`. A commit may already exist. Check status, branch heads and the affected keys first.
+
+### Retrieval gates
+
+Pass an inline `eval_suite` array to `blooddb_review` and `blooddb_merge`. Both backends use the [staged comparison](../docs/branches.md#retrieval-gates). The server accepts no suite path.
+
+```json
+{"source":"draft","dry_run":true,"eval_suite":[{"id":"q","text":"setup","relevant":["guide"],"k":3}]}
+```
+
+Inspect `verdict`, `retrieval.aggregate` and `retrieval.query_drops`. To apply an approved proposal, repeat the suite and selection, remove `dry_run` and provide `if_head` and `if_source` from the preview. A regression returns `ERR_INVARIANT`.

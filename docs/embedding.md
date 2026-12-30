@@ -70,7 +70,7 @@ C callers use the existing argv ABI, for example `["merge","travel.bdb","agent-t
 
 ### Versioned retrieval
 
-The v0.8.0 commands use the same JSON argv and status contract for `blooddb_exec` and `blooddb_handle_exec`. For example, `["context","notes.bdb","--text","setup","--snapshot","base","--where","team=red","--explain","--hops","2"]` performs retrieval and expansion in one call. The handle still requires its bound database path. No new C symbols or disk feature bits are needed.
+The v0.9.0 commands use the same JSON argv and status contract for `blooddb_exec` and `blooddb_handle_exec`. For example, `["context","notes.bdb","--text","setup","--snapshot","base","--where","team=red","--explain","--hops","2"]` performs retrieval and expansion in one call. The handle still requires its bound database path. No new C symbols or disk feature bits are needed.
 
 ```python
 with Session("notes.bdb") as db:
@@ -90,7 +90,7 @@ Each native session caches up to 64 verified 4 KiB CoW pages, keyed by file tag,
 
 ## WebAssembly
 
-`make wasm` uses Blood 0.0.25 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. Set `LLVM_PREFIX` and `BLOOD_WASM_LD` for other installations. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).
+`make wasm` uses Blood 0.0.28 with a wasm-capable clang and wasm-ld. The script detects Homebrew LLVM 22 and LLD 22 on Apple Silicon. Set `LLVM_PREFIX` and `BLOOD_WASM_LD` for other installations. `make test-wasm` also needs Node with WebAssembly and Web Crypto (tested with Node 22).
 
 ```js
 import {readFile} from "node:fs/promises";
@@ -153,3 +153,15 @@ The following Chrome results apply only to the **v0.4.1 editor** tested on 2026-
 | Editor | Key, revision, line numbers and red and blue syntax colors match the sample. The editor retains its own scroll area. |
 | Toolbar and console | The revision action and console command stay visible. The sample result also shows `priority` because the engine returns the complete document. |
 | Footer | Green in-memory indicator and WebAssembly label remain visible at 1536×1024, 1366×768 and 390×844. |
+
+## Retrieval gates
+
+Both C entry points accept `["review","notes.bdb","draft","--eval-suite","-"]` or `["merge","notes.bdb","draft","--eval-suite","-","--preview"]` and UTF-8 JSONL input. The Python `Database` and `Session` wrappers encode query lists through the same ABI.
+
+```python
+suite = [{"id": "q", "text": "setup", "relevant": ["guide"], "k": 3}]
+review = db.review("draft", eval_suite=suite)
+plan = db.merge("draft", preview=True, eval_suite=suite)
+```
+
+Inspect [the staged comparison](branches.md#retrieval-gates). On approval, repeat the suite on apply with `if_head=plan["ours"]` and `if_source_head=plan["theirs"]`. WASM callers use inline JSONL input.

@@ -125,3 +125,17 @@ Commit IDs are local to the current file. Normal compaction can regroup edits. F
 `compact DB --output NEW_DB` verifies the source, combines adjacent edit groups on the same branch, rebuilds derived pages, then verifies and publishes a new file under an unused name. The original is unchanged. The new UUID and commit IDs are local to the result. Named snapshots, branches, merges, original revisions and the visible content of each named history survive. Saved commit IDs and prior transaction boundaries need not survive. Size can increase. Use `dump` and `load` when precise commit numbers matter.
 
 `--keep-last N` requests a rolling window of positive global revision numbers. If this would trim any history, all other branches and all snapshots must have been dropped explicitly, otherwise `ERR_PINNED` aborts. The new database has one `main` branch based on the active view, with the original high-water mark, index field, changes after the floor and one anchor per key at or before it. This includes tombstones. An anchor can be older than the floor. Reads and restores by revision below the floor return `ERR_HISTORY_PRUNED`. `status` exposes `retained_from`. The retained output is not a secure erase of earlier data. Old files, archives and backups remain separate.
+
+## Retrieval gates
+
+Use the [evaluation JSONL format](query-engine.md#retrieval-regression) with one to 256 unique query IDs, at most 1 MiB total. The default K is 10 and each query can set its own K. Hybrid queries require memory. Use `--eval-suite -` for standard input.
+
+```sh
+printf '%s\n' '{"id":"q1","text":"setup","relevant":["guide"],"k":3}' > checks.jsonl
+blooddb review notes.bdb draft --json-fields --eval-suite checks.jsonl
+blooddb merge notes.bdb draft --json-fields --eval-suite checks.jsonl --dry-run
+```
+
+The baseline is the selected target head. The comparison overlays the staged writes, including deletes, vector changes, selected keys and resolved fields. Unresolved keys keep their target values for scoring and remain conflicts. The `retrieval` object gives `count`, `aggregate` (from, to and deltas), `regressed` and `query_drops` with IDs, cutoffs and metrics. Any decline in mean Recall, MRR or NDCG greater than 1e-12 blocks the proposal, matching `eval --fail-on-regression`. Individual drops can be offset by improvements on other queries.
+
+Review and preview return `verdict: "BLOCKED"` on aggregate regression. Apply reruns the supplied gate before committing and returns `ERR_INVARIANT` (exit 5) with the report on failure. Checks are opt-in per invocation. Use the same immutable suite and selection on apply, with `--if-head` and `--if-source-head` set to the preview's `ours` and `theirs`. Studio's Review panel can use the current evaluation suite. Editing it invalidates a gated proposal.

@@ -1,6 +1,6 @@
 namespace blooddb
 
-priv const HELP: str = "BloodDB 0.8.0 experimental • local versioned storage
+priv const HELP: str = "BloodDB 0.9.0 experimental • local versioned storage
 Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB [arguments]
 
   init [--format v2|v0] [--memory]
@@ -172,7 +172,7 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, st
         args.push(move text)
     }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { out(HELP)?; return }
-    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.8.0")?; return }
+    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.9.0")?; return }
     let globals = parse_cli_globals(args)?
     let rest = args.view_of()[globals.rest..args.len()]
     if globals.lock_timeout_ms == 0 { command(rest, globals.durable)? }

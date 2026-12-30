@@ -1,4 +1,4 @@
-# BloodDB v0.8.0 architecture
+# BloodDB v0.9.0 architecture
 
 [Path C](decisions/ADR-006-embedded-versioned-evolution-path-c.md) separates the history of values from indexes that can be rebuilt. A file contains its own roots, named references, history and data. A verified logical archive can recreate a format 2 file including its page layout. See the [source map](../src/README.md) and [wire format](format-v2.md).
 
@@ -38,6 +38,6 @@ The [commit graph](branches.md) supplies ancestry for merge bases and log traver
 - Atomic transactions hold staged frames, a change map, generated pages and responses. Limits apply to the encoded input. They do not cap total process memory.
 - [Lexical retrieval](query-engine.md#text-and-hybrid-search) counts terms in physical read order and breaks ties by UTF-8 key order. Small cutoffs use a heap of scores and document positions. Hybrid retrieval ranks both complete channels, then prunes candidates that provably cannot reach the requested cutoff.
 - [Evaluation](query-engine.md#shared-retrieval-work) scans the selected corpus once per distinct view. Storage grows with matching term counts and the number of matching vectors per distinct embedding. The cross-view memo has separate limits.
-- [Graph context](memory.md#graph-context-in-one-call) expands ranked seeds breadth-first using one locked view. Its output limits exclude intermediate work. Incoming traversal builds a temporary directory over the edge namespace.
+- [Graph context](memory.md#graph-context-in-one-call) expands ranked seeds breadth-first using one locked view. Its output limits exclude intermediate work. Native sessions cache reverse adjacency by immutable tree root and merge a separate pending directory at traversal time.
 - [Vector search](memory.md) collects candidate offsets, scans matching embeddings and retains a bounded top K. Outgoing edges use a prefix. Incoming edges inspect the edge namespace.
 - The append log retains superseded pages, revisions and dropped references. [Compaction](branches.md#compaction-and-retention) verifies a new output file. Space savings depend on group size and workload. [Mac measurements](../benchmarks/results/v041.md) include both the cost of individual commits and grouped writes.

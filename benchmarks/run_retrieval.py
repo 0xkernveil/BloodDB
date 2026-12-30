@@ -132,6 +132,11 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
             if not args.only or name in args.only:
                 measure(report, name, args.rounds, call)
 
+        if args.only and "lexical_first" in args.only:
+            def first():
+                with sdk.Session(path, library=lib, buffered=True) as fresh:
+                    return fresh.search(text=query)
+            bench("lexical_first", first)
         bench("lexical", lambda: s.search(text=query))
         bench("lexical_unicode", lambda: s.search(text="\u0451\u0436 café"))
         bench("hybrid", lambda: s.search(text=query, vector=embedding))

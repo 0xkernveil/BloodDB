@@ -1,6 +1,6 @@
 # BloodDB product specification
 
-**v0.8.0 experimental** · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
+**v0.9.0 experimental** · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
 
 BloodDB helps an application review and undo changes to local data. A developer can keep a known-good snapshot, let a script or agent edit a branch, inspect the difference and accept selected changes. The same operations work for JSON documents, prompt text, binary values, embeddings and directed links. All history lives in a single database file.
 

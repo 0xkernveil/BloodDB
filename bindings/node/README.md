@@ -38,7 +38,7 @@ console.log(db.get("guide").doc, db.search("guide").hits, db.edges("guide"), db.
 - Use `db.blame("guide", {branch: "agent", rev: 3})` to [trace current top-level JSON fields](../../docs/branches.md#field-provenance). Check each field’s `truncated` flag and nullable `commit` when history has been pruned.
 - Call `history(id)` and `restore(id, rev, {branch, ifHead})` to append an earlier value. Reads accept one of `branch`, `snapshot` or `commit`. Use `branches()` for non-active heads. A commit is distinct from a revision.
 - Use [`getMany`](../../docs/branches.md#reading-keys-across-branches) to read multiple branch heads in one CLI process or WASM call. Pass `db.getMany(["guide", "api"], {branches: ["main", "agent"]})` for list order or `db.getMany(["guide"], {branchesPrefix: "ag", limit: 10})` for UTF-8 byte order. Lists take up to 256 distinct strings without commas. The limit counts rows, including misses. Check `row.found` before using `row.kind` and its `doc`, `text` or `base64` field. Use `db.execute(["get-many", "--branches", "main", "--keys", "guide"])` for NDJSON bytes with exact number spellings.
-- With Blood 0.0.25 builds, use `db.search({text: "ERR_CORRUPT"}, {at: 3})` for BM25 or `db.search({text: "guide", vector: [1, 0]}, {snapshot: "base", prefix: "notes/", limit: 5})` for hybrid RRF (k = 60). Both drivers return `{commit, hits}`. [Channel ranks and scores](../../docs/query-engine.md#text-and-hybrid-search) are nullable. Use one of `at`, `rev`, `branch`, `snapshot` or `commit`. Only the hybrid form requires memory.
+- With Blood 0.0.28 builds, use `db.search({text: "ERR_CORRUPT"}, {at: 3})` for BM25 or `db.search({text: "guide", vector: [1, 0]}, {snapshot: "base", prefix: "notes/", limit: 5})` for hybrid RRF (k = 60). Both drivers return `{commit, hits}`. [Channel ranks and scores](../../docs/query-engine.md#text-and-hybrid-search) are nullable. Use one of `at`, `rev`, `branch`, `snapshot` or `commit`. Only the hybrid form requires memory.
 - Add `where: ["meta.priority>=2", "tags~=guide"]` or one predicate string to `search`, `context`, `searchDiff`, `bisect` or `eval`. Predicates are AND-combined before ranking. To inspect the [per-hit calculation](../../docs/query-engine.md#explaining-a-ranking), pass `explain: true` to any search mode or context. Keep exact decimal operands inside predicate strings.
 - `db.context({text: "draft", vectorId: "guide"}, {snapshot: "before", hops: 2, direction: "both", relation: "links", maxNodes: 32, maxEdges: 64})` reads ranked seeds, nodes and edges together. Supply text, an embedding in `vector`, a stored `vectorId` or a combination of text with one vector source. Both backends use the same [graph rules and limits](../../docs/memory.md#graph-context-in-one-call). Check `truncated` and each node’s `found` field before reading payloads.
 - Use `db.review("agent", {into: "main", protect: ["policy/"]})` to inspect the branch. Pass `only: ["guide"]` or `exclude: ["guide"]` to both `previewMerge` and `merge`. Supply literal IDs such as `only: ["--preview"]` without CLI escaping. See [selection semantics](../../docs/branches.md#review-and-selective-merge).
@@ -62,3 +62,14 @@ console.log(report.semantic_overlaps, plan.invariant_violations, plan.ontology_v
 ```
 
 After approval, pass the same options to `db.merge` with `ifHead: plan.ours` and `ifSource: plan.theirs`. A refused apply raises `BloodDBError` with code `ERR_INVARIANT` and the violation arrays in `details`. The overlap threshold belongs only to review.
+
+### Retrieval gates
+
+```js
+const options = {evalSuite: [{id: "q", text: "setup", relevant: ["guide"], k: 3}]};
+const review = db.review("draft", options);
+const plan = db.previewMerge("draft", options);
+console.log(plan.verdict, plan.retrieval.aggregate, plan.retrieval.query_drops);
+```
+
+Both CLI and WASM drivers pass the inline suite to the [candidate evaluation](../../docs/branches.md#retrieval-gates). After approval, repeat `...options` on `db.merge` with `ifHead: plan.ours` and `ifSource: plan.theirs`. A regression throws `BloodDBError` with code `ERR_INVARIANT` and the report in `details.retrieval`.

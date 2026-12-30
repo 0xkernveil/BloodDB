@@ -1,6 +1,6 @@
 # BloodDB Roadmap, Rejected Alternatives & Open Questions
 
-**v0.8.0 experimental** · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
+**v0.9.0 experimental** · See the [validation record](validation.md) and [platform matrix](platforms.md) for results by version and host.
 
 ---
 
@@ -35,6 +35,10 @@
 ### G4: Public experimental release published on GitHub
 
 [BloodDB v0.4.1 experimental](https://github.com/0xkernveil/BloodDB) is licensed under [MIT](../LICENSE). The original public release was tested on macOS arm64.
+
+### v0.9.0 · Session indexes and interchange
+
+Native sessions reuse [lexical postings](query-engine.md#native-session-indexes) and reverse adjacency. Applications can [gate a merge on retrieval quality](branches.md#retrieval-gates) and [export a selected view to Parquet](parquet.md).
 
 ### v0.8.0 · Scoped retrieval and graph context
 
