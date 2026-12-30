@@ -62,14 +62,22 @@ def smoke(path):
             assert (exc.status, exc.code) == (3, "ERR_NOT_FOUND")
         else:
             raise AssertionError("expected missing key")
-    try:
-        db.execute("put", "once", "{}", capacity=1)
-    except ResponseTooLarge as exc:
-        assert exc.status == 0 and exc.size > 1
-    else:
-        raise AssertionError("expected short output")
-    assert len(db.result("history", "once")["revisions"]) == 1
-    assert db.result("verify")["latest_rev"] == 5
+    for count, capacity in enumerate((0, 1), start=1):
+        try:
+            db.execute("put", "once", "{}", capacity=capacity)
+        except ResponseTooLarge as exc:
+            assert exc.status == 0 and exc.size > capacity
+        else:
+            raise AssertionError("expected short output")
+        assert len(db.result("history", "once")["revisions"]) == count
+    for invalid in (False, True, -1, 1.5):
+        try:
+            db.result("put", "never", "{}", capacity=invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Accepted invalid capacity {invalid!r}")
+    assert Database(path).result("verify")["latest_rev"] == 6
     db = Database(path.with_suffix(".memory.bdb"), buffered=True)
     db.result("init", "--memory")
     assert len(db.batch([

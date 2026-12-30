@@ -40,7 +40,9 @@ with TemporaryDirectory() as folder:
 PY
 ```
 
-`Database.execute` accepts raw stdin via `data=` and returns bytes. `result` decodes one JSON result. Set `capacity=` for larger responses. `put` maps a Python dict, string and bytes to JSON, text and bytes respectively. `get` returns exact payload bytes and can retry a large read. A concurrent writer may advance an unpinned view between calls. Branch and snapshot options are passed through to the engine. `Database(path, lock_timeout_ms=N)` retries contended locks for up to `N` milliseconds.
+`Database.execute` accepts raw stdin via `data=` and returns bytes. `result` decodes one JSON result. `put` maps a Python dict, string and bytes to JSON, text and bytes respectively. `get` returns exact payload bytes and can retry a large read. A concurrent writer may advance an unpinned view between calls. Branch and snapshot options are passed through to the engine. `Database(path, lock_timeout_ms=N)` retries contended locks for up to `N` milliseconds.
+
+Set `capacity=` in bytes for larger responses. `Database.execute` and `Session.execute` require a nonnegative built-in `int`. Both reject `False` and `True` with `ValueError` before running the command. Integer `0` and `1` are valid. If the reply does not fit, `ResponseTooLarge` reports the command status and required size. Do not repeat a successful write to retrieve its reply.
 
 Python merge filters take literal IDs. For example, `db.merge("agent", exclude=["--preview"], preview=True)` skips the key named `--preview` during a dry run.
 

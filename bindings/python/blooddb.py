@@ -62,6 +62,11 @@ def _invoke(lib, call):
         lib.blood_thread_leave()
 
 
+def _check_capacity(capacity: object) -> None:
+    if type(capacity) is not int or capacity < 0:
+        raise ValueError("capacity must be a nonnegative integer")
+
+
 def _decode(rc, out, capacity):
     status, size = divmod(rc, 1 << 32)
     if size > capacity:
@@ -85,6 +90,7 @@ class Database:
 
     def execute(self, command, *args, data=b"", capacity=65536):
         """Return bytes. Arguments are trusted and may name local files."""
+        _check_capacity(capacity)
         argv_items = [command, self.path, *map(str, args)]
         if self.lock_timeout_ms:
             argv_items = ["--lock-timeout-ms", str(self.lock_timeout_ms), *argv_items]
@@ -388,12 +394,11 @@ class Session(Database):
         with self._lock:
             if not self.handle:
                 raise BloodDBError(2, {"code": "ERR_INVALID_ARG", "message": "Session is closed"})
+            _check_capacity(capacity)
             argv_items = [command, self.path, *map(str, args)]
             if self.lock_timeout_ms:
                 argv_items = ["--lock-timeout-ms", str(self.lock_timeout_ms), *argv_items]
             argv = json.dumps(argv_items, ensure_ascii=False).encode()
-            if type(capacity) is not int or capacity < 0:
-                raise ValueError("capacity must be a nonnegative integer")
             # The lock covers both the ABI call and the copy in _decode.
             # Honor a smaller requested capacity even with a larger buffer.
             out = self._output
