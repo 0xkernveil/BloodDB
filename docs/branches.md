@@ -128,7 +128,7 @@ Commit IDs are local to the current file. Normal compaction can regroup edits. F
 
 ## Retrieval gates
 
-Use the [evaluation JSONL format](query-engine.md#retrieval-regression) with one to 256 unique query IDs, at most 1 MiB total. The default K is 10 and each query can set its own K. Hybrid queries require memory. Use `--eval-suite -` for standard input.
+Use the [evaluation JSONL format](query-engine.md#retrieval-regression) with one to 256 unique query IDs, at most 1 MiB total. The default K is 10 and each query can set its own K. Hybrid queries require memory. Use `--eval-suite -` for standard input. For paths starting with `--`, use the inline form, for example `--eval-suite=--dry-run` for a file named `--dry-run`.
 
 ```sh
 printf '%s\n' '{"id":"q1","text":"setup","relevant":["guide"],"k":3}' > checks.jsonl

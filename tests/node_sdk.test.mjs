@@ -52,6 +52,22 @@ for (const backend of ["cli", "wasm"]) {
     assert.equal(db.get("a").text, "needle");
   });
 
+  test(backend + " / stale heads preserve diagnostics with a large unread eval suite", async t => {
+    const db = await fresh(t, true);
+    db.put("a", "needle");
+    db.branch("agent");
+    db.put("a", "changed", {branch: "agent"});
+    const {ours, theirs} = db.previewMerge("agent");
+    // Larger than the stdin pipe. Head checks can reject the merge before reading it.
+    const vector = Array(16384).fill(1);
+    const evalSuite = Array.from({length: 12}, (_, i) => ({id: String(i), text: "needle", vector, relevant: ["a"]}));
+    for (const [ifHead, ifSource, actual] of [[0, theirs, ours], [ours, 0, theirs]]) {
+      assert.throws(() => db.merge("agent", {ifHead, ifSource, evalSuite}), e =>
+        error("ERR_HEAD_CHANGED", 5)(e) && e.details.actual === actual);
+    }
+    assert.equal(db.status().commit, ours);
+  });
+
   test(backend + " / candidate gates across review, preview and guarded apply", async t => {
     const db = await fresh(t, true);
     db.put("booking/101", {a: 10, b: 20});

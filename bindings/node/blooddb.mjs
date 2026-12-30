@@ -313,6 +313,14 @@ export function openCli(path, {binary = build("blooddb"), timeoutMs = 60000, max
       maxBuffer: maxBuffer + diagnosticHeadroom,
       shell: false
     });
+    // A guard may exit before reading a large stdin payload, causing EPIPE.
+    if (proc.status > 0 && !proc.signal && (!proc.error || proc.error.code === "EPIPE")) {
+      let diagnostic;
+      try { diagnostic = JSON.parse(decoder.decode(proc.stderr)).error; } catch { /* invalid diagnostic */ }
+      if (typeof diagnostic?.code === "string" && diagnostic.code && typeof diagnostic.message === "string") {
+        throw new BloodDBError(proc.status, diagnostic);
+      }
+    }
     if (proc.error || proc.signal) {
       throw new BloodDBError(proc.status, {
         code: proc.error?.code || "ERR_SIGNAL",
@@ -320,9 +328,7 @@ export function openCli(path, {binary = build("blooddb"), timeoutMs = 60000, max
       }, {cause: proc.error});
     }
     if (proc.status !== 0) {
-      let diagnostic;
-      try { diagnostic = JSON.parse(decoder.decode(proc.stderr)).error; } catch { /* invalid diagnostic */ }
-      throw new BloodDBError(proc.status, diagnostic || {code: "ERR_CLI", message: "Invalid CLI diagnostic"});
+      throw new BloodDBError(proc.status, {code: "ERR_CLI", message: "Invalid CLI diagnostic"});
     }
     if (proc.stdout.byteLength > maxBuffer) {
       throw new BloodDBError(null, {

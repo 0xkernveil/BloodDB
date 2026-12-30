@@ -456,6 +456,19 @@ test("saved field history and read-only retrieval preserve the pin even with opt
   assert.equal(ui.position.textContent, position);
 });
 
+test("console summarizes binary Parquet exports and still displays JSONL", async t => {
+  const {controls: ui} = await mount(t);
+  ui.query.value = "export --format parquet";
+  await ui.command.listeners.submit({preventDefault() {}});
+  assert.ok(ui.notice.hidden, ui.notice.textContent);
+  assert.match(ui.result.textContent, /Parquet.*[1-9]\d* bytes/);
+  assert.match(ui.result.textContent, /blooddb export studio\.bdb --format parquet/);
+  ui.query.value = "export --format jsonl";
+  await ui.command.listeners.submit({preventDefault() {}});
+  assert.ok(ui.notice.hidden, ui.notice.textContent);
+  assert.match(renderText(ui.result), /task\/42/);
+});
+
 test("console distinguishes raw output from an ID or branch named --raw", async t => {
   const {controls: ui} = await mount(t);
   const run = async line => {

@@ -94,7 +94,7 @@ priv fn gate_option(mut g: Gates, flag: str, value: str, review: bool) fails { E
 }
 
 priv fn inline_gate(mut g: Gates, arg: str, review: bool) -> bool fails { Error } {
-    for flag in ["--assert", "--atomic-prefix", "--unique-relation", "--disjoint-relations", "--overlap-threshold"] {
+    for flag in ["--eval-suite", "--assert", "--atomic-prefix", "--unique-relation", "--disjoint-relations", "--overlap-threshold"] {
         if std.text.starts_with(arg, "$flag=") {
             let value = std.text.strip_prefix(arg, "$flag=") ?? ""
             gate_option(mut g, flag, value, review)?

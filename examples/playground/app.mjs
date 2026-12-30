@@ -330,6 +330,12 @@ async function run(e) {
     snapshot = null;
     refresh(op === "put" ? args[1] : current, false);
   }
+  if (op === "export" && text(result.subarray(0, 4)) === "PAR1") {
+    report("Binary export", `Parquet · ${result.byteLength} bytes. Download studio.bdb and run this command in a terminal. ` +
+      "Include any view or prefix options you used in Studio.\n" +
+      "blooddb export studio.bdb --format parquet > export.parquet");
+    return;
+  }
   const rawOutput = (op === "get" || op === "vector" && args[1] === "get") && hasReadOption(args, ["--raw"]);
   if (rawOutput || !result.length) report("", result.length ? text(result) : "No results");
   else {

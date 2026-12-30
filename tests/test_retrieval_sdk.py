@@ -1,4 +1,5 @@
 """The high-level native adapters must preserve the CLI result at each view."""
+import json
 import os
 import struct
 import sys
@@ -60,6 +61,25 @@ class RetrievalSDK(StoreCase):
         self.reader = Session(self.db)
         self.addCleanup(self.reader.close)
         self.adapters = [Database(self.db), self.reader]
+
+    def test_large_vector_gate_fits_compact_suite_limit(self):
+        vector = [1] * 16384
+        db = self.adapters[0]
+        db.put_vector("a", vector)
+        db.put_vector("b", [1, -1] * 8192)
+        self.raw("branch", "create", "draft")
+        db.put_vector("a", [-1] * 16384, "--branch", "draft")
+        suite = [dict(id=str(i), text="absent", vector=vector, relevant=["a"], k=1) for i in range(31)]
+        compact = "\n".join(json.dumps(q, separators=(",", ":")) for q in suite).encode()
+        self.assertLess(len(compact), 1 << 20)
+        self.assertGreater(len(lines(suite)), 1 << 20)
+        for client in self.adapters:
+            with self.subTest(adapter=type(client).__name__):
+                report = client.review("draft", eval_suite=suite)
+                self.assertEqual(report["verdict"], "BLOCKED")
+                self.assertEqual(report["retrieval"]["aggregate"]["delta_mrr"], -1)
+                result = client.eval(suite, compare=("branch:main", "branch:draft"))
+                self.assertEqual(result["aggregate"], report["retrieval"]["aggregate"])
 
     def test_merge_requires_explicit_types_before_selecting_or_writing(self):
         for name in ("23", "False"):

@@ -1,5 +1,6 @@
 """Candidate state, error atomicity and ordering across the native CLI."""
 import json
+import os
 from native import StoreCase
 
 
@@ -50,6 +51,17 @@ class MergeGates(StoreCase):
             self.fail_with("ERR_INVALID_ARG", "merge", "draft", "--eval-suite", "-", data=bad)
         self.result("merge", "draft", *flags, "--only", "b")
         self.assertEqual(self.result("get", "a")["doc"]["text"], "needle")
+
+    def test_inline_eval_suite_with_option_like_path(self):
+        self.put("a", {"text": "needle"})
+        self.fork()
+        self.put("a", {"text": "lost"}, "draft")
+        (self.dir / "--dry-run").write_bytes(b'{"id":"q","text":"needle","relevant":["a"]}')
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        plan = self.blocked("--eval-suite=--dry-run")
+        self.assertEqual(plan["retrieval"]["aggregate"]["delta_mrr"], -1)
+        self.fail_with("ERR_INVALID_ARG", "merge", "draft", "--eval-suite", "--dry-run")
 
     def test_candidate_vector_only_change(self):
         self.raw("vector", "put", "a", "[1,0]")

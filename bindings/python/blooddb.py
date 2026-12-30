@@ -77,6 +77,11 @@ def _decode(rc, out, capacity):
     return raw
 
 
+def _suite_data(queries):
+    rows = (json.dumps(q, allow_nan=False, ensure_ascii=False, separators=(",", ":")) for q in queries)
+    return "\n".join(rows).encode()
+
+
 class Database:
     """One native lock per call. Use batch for a series of operations."""
 
@@ -300,7 +305,7 @@ class Database:
         args = ["--suite-stdin", "--compare", *compare, "--k", k, "--prefix", prefix, *self._where(where)]
         if fail_on_regression:
             args.append("--fail-on-regression")
-        data = "\n".join(json.dumps(q, allow_nan=False, ensure_ascii=False) for q in queries).encode()
+        data = _suite_data(queries)
         return self.result("eval", *args, data=data, capacity=capacity)
 
     @staticmethod
@@ -346,7 +351,7 @@ class Database:
         if not isinstance(queries, (list, tuple)) or not 1 <= len(queries) <= 256:
             raise ValueError("eval_suite requires 1 to 256 queries")
         args.extend(["--eval-suite", "-"])
-        return "\n".join(json.dumps(q, allow_nan=False, ensure_ascii=False) for q in queries).encode()
+        return _suite_data(queries)
 
     def review(self, source, *, into=None, protect=None, json_fields=False, only=None, exclude=None,
                assertions=None, unique_relations=None, disjoint_relations=None, no_dangling_edges=False,
