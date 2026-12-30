@@ -37,8 +37,8 @@ def retrieval(root, previous, current):
     path = root / "memory.bdb"
     digest, count = sha256(), 0
     rng = random.Random(801)
-    words = ["ABC", "ABC_" + "x" * 130, "foo", "E", "abcd", "ёЖ", "ЁлКа", "ПЕЧЬ", "🚲",
-             "😄Привет", "CAFÉ", "ØVER", "X", "λ", "alpha", "ひ", "你好", "ß", "Z", "Я",
+    words = ["ABC", "ABC_" + "x" * 130, "foo", "E", "abcd", "\u0451\u0416", "\u0401\u043b\u041a\u0430", "\u041f\u0415\u0427\u042c", "🚲",
+             "😄\u041f\u0440\u0438\u0432\u0435\u0442", "CAFÉ", "ØVER", "X", "λ", "alpha", "ひ", "你好", "ß", "Z", "\u042f",
              "CODE_2", "e" * 65, "e" * 129, "UNDERSCORE_a"]
     options = words + ["x" * rng.randint(1, 240) for _ in range(50)] + ["!", ".", "\0", "\t", "\\", "\n", "//", "-", "%"]
     dimensions = (1, 4, 5, 129, 255, 256, 257, 768, 1025)
@@ -90,8 +90,8 @@ def retrieval(root, previous, current):
     for left, right in [("snapshot:base", "branch:main"), ("branch:main", "branch:old"),
                         ("rev:723", "rev:889"), ("rev:29", "rev:29"), ("snapshot:base", "rev:73")]:
         parity("eval", "--compare", left, right, "--suite-stdin", data=lines(suite))
-        parity("search-diff", "--text", "ёж abc", "--from", left, "--to", right, "--vector", "[1,0,2,3]")
-    parity("bisect", "--text", "ёж abc", "--expect", "d/0", "--top", "5")
+        parity("search-diff", "--text", "\u0451\u0436 abc", "--from", left, "--to", right, "--vector", "[1,0,2,3]")
+    parity("bisect", "--text", "\u0451\u0436 abc", "--expect", "d/0", "--top", "5")
     parity("diff", "main", "old")
     parity("review", "old")
     parity("get-many", "--branches", "main,old", "--keys", "d/0,d/10,d/99")

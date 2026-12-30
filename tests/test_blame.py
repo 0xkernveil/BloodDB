@@ -82,7 +82,7 @@ class Blame(StoreCase):
             rows = []
             for _ in range(rng.randrange(1, 6)):
                 rev += 1
-                name = rng.choice(["a", "z", "ёж", "ß", "0"])
+                name = rng.choice(["a", "z", "\u0451\u0436", "ß", "0"])
                 value = rng.choice([None, 0, 3, "abc", {"n": 2}])
                 if name in active and rng.random() < 0.2:
                     del active[name], origins[name]

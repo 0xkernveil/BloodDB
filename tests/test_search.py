@@ -85,13 +85,13 @@ class Search(StoreCase):
     def test_byte_filters_keep_token_lengths_escapes_and_mask_collisions(self):
         # The 1-, 65- and 129-byte words share one length-mask bit.
         long_token = "e" * 129
-        words = ["étoile", "ёж", long_token, "z", "z" * 65, "a" * 129, "x" * 40]
-        doc = {"ignored": ["ÉTOILE", {"key": "ЁЖ"}, long_token.upper(), *words[3:]]}
+        words = ["étoile", "\u0451\u0436", long_token, "z", "z" * 65, "a" * 129, "x" * 40]
+        doc = {"ignored": ["ÉTOILE", {"key": "\u0401\u0416"}, long_token.upper(), *words[3:]]}
         self.raw("put", "a", json.dumps(doc, ensure_ascii=True))
         self.raw("put", "b", " ".join(words), "--type", "text")
         self.raw("put", "c", '{"x":"z"}')
         docs = {"a": " ".join(words), "b": " ".join(words), "c": "z"}
-        for q in ["étoile ёж", "e", long_token, "z", "z" * 65, "z " + long_token]:
+        for q in ["étoile \u0451\u0436", "e", long_token, "z", "z" * 65, "z " + long_token]:
             hits = self.result("search", "--text", q)["hits"]
             expected = reference(docs, {}, q)
             self.assertEqual([x["id"] for x in hits], [x["id"] for x in expected])

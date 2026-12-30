@@ -24,9 +24,9 @@ CAPACITY = 2 * 1024 * 1024
 DIMENSIONS = (1, 3, 4, 5, 16, 19, 32, 63, 129, 257)
 # Keep one dimension exclusive to the corpus to exercise skip validation.
 QUERY_DIMS = tuple(d for d in DIMENSIONS if d != 32)
-WORDS = ["late", "BETA", "café", "CAFÉ", "ёж", "ЕЖ", "ЁЖ", "Анна", "ø", "Ö", "X_y",
+WORDS = ["late", "BETA", "café", "CAFÉ", "\u0451\u0436", "\u0415\u0416", "\u0401\u0416", "\u0410\u043d\u043d\u0430", "ø", "Ö", "X_y",
          "서울", "Q", "x0", "λ", "A" * 128, "SHORT", "7", "Δ", "🚲", "note", "CVE-26", "naïve", "x/y"]
-PREFIXES = ["", "p%/", "docs/", "Ю/", "mañana/", "no/such"]
+PREFIXES = ["", "p%/", "docs/", "\u042e/", "mañana/", "no/such"]
 
 
 def canonical(obj):
@@ -38,7 +38,7 @@ def sha(path):
 
 
 def key(i):
-    return ("docs/", "p%/", "Ю/", "mañana/")[i % 4] + f"{i:04d}"
+    return ("docs/", "p%/", "\u042e/", "mañana/")[i % 4] + f"{i:04d}"
 
 
 def text(rng):

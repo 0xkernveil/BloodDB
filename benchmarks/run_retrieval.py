@@ -51,7 +51,7 @@ def corpus():
     text = " ".join(f"token{j}" for j in range(40))
     docs, vectors, queries = [], [], []
     for i in range(DOCS):
-        body = f"{text} topic_{i % 97} reference_{i} " + ("Ёж CAFÉ" if i % 23 == 0 else "entry")
+        body = f"{text} topic_{i % 97} reference_{i} " + ("\u0401\u0436 CAFÉ" if i % 23 == 0 else "entry")
         if i % 5 == 4:
             docs.append(dict(op="put", id=key(i), text=body))
         else:
@@ -133,7 +133,7 @@ def retrieval(tmp, report, args, sdk, mcp, lib):
                 measure(report, name, args.rounds, call)
 
         bench("lexical", lambda: s.search(text=query))
-        bench("lexical_unicode", lambda: s.search(text="ёж café"))
+        bench("lexical_unicode", lambda: s.search(text="\u0451\u0436 café"))
         bench("hybrid", lambda: s.search(text=query, vector=embedding))
         bench("vector", lambda: s.search(embedding))
         bench("eval_32", lambda: s.eval(queries, compare=views))

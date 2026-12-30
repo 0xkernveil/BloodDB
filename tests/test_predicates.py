@@ -32,11 +32,11 @@ class Predicates(StoreCase):
                     self.assertEqual(ids(result), expected)
 
     def test_types_escaping_presence_and_membership(self):
-        self.raw("put", "a", r'{"body":"hit","m\u0065ta":{"优先":4,"экран":"A=B"},"tags":["\u00e9",null,1],"ok":true,"x":null}')
+        self.raw("put", "a", '{"body":"hit","m\\u0065ta":{"优先":4,"\u044d\u043a\u0440\u0430\u043d":"A=B"},"tags":["\\u00e9",null,1],"ok":true,"x":null}')
         self.raw("put", "b", '{"body":"hit","meta":[{"优先":4}],"tags":["1",["é"]],"ok":1}')
         self.raw("put", "c", "--type", "text", "hit")
         self.raw("put", "d", "--type", "bytes", "hit")
-        cases = {"meta.优先>=4": ["a"], "meta.экран=\"A=B\"": ["a"], "tags~=é": ["a"],
+        cases = {"meta.优先>=4": ["a"], "meta.\u044d\u043a\u0440\u0430\u043d=\"A=B\"": ["a"], "tags~=é": ["a"],
                  "tags~=null": ["a"], "tags~=1": ["a"], 'tags~="1"': ["b"], "ok=true": ["a"],
                  "ok=1": ["b"], "ok!=true": ["b"], "ok?": ["b", "a"], "x?": ["a"], "x=null": ["a"],
                  "x!=null": [], "body=hit": ["b", "a"], "body=Hit": [], 'meta!="x"': []}

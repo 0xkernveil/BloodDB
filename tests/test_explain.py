@@ -9,11 +9,11 @@ class Explanations(StoreCase):
         super().setUp()
         self.db = self.dir / "explanations.bdb"
         self.raw("init", "--memory")
-        self.atomic(dict(op="put", id="a", doc={"s": "ЁЖ ёж café", "ok": True}),
+        self.atomic(dict(op="put", id="a", doc={"s": "\u0401\u0416 \u0451\u0436 café", "ok": True}),
                     dict(op="put", id="b", doc={"s": "CAFÉ", "ok": True}),
                     dict(op="put", id="c", doc={"s": "unused other", "ok": True}),
                     dict(op="put", id="d", doc={"ok": True}),
-                    dict(op="put", id="x", doc={"s": "ёж ёж ёж", "ok": False}),
+                    dict(op="put", id="x", doc={"s": "\u0451\u0436 \u0451\u0436 \u0451\u0436", "ok": False}),
                     dict(op="vector", id="a", vector=[3, 4]),
                     dict(op="vector", id="c", vector=[1, 0]),
                     dict(op="vector", id="d", vector=[-1, 0]),
@@ -31,7 +31,7 @@ class Explanations(StoreCase):
         return {h["id"]: h for h in explained["hits"]}
 
     def test_exact_filtered_tf_df_and_idf(self):
-        hits = self.compare_hits("search", "--text", "ёж Ёж CAFÉ missing", "--where", "ok=true")
+        hits = self.compare_hits("search", "--text", "\u0451\u0436 \u0401\u0436 CAFÉ missing", "--where", "ok=true")
         self.assertEqual(list(hits), ["a", "b"])
         for key, counts, length in (("a", (2, 1, 0), 3), ("b", (0, 1, 0), 1)):
             hit = hits[key]
@@ -40,7 +40,7 @@ class Explanations(StoreCase):
             self.assertIsNone(explanation["cosine"])
             bm = explanation["bm25"]
             self.assertEqual((bm["documents"], bm["doc_len"], bm["avg_doc_len"]), (4, length, 1.5))
-            self.assertEqual([t["term"] for t in bm["terms"]], ["ёж", "café", "missing"])
+            self.assertEqual([t["term"] for t in bm["terms"]], ["\u0451\u0436", "café", "missing"])
             for part, df, tf in zip(bm["terms"], (1, 2, 0), counts, strict=True):
                 self.assertEqual((part["tf"], part["df"]), (tf, df))
                 self.assertAlmostEqual(part["idf"], math.log(5 / (df + 0.5)))
@@ -50,7 +50,7 @@ class Explanations(StoreCase):
 
     def test_hybrid_ranks_lengths_and_missing_channels(self):
         self.raw("delete", "a")
-        hits = self.compare_hits("search", "--text", "ёж café", "--vector", "[1,0]", "--snapshot", "base")
+        hits = self.compare_hits("search", "--text", "\u0451\u0436 café", "--vector", "[1,0]", "--snapshot", "base")
         self.assertEqual(hits["c"]["explain"]["bm25"]["doc_len"], 2)
         self.assertEqual(hits["d"]["explain"]["bm25"]["doc_len"], 0)
         self.assertIsNone(hits["orphan"]["explain"]["bm25"]["doc_len"])
