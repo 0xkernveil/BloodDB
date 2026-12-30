@@ -46,6 +46,14 @@ class Predicates(StoreCase):
                 self.assertEqual(ids(self.result("search", "--text", "hit", "--where", expression)), expected)
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_json_whitespace_on_typed_literals_and_bare_identifiers(self):
+        self.raw("put", "a", '{"body":"hit","x":true,"y":false,"n":null,"tags":["blue"]}')
+        self.raw("put", "b", '{"body":"hit","x":"true","y":"false","n":"null","tags":["blue "]}')
+        for rule in ("x=true ", "y=false\t", "n=null\r\n", "tags~= blue ", 'tags~= "blue" '):
+            with self.subTest(rule=rule):
+                self.assertEqual(ids(self.result("search", "--text", "hit", "--where", rule)), ["a"])
+        self.fail_with("ERR_INVALID_ARG", "search", "--text", "hit", "--where", "x= \t")
+
     def test_invalid_where_is_rejected_even_on_empty_data(self):
         args = ["search", "--text", "hit"]
         self.fail_with("ERR_INVALID_ARG", *args, "--where")

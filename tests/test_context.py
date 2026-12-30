@@ -134,6 +134,15 @@ class Context(StoreCase):
         forward = self.result("context", "--text", "target", "--relation", "rel/%")
         self.assertEqual(links(forward), links(result))
 
+    def test_expanded_text_budget_rejects_escapes_without_partial_output(self):
+        data = b"\0" * (4 * 1024 * 1024)
+        self.raw("put", "p/b", "--type", "text", "--stdin", data=data)
+        self.fail_with("ERR_LIMIT_EXCEEDED", "context", "--text", "needle", "--relation", "link")
+        # A worst-case expansion estimate alone must not reject short escapes.
+        self.raw("put", "p/b", "--type", "text", "--stdin", data=b"\n" * len(data))
+        result = self.get_context("--relation", "link")
+        self.assertEqual(result["nodes"][1]["text"], "\n" * len(data))
+
     def test_context_input_contract(self):
         self.call("context", self.plain, "--text", "needle", rc=2, error="ERR_MEMORY_DISABLED")
         empty = self.dir / "empty.bdb"

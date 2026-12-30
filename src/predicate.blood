@@ -85,7 +85,18 @@ priv fn predicate_char(c: u8, first: bool) -> bool {
         (!first && (c == '-' || (c >= '0' && c <= '9')))
 }
 
-priv fn literal(raw: [u8]) -> Atom fails { Error, std.json.Bad } {
+priv fn literal_space(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+priv fn literal(input: [u8]) -> Atom fails { Error, std.json.Bad } {
+    // Match JSON whitespace handling before choosing the shorthand path.
+    // Non-ASCII whitespace remains part of an identifier.
+    let start: u64 = 0
+    let end = input.len
+    while start < end && literal_space(input[start]) { start += 1 }
+    while end > start && literal_space(input[end - 1]) { end -= 1 }
+    let raw = input[start..end]
     if raw.len == 0 { fail err("ERR_INVALID_ARG") }
     // Bare identifiers are string shorthand. JSON literals take precedence.
     if predicate_char(raw[0], true) && !raw.eq("true") && !raw.eq("false") && !raw.eq("null") {

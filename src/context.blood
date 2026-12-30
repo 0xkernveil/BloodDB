@@ -67,6 +67,20 @@ priv fn check_context_size(g: Expansion) fails { Error } {
     if g.nodes.len() + g.edges.len() > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
 }
 
+// Reject oversized payloads before allocating their JSON representation.
+// The final size check also accounts for keys, quotes and framing.
+priv fn check_context_payload(g: Expansion, kind: u8, raw: [u8]) fails { Error } {
+    let used = g.nodes.len() + g.edges.len()
+    let size = if kind == 4 { (raw.len + 2) / 3 * 4 } else { raw.len }
+    if used + size > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    if kind != 3 || used + size * 6 <= MAX_DOC { return }
+    for c in raw {
+        if c == '"' || c == '\\' || c == 8 || c == 9 || c == 10 || c == 12 || c == 13 { size += 1 }
+        else if c < 32 { size += 5 }
+        if used + size > MAX_DOC { fail err("ERR_LIMIT_EXCEEDED") }
+    }
+}
+
 priv fn include_node(fd: std.os.Fd, db: Database, o: Traversal, id: str, depth: u64, mut g: Expansion, mut pc: PageCache)
     -> bool needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if g.seen.contains_str(id) { return true }
@@ -90,6 +104,7 @@ priv fn include_node(fd: std.os.Fd, db: Database, o: Traversal, id: str, depth: 
     g.nodes.push_str("{\"id\":${std.json.encode(id)},\"hop\":$depth")
     if live is .Some(row) {
         g.nodes.push_str(",\"found\":true,\"rev\":${row.h.rev},\"type\":\"${kind_name(row.h.kind)}\"")
+        check_context_payload(g, row.h.kind, payload(g.doc, row))?
         value_json(mut g.nodes, g.doc, row, true)?
     } else { g.nodes.push_str(",\"found\":false") }
     g.nodes.push_byte('}')
@@ -113,6 +128,7 @@ priv fn follow_edge(fd: std.os.Fd, db: Database, o: Traversal, e: Entry, incomin
     if g.emitted.len() >= o.max_edges { g.truncated = true; return }
     if g.emitted.len() != 0 { g.edges.push_byte(',') }
     g.edges.push_str("{\"from\":${std.json.encode(edge.source)},\"relation\":${std.json.encode(edge.relation)},\"to\":${std.json.encode(edge.target)},\"rev\":${row.h.rev},\"properties\":")
+    check_context_payload(g, row.h.kind, payload(w, row))?
     emit_doc(mut g.edges, payload(w, row), true)
     g.edges.push_byte('}')
     check_context_size(g)?

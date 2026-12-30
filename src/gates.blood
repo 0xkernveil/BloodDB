@@ -101,7 +101,8 @@ priv fn inline_gate(mut g: Gates, arg: str, review: bool) -> bool fails { Error 
 priv struct GateReport { blocked: bool = false, extra: str = "", warnings: bool = false }
 
 priv fn violation(mut items: str, item: str) fails { Error } {
-    if items.len() + item.len() > MAX_BATCH { fail err("ERR_LIMIT_EXCEEDED") }
+    let separator: u64 = if items.is_empty() { 0 } else { 1 }
+    if items.len() + separator + item.len() > MAX_BATCH { fail err("ERR_LIMIT_EXCEEDED") }
     if !items.is_empty() { items.push(",") }
     items.push(item)
 }

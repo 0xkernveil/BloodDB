@@ -73,3 +73,18 @@ test "assertion scopes end before the operator and never inside a string" {
     let raw = "name=\"a:b\""
     assert assertion(raw, raw)?.prefix.is_empty()
 }
+
+test "gate violation budget includes separators" {
+    let block = "x"
+    for _ in 0..24 {
+        let copy = block.clone()
+        block.push(copy)
+    }
+    assert block.len() * 2 == MAX_BATCH
+    let items = block.clone()
+    let rejected = try { violation(mut items, block)?; false } catch {
+        Error { code, .. } => code == "ERR_LIMIT_EXCEEDED"
+    }
+    assert rejected
+    assert items == block
+}
