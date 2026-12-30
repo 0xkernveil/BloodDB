@@ -530,9 +530,12 @@ on("latest", "click", () => {
   refresh(current);
 });
 for (const id of ["workbench", "guide", "search", "review", "graph"]) on(id + "-tab", "click", () => workspace(id));
-for (const id of ["source", "target", "protect", ...Object.keys(gateInputs), "overlap-threshold", "no-dangling-edges", "eval-gate", "suite"]) on(id, "input", clearReview);
+for (const id of ["source", "target", "protect", ...Object.keys(gateInputs), "overlap-threshold", "no-dangling-edges", "eval-gate"]) on(id, "input", clearReview);
 for (const id of ["terms", "vector", "top", "from", "to", "track", "expected", "suite", "id-prefix", "predicates", "explain"]) {
-  on(id, "input", clearAnalysis);
+  on(id, "input", () => {
+    clearAnalysis();
+    if (id === "suite" && el("eval-gate").checked) clearReview();
+  });
 }
 for (const id of ["direction", "relation", "hops", "max-nodes", "max-edges"]) {
   on(id, "input", () => el("neighborhood").replaceChildren());

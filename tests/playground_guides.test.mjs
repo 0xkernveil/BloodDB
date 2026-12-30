@@ -692,3 +692,23 @@ test("Studio reviews and merges disjoint JSON edits with empty gates", async t =
   await ui.merge.click();
   assert.match(ui.summary.textContent, /Merged 1 changes/);
 });
+
+test("Studio runs the retrieval suite on selection and guarded apply", async t => {
+  const ui = await reviewFixture(t, [
+    ["put", "a", '{"body":"needle"}'],
+    ["branch", "create", "draft"],
+    ["put", "a", '{"body":"new"}', "--branch", "draft"]
+  ]);
+  ui["eval-gate"].checked = true;
+  ui.suite.value = JSON.stringify({id: "q", text: "needle", relevant: ["a"]});
+  await ui["review-tab"].click();
+  assert.match(renderText(ui["gate-results"]), /Retrieval regression/);
+  assert.equal(ui.merge.disabled, true);
+  ui.suite.value = JSON.stringify({id: "q", text: "new", relevant: ["a"]});
+  await ui.suite.listeners.input();
+  assert.equal(ui.proposal.hidden, true);
+  await ui.compare.click();
+  assert.match(renderText(ui["gate-results"]), /Retrieval passed/);
+  await ui.merge.click();
+  assert.match(ui.summary.textContent, /Merged 1 changes/);
+});
