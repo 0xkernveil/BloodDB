@@ -1,0 +1,63 @@
+namespace blooddb
+
+// Project the actual staged transaction over the target in byte-key order.
+// Includes field reconciliation, partial selection, vector changes and deletes.
+// No candidate rows or links are inserted into the session cache.
+priv fn candidate_corpus(fd: std.os.Fd, db: Database, tx: Tx, mut plan: RankPlan, mut pc: PageCache)
+    -> Corpus needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let c = Corpus { df: plan.terms.counts.clone() }
+    for _ in plan.hybrids { c.scores.push([]) }
+    let heads = entries_cached(fd, db.view, "", mut pc)?
+    let changes = sorted_delta(tx.delta, "")
+    let rows = overlay(heads, changes)
+    let w = window()
+    for loc in physical_order(rows) {
+        let e = rows[loc.rank]
+        if db.memory && std.text.starts_with(e.key, EDGE_PREFIX) { continue }
+        let vector = db.memory && std.text.starts_with(e.key, VECTOR_PREFIX)
+        if vector && plan.hybrids.is_empty() { continue }
+        if e.link.at >= tx.base {
+            let row = decode_record(tx.data, e.link.at - tx.base)?
+            if row.h.deleted { continue }
+            let raw = staged_value(tx.data, row)
+            if vector { collect_vector(mut c, plan, row, raw)? }
+            else if row.h.kind == 1 || row.h.kind == 3 {
+                collect_doc(mut c, mut plan.terms, e.key, loc.rank, row.h.kind, raw)?
+            }
+        } else {
+            let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, db.view.state.latest, true)? else { continue }
+            if vector { collect_vector(mut c, plan, row, payload(w, row))? }
+            else if row.h.kind == 1 || row.h.kind == 3 {
+                collect_doc(mut c, mut plan.terms, e.key, loc.rank, row.h.kind, payload(w, row))?
+            }
+        }
+    }
+    let eligible: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
+    finish_corpus(mut c, db.seed, false, false, false, eligible)
+    c
+}
+
+priv fn retrieval_gate(fd: std.os.Fd, db: Database, tx: Tx, path: str, mut pc: PageCache, mut report: GateReport)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let plan = rank_plan(db.seed)
+    let o = AnalysisOptions { suite: path.clone(), stdin_suite: path == "-" }
+    let queries = suite_queries(db, o, mut plan)?
+    let before = measure_suite(fd, db, db.view.state.latest, "", mut plan, queries, mut pc)?
+    let candidate = candidate_corpus(fd, db, tx, mut plan, mut pc)?
+    let after: Vec<Metrics> = []
+    let drops = ""
+    for i in 0..queries.len() {
+        let q = queries[i]
+        let hits = score_query(candidate, mut plan, i, q.k)
+        let score = measure(hits, q)
+        after.push(score)
+        if regressed(before[i], score) {
+            violation(mut drops, "{\"id\":${std.json.encode(q.id)},\"k\":${q.k},${comparison(before[i],score)}}")?
+        }
+    }
+    let a = average_metrics(before)
+    let b = average_metrics(after)
+    let blocked = regressed(a, b)
+    report.blocked = report.blocked || blocked
+    report.extra.push(",\"retrieval\":{\"count\":${queries.len()},\"regressed\":$blocked,\"aggregate\":{${comparison(a,b)}},\"query_drops\":[$drops]}")
+}

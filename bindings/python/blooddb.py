@@ -339,9 +339,18 @@ class Database:
                 args.append(f"{flag}={item}")
         return args
 
+    @staticmethod
+    def _gate_data(args, queries):
+        if queries is None:
+            return b""
+        if not isinstance(queries, (list, tuple)) or not 1 <= len(queries) <= 256:
+            raise ValueError("eval_suite requires 1 to 256 queries")
+        args.extend(["--eval-suite", "-"])
+        return "\n".join(json.dumps(q, allow_nan=False, ensure_ascii=False) for q in queries).encode()
+
     def review(self, source, *, into=None, protect=None, json_fields=False, only=None, exclude=None,
                assertions=None, unique_relations=None, disjoint_relations=None, no_dangling_edges=False,
-               atomic_prefixes=None, overlap_threshold=None, capacity=2097152):
+               eval_suite=None, atomic_prefixes=None, overlap_threshold=None, capacity=2097152):
         args = self._merge_flags(json_fields, only, exclude, assertions, unique_relations,
                                  disjoint_relations, no_dangling_edges, atomic_prefixes)
         if not isinstance(source, str) or (into is not None and not isinstance(into, str)):
@@ -352,11 +361,12 @@ class Database:
             if type(overlap_threshold) not in (int, float) or not 0 < overlap_threshold <= 1:
                 raise ValueError("overlap_threshold must be in (0, 1]")
             args.extend(["--overlap-threshold", str(overlap_threshold)])
-        return self.result("review", source, *args, *self._repeat("--protect", protect), capacity=capacity)
+        data = self._gate_data(args, eval_suite)
+        return self.result("review", source, *args, *self._repeat("--protect", protect), data=data, capacity=capacity)
 
     def merge(self, source, *, branch=None, preview=False, json_fields=False, only=None, exclude=None,
               assertions=None, unique_relations=None, disjoint_relations=None, no_dangling_edges=False,
-              atomic_prefixes=None, if_head=None, if_source_head=None, base=None, capacity=2097152):
+              eval_suite=None, atomic_prefixes=None, if_head=None, if_source_head=None, base=None, capacity=2097152):
         args = self._merge_flags(json_fields, only, exclude, assertions, unique_relations,
                                  disjoint_relations, no_dangling_edges, atomic_prefixes)
         if not isinstance(source, str) or (branch is not None and not isinstance(branch, str)):
@@ -369,7 +379,8 @@ class Database:
                            ("--if-source-head", if_source_head), ("--base", base)):
             if value is not None:
                 args.extend([key, value])
-        return self.result("merge", source, *args, capacity=capacity)
+        data = self._gate_data(args, eval_suite)
+        return self.result("merge", source, *args, data=data, capacity=capacity)
 
     def edges(self, key, *options, capacity=65536):
         raw = self.execute("edge", "list", key, *options, capacity=capacity)

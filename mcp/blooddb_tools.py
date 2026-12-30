@@ -71,6 +71,7 @@ GATES = {"json_fields": BOOL, "only": IDS, "exclude": IDS, "no_dangling_edges": 
             for key, (_, item) in GATE_RULES.items()}}
 QUERY = obj({"id": ID, "text": TEXT, "vector": VECTOR, "relevant": {**IDS, "maxItems": 1024},
              "k": K}, "id", "text", "relevant")
+GATES["eval_suite"] = {"type": "array", "minItems": 1, "maxItems": 256, "items": QUERY}
 POINT_KEYS = {**POINT_LIST, "items": {**ID, "pattern": r"^[^\u0000\r\n,]+$"}}
 POINT_BRANCHES = {**POINT_LIST, "items": {**NAME, "pattern": r"^[^\u0000\r\n:,]+$"}}
 BRANCH_PREFIX = {**STRING, "maxLength": 96, "pattern": r"^[^\u0000\r\n:]*$"}
@@ -348,6 +349,9 @@ def command(name, args):
         if key in args:
             argv += ["--" + key.replace("_", "-"), str(args[key])]
     if op in ("merge", "review"):
+        if "eval_suite" in args:
+            argv += ["--eval-suite", "-"]
+            data = "\n".join(map(encode, args["eval_suite"])).encode()
         if "only" in args and "exclude" in args:
             raise InvalidInput("Choose only or exclude")
         for key in ("only", "exclude"):

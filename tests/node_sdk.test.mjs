@@ -38,6 +38,20 @@ for (const backend of ["cli", "wasm"]) {
     assert.equal(db.get("item").text, "a\0\ud83d\ude00");
   });
 
+  test(backend + " / retrieval gate checks the selected candidate", async t => {
+    const db = await fresh(t);
+    db.put("a", "needle");
+    db.branch("agent");
+    db.put("a", "changed", {branch: "agent"});
+    const options = {evalSuite: [{id: "q", text: "needle", relevant: ["a"]}]};
+    assert.equal(db.review("agent", options).verdict, "BLOCKED");
+    const plan = db.previewMerge("agent", options);
+    assert.equal(plan.retrieval.aggregate.delta_mrr, -1);
+    assert.throws(() => db.merge("agent", {...options, ifHead: plan.ours, ifSource: plan.theirs}),
+      error("ERR_INVARIANT", 5));
+    assert.equal(db.get("a").text, "needle");
+  });
+
   test(backend + " / candidate gates across review, preview and guarded apply", async t => {
     const db = await fresh(t, true);
     db.put("booking/101", {a: 10, b: 20});

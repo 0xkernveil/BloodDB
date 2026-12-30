@@ -71,7 +71,7 @@ test "scoring rejects corrupt matching and skipped vectors, including SIMD lanes
                     plan_query(mut plan, "one", q)?
                     plan_query(mut plan, "two", vector_input("[5,4,3,2,1]")?)?
                     let c = Corpus { df: [], scores: [[], []] }
-                    let failed = try { collect_vector(mut c, plan, row, w)?; false }
+                    let failed = try { collect_vector(mut c, plan, row, payload(w, row))?; false }
                         catch { Error { code, .. } => code == "ERR_CORRUPT" }
                     assert failed && c.scores[0].is_empty() && c.scores[1].is_empty()
                 }

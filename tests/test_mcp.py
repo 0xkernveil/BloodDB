@@ -368,6 +368,17 @@ class Workflows(StdioCase):
         self.assertEqual(self.call("get", id="@vector/a")["base64"], "AACAPw==")
         self.assertEqual(self.call("context", vector_id="a")["seeds"][0]["score"], 1)
 
+    def test_retrieval_gate(self):
+        self.call("put", id="a", text="needle")
+        self.call("branch_create", name="agent")
+        self.call("delete", id="a", branch="agent")
+        opts = dict(source="agent", eval_suite=[dict(id="q", text="needle", relevant=["a"])])
+        self.assertEqual(self.call("review", **opts)["verdict"], "BLOCKED")
+        plan = self.call("merge", dry_run=True, **opts)
+        failure = self.call("merge", if_head=plan["ours"], if_source=plan["theirs"], error="ERR_INVARIANT", **opts)
+        self.assertEqual(failure["retrieval"], plan["retrieval"])
+        self.call("review", source="agent", eval_suite="file", error="ERR_INVALID_ARG")
+
     def test_merge_gates_and_closed_arguments(self):
         self.call("put", id="a", doc={"n": 1, "limit": 4})
         self.call("branch_create", name="agent")

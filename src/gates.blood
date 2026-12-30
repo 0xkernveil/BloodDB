@@ -9,6 +9,7 @@ priv struct Assertion {
 priv struct RelationPair { a: str, b: str }
 
 priv struct Gates {
+    suite: str = ""
     assertions: Vec<Assertion> = []
     atomic: Vec<str> = []
     unique: Vec<str> = []
@@ -19,7 +20,7 @@ priv struct Gates {
 }
 
 priv fn ontology(g: Gates) -> bool { g.dangling || !g.unique.is_empty() || !g.disjoint.is_empty() }
-priv fn needs_candidate(g: Gates) -> bool { ontology(g) || !g.assertions.is_empty() || g.threshold > 0.0 }
+priv fn needs_candidate(g: Gates) -> bool { !g.suite.is_empty() || ontology(g) || !g.assertions.is_empty() || g.threshold > 0.0 }
 
 priv fn atomic_key(g: Gates, key: str) -> bool {
     for prefix in g.atomic { if std.text.starts_with(key, prefix) { return true } }
@@ -27,7 +28,7 @@ priv fn atomic_key(g: Gates, key: str) -> bool {
 }
 
 priv fn gate_operand(flag: str) -> bool {
-    flag == "--assert" || flag == "--atomic-prefix" || flag == "--unique-relation" ||
+    flag == "--eval-suite" || flag == "--assert" || flag == "--atomic-prefix" || flag == "--unique-relation" ||
         flag == "--disjoint-relations" || flag == "--overlap-threshold"
 }
 
@@ -53,6 +54,11 @@ priv fn assertion(rule: str, raw: [u8]) -> Assertion fails { Error } {
 
 priv fn gate_option(mut g: Gates, flag: str, value: str, review: bool) fails { Error } {
     if value.is_empty() || value.contains("\x00") { fail err("ERR_INVALID_ARG") }
+    if flag == "--eval-suite" {
+        if !g.suite.is_empty() { fail err("ERR_INVALID_ARG") }
+        g.suite = value.clone()
+        return
+    }
     if flag == "--overlap-threshold" {
         if !review || g.threshold != 0.0 || value.len() > 128 { fail err("ERR_INVALID_ARG") }
         let score = std.num.parse_f64_bytes(value) catch { std.Malformed { .. } => fail err("ERR_INVALID_ARG") }
@@ -190,7 +196,7 @@ priv fn check_graph(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, edges: [Edge]
 }
 
 priv fn check_gates(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, incoming: [OverlapQuery], mut pc: PageCache)
-    -> GateReport needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    -> GateReport needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let report = GateReport {}
     if !needs_candidate(g) { return report }
     let live: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
@@ -234,6 +240,7 @@ priv fn check_gates(fd: std.os.Fd, db: Database, tx: Tx, g: Gates, incoming: [Ov
         report.extra.push(",\"ontology_violations\":[$problems]")
         report.blocked = report.blocked || !problems.is_empty()
     }
+    if !g.suite.is_empty() { retrieval_gate(fd, db, tx, g.suite, mut pc, mut report)? }
     if g.threshold > 0.0 { check_overlaps(fd, db, tx, incoming, vectors, edges, g.threshold, mut pc, mut report)? }
     report
 }

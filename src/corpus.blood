@@ -153,8 +153,7 @@ priv fn collect_doc(mut c: Corpus, mut terms: Terms, key: str, order: u64, kind:
     c.docs.push(MatchDoc { id: key.clone(), order, length: terms.length, matches: move matches })
 }
 
-priv fn collect_vector(mut c: Corpus, plan: RankPlan, row: Row, w: Window) fails { Error } {
-    let raw = payload(w, row)
+priv fn collect_vector(mut c: Corpus, plan: RankPlan, row: Row, raw: [u8]) fails { Error } {
     let matched = false
     let energy: f64 = 0.0
     for i in 0..plan.hybrids.len() {
@@ -173,7 +172,10 @@ priv fn collect_vector(mut c: Corpus, plan: RankPlan, row: Row, w: Window) fails
         matched = true
     }
     if matched { c.vector_ids.push(std.text.strip_prefix(row.id, VECTOR_PREFIX) ?? "") }
-    else { stored_vector(row, w)? }
+    else {
+        check_vector_kind(row)?
+        check_vector(raw) catch { Error { .. } => fail err("ERR_CORRUPT") }
+    }
 }
 
 priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut plan: RankPlan, mut pc: PageCache)
@@ -283,7 +285,7 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
                         plan.previous_vectors.push(PreviousVector { link: e.link, key: e.key.clone(), score })
                     }
                 }
-            } else { collect_vector(mut c, plan, row, w)? }
+            } else { collect_vector(mut c, plan, row, payload(w, row))? }
         } else if row.h.kind == 1 || row.h.kind == 3 {
             if filtered {
                 let allowed = row.h.kind == 1 && matches_json(payload(w, row), plan.filters)?
@@ -306,6 +308,12 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             }
         }
     }
+    finish_corpus(mut c, db.seed, ranked, multiple, filtered, eligible)
+    c
+}
+
+priv fn finish_corpus(mut c: Corpus, seed: std.crypto.SipKey, ranked: bool, multiple: bool, filtered: bool,
+    eligible: std.SecureMap<str, bool>) {
     // Corpus statistics belong to the selected, filtered view. Evaluate
     // the logarithm once per distinct term, including shared suite terms.
     c.idf = Vec.with_capacity(c.df.len())
@@ -318,20 +326,19 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
         for id in c.vector_ids { included.push(eligible.get_cloned_str(id) ?? false) }
     }
     if !c.docs.is_empty() && !c.vector_ids.is_empty() {
-        let docs: std.SecureMap<str, u64> = std.SecureMap.with_key_and_capacity(db.seed, c.docs.len())
+        let docs: std.SecureMap<str, u64> = std.SecureMap.with_key_and_capacity(seed, c.docs.len())
         for i in 0..c.docs.len() {
             if !c.docs[i].matches.is_empty() { docs.insert(c.docs[i].id.clone(), i) }
         }
         c.vector_docs = Vec.with_capacity(c.vector_ids.len())
         for id in c.vector_ids { c.vector_docs.push(docs.get_cloned_str(id) ?? c.docs.len()) }
     }
-    if ranked { return c }
+    if ranked { return }
     for scores in mut c.scores {
         if multiple { scores.retain(|v: VectorScore| -> bool { included[v.id] }) }
         else if filtered { keep_eligible(mut scores, c.vector_ids, eligible) }
         order_channel(mut scores, c.vector_ids)
     }
-    c
 }
 
 priv fn keep_eligible(mut scores: Vec<VectorScore>, ids: [str], eligible: std.SecureMap<str, bool>) {

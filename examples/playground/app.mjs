@@ -227,7 +227,7 @@ function loadVolume(volume, key) {
   el("filter").value = el("protect").value = el("vector").value = "";
   for (const id of Object.keys(gateInputs)) el(id).value = "";
   el("overlap-threshold").value = "";
-  el("no-dangling-edges").checked = el("gate-panel").open = false;
+  el("eval-gate").checked = el("no-dangling-edges").checked = el("gate-panel").open = false;
   el("terms").value = "deployment";
   el("id-prefix").value = el("predicates").value = el("relation").value = "";
   el("explain").checked = false;
@@ -283,7 +283,7 @@ function mergePreview(args) {
     const flag = args[i];
     if (flag === "--preview" || flag === "--dry-run") return true;
     if (flag === "--resolve") i += 2;
-    else if (["--branch", "--if-head", "--if-source", "--if-source-head", "--base", "--only", "--exclude", ...Object.values(gateInputs)].includes(flag)) i++;
+    else if (["--branch", "--if-head", "--if-source", "--if-source-head", "--base", "--only", "--exclude", "--eval-suite", ...Object.values(gateInputs)].includes(flag)) i++;
   }
   return false;
 }
@@ -530,7 +530,7 @@ on("latest", "click", () => {
   refresh(current);
 });
 for (const id of ["workbench", "guide", "search", "review", "graph"]) on(id + "-tab", "click", () => workspace(id));
-for (const id of ["source", "target", "protect", ...Object.keys(gateInputs), "overlap-threshold", "no-dangling-edges"]) on(id, "input", clearReview);
+for (const id of ["source", "target", "protect", ...Object.keys(gateInputs), "overlap-threshold", "no-dangling-edges", "eval-gate", "suite"]) on(id, "input", clearReview);
 for (const id of ["terms", "vector", "top", "from", "to", "track", "expected", "suite", "id-prefix", "predicates", "explain"]) {
   on(id, "input", clearAnalysis);
 }

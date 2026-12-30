@@ -153,6 +153,15 @@ function database(backend, invoke) {
   const json = (args, data) => JSON.parse(decoder.decode(execute(args, data)));
   const rows = (args, data) => decoder.decode(execute(args, data)).split("\n").filter(Boolean).map(row => JSON.parse(row));
 
+  function gated(args, options, allowed) {
+    const {evalSuite, ...rest} = record(options);
+    args.push(...flags(rest, allowed));
+    if (evalSuite === undefined) return json(args);
+    if (!Array.isArray(evalSuite) || !evalSuite.length || evalSuite.length > 256)
+      throw new TypeError("Expected 1 to 256 evaluation queries");
+    return json([...args, "--eval-suite", "-"], Array.from(evalSuite, q => encode(record(q))).join("\n"));
+  }
+
   function ranked(op, query, options) {
     const {text, vector, vectorId, ...extra} = record(query);
     if (Object.keys(extra).length || (op !== "context" && vectorId !== undefined)) {
@@ -222,7 +231,7 @@ function database(backend, invoke) {
       return json(["diff", from, to, ...flags(options, ["values", "prefix"])]);
     },
     review(source, options = {}) {
-      return json(["review", source, ...flags(options, ["into", "protect", "overlapThreshold", ...mergeFlags])]);
+      return gated(["review", source], options, ["into", "protect", "overlapThreshold", ...mergeFlags]);
     },
     searchDiff(from, to, query, options = {}) {
       return ranked("search-diff", query, ["--from", from, "--to", to, ...flags(options, ["limit", "prefix", "where"])]);
@@ -243,14 +252,13 @@ function database(backend, invoke) {
         ...flags(extra, ["prefix", "where", "k", "failOnRegression"])], data);
     },
     previewMerge(source, options = {}) {
-      return json(["merge", source, "--dry-run", ...flags(options, ["branch", "base", ...mergeFlags])]);
+      return gated(["merge", source, "--dry-run"], options, ["branch", "base", ...mergeFlags]);
     },
     merge(source, options = {}) {
-      const args = flags(options, [...write, "ifSource", "base", ...mergeFlags]);
       if (!Object.keys(options).includes("ifHead") || !Object.keys(options).includes("ifSource")) {
         throw new TypeError("Pass ifHead and ifSource from previewMerge");
       }
-      return json(["merge", source, ...args]);
+      return gated(["merge", source], options, [...write, "ifSource", "base", ...mergeFlags]);
     },
     putVector(id, values, options = {}) {
       const [mode, data] = embedding(values);

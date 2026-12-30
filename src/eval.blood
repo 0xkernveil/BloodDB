@@ -130,15 +130,13 @@ priv fn comparison(a: Metrics, b: Metrics) -> str {
     "\"from\":${metrics_json(a)},\"to\":${metrics_json(b)},\"delta_recall\":${b.recall - a.recall},\"delta_mrr\":${b.mrr - a.mrr},\"delta_ndcg\":${b.ndcg - a.ndcg}"
 }
 
-priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, right: SearchView, views: str, mut pc: PageCache)
-    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+priv fn suite_queries(db: Database, o: AnalysisOptions, mut plan: RankPlan)
+    -> Vec<EvalQuery> needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let buf = read_suite(o)?
     let raw = buf.view_of()
     let ids: std.SecureMap<str, bool> = std.SecureMap.with_key(db.seed)
     let queries: Vec<EvalQuery> = []
-    let plan = rank_plan(db.seed)
     plan.filters = o.filters.clone()
-    let rows = ""
     let start: u64 = 0
     for i in 0..raw.len + 1 {
         if i < raw.len && raw[i] != '\n' { continue }
@@ -157,6 +155,15 @@ priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, 
     }
     let n = ids.len()
     if n == 0 { fail err("ERR_INVALID_ARG") }
+    queries
+}
+
+priv fn evaluate(fd: std.os.Fd, mut db: Database, o: AnalysisOptions, rev: u64, right: SearchView, views: str, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let plan = rank_plan(db.seed)
+    let queries = suite_queries(db, o, mut plan)?
+    let rows = ""
+    let n = queries.len()
     plan.remember = compare_full_views(db.view, rev, right)
     let total_a = measure_suite(fd, db, rev, o.prefix, mut plan, queries, mut pc)?
     let total_b = if rev == right.rev && same_link(db.view.point, right.point) {

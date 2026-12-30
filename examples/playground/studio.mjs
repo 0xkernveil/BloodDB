@@ -105,6 +105,14 @@ function renderGates(plan, review) {
   const node = el("gate-results");
   node.replaceChildren();
   const problems = [];
+  if (plan.retrieval) {
+    const r = plan.retrieval;
+    node.append(badge(r.regressed ? "Retrieval regression" : "Retrieval passed", r.regressed ? "bad" : "good"));
+    if (r.regressed) {
+      for (const q of r.query_drops) problems.push([q.id, "Retrieval @" + q.k,
+        ["recall", "mrr", "ndcg"].map(m => m + " " + q["delta_" + m].toPrecision(4)).join(" · ")]);
+    }
+  }
   for (const v of plan.invariant_violations ?? []) {
     problems.push([v.id, v.rule, v.reason === "not_json" ? "Expected JSON" : "Assertion failed"]);
   }
@@ -149,11 +157,13 @@ function reviewBranches() {
   }
   const prefixes = el("protect").value.split(",").map(x => x.trim()).filter(Boolean);
   const gates = gateOptions();
+  const suite = el("eval-gate").checked ? el("suite").value : "";
+  if (el("eval-gate").checked) gates.push("--eval-suite", "-");
   const threshold = el("overlap-threshold").value;
   const reviewArgs = ["review", source, "--into", target, ...prefixes.flatMap(p => ["--protect", p])];
   reviewArgs.push("--json-fields", ...gates);
   if (threshold) reviewArgs.push("--overlap-threshold", threshold);
-  const report = db.json(reviewArgs);
+  const report = db.json(reviewArgs, suite);
   const {documents: docs, vectors, edges, protected_modifications: locked} = report;
   // The target may have unrelated edits that are absent from this proposal.
   const keys = new Set();
@@ -193,7 +203,7 @@ function reviewBranches() {
     el("changes").append(label, table(["Field", target, source], fields(before, after)));
   }
   if (entries.length !== keys.size) throw new Error("Incomplete comparison. Merge disabled.");
-  proposal = {report, entries, gates, reviewArgs};
+  proposal = {report, entries, gates, reviewArgs, suite};
   el("proposal").hidden = false;
   previewMerge();
 }
@@ -207,7 +217,7 @@ function edgeParts(key) {
 function previewMerge() {
   el("merge").disabled = true;
   if (!proposal) return;
-  const {report, entries, gates, reviewArgs} = proposal;
+  const {report, entries, gates, reviewArgs, suite} = proposal;
   proposal.args = null;
   el("gate-results").replaceChildren();
   const only = el("selection").value !== "exclude";
@@ -230,13 +240,13 @@ function previewMerge() {
     "--if-head", String(report.ours), "--if-source-head", String(report.theirs),
     ...selection];
   try {
-    const plan = db.json([...args, "--preview"]);
+    const plan = db.json([...args, "--preview"], suite);
     show("preview", plan.changes + (plan.changes === 1 ? " write · " : " writes · ") + plan.resolved + " resolved · " + plan.conflicts.length + " conflicts");
     // Equal-target vectors can contribute overlaps without a visible checkbox.
-    const selected = selection.length ? db.json([...reviewArgs, ...selection]) : report;
+    const selected = selection.length ? db.json([...reviewArgs, ...selection], suite) : report;
     renderSummary(selected, report);
     const problems = renderGates(plan, selected);
-    el("merge").disabled = !plan.changes || !!plan.conflicts.length || !!problems;
+    el("merge").disabled = plan.verdict === "BLOCKED" || !plan.changes || !!plan.conflicts.length || !!problems;
     if (!el("merge").disabled) proposal.args = args;
   } catch (error) {
     renderSummary(report);
@@ -247,7 +257,7 @@ function previewMerge() {
 function mergeProposal() {
   if (dirty()) throw new Error("Save or discard your editor changes first.");
   const {args, report} = proposal;
-  const result = db.json(args);
+  const result = db.json(args, proposal.suite);
   refresh(current);
   show("summary", "Merged " + result.changes + " changes into " + report.target + " · commit #" + result.commit);
 }
@@ -384,7 +394,7 @@ function evaluateSuite() {
       [["Recall@K", "MRR@K", "NDCG@K"][i], r.aggregate.from[m].toFixed(3), r.aggregate.to[m].toFixed(3),
         delta(r.aggregate["delta_" + m])])),
     table(["Query", "K", "Δ Recall", "Δ MRR", "Δ NDCG", "Result"], r.queries.map(q =>
-      [q.id, q.k, ...metrics.map(m => delta(q["delta_" + m])), q.regressed ? "Regressed" : q.improved ? "Improved" : "Stable"])));
+      [q.id, q.k, ...metrics.map(m => q["delta_" + m].toPrecision(4)), q.regressed ? "Regressed" : q.improved ? "Improved" : "Stable"])));
 }
 
 function svgElement(tag, attributes) {

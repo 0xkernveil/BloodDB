@@ -57,6 +57,20 @@ def smoke(path):
                     assert mem.execute(*args, *view) == oracle.execute(*args, *view)
             mem.batch([dict(op="put", id="p", text="first" if i % 2 else "second"),
                        {"op": "edge", "from": str(i), "relation": "mentions", "to": "p"}])
+        mem.result("branch", "create", "work")
+        mem.put("p", {"note": "changed"}, "--branch", "work")
+        suite = [dict(id="q", text="second", relevant=["p"])]
+        for client in (mem, oracle):
+            report = client.review("work", eval_suite=suite)
+            assert report["verdict"] == "BLOCKED"
+            assert client.merge("work", preview=True, eval_suite=suite)["retrieval"] == report["retrieval"]
+            try:
+                client.merge("work", eval_suite=suite)
+            except BloodDBError as exc:
+                assert exc.code == "ERR_INVARIANT"
+            else:
+                raise AssertionError("regressing apply succeeded")
+        mem.put("after", {"ok": True})
         oracle.put("p", {"note": "external"})
         assert mem.search(text="external") == oracle.search(text="external")
 

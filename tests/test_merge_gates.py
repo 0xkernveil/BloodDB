@@ -31,6 +31,37 @@ class MergeGates(StoreCase):
         self.assertEqual(before, self.db.read_bytes())
         return preview
 
+    def test_candidate_retrieval(self):
+        self.put("a", {"text": "needle", "v": 1})
+        self.fork()
+        self.put("a", {"text": "lost", "v": 1}, "draft")
+        self.put("a", {"text": "needle", "v": 2})
+        self.put("b", {"text": "safe"}, "draft")
+        suite = self.dir / "queries.jsonl"
+        data = b'{"id":"q","text":"needle","relevant":["a"],"k":1}'
+        suite.write_bytes(data)
+        flags = ["--json-fields", "--eval-suite", suite]
+        result = self.blocked(*flags)
+        self.assertEqual(result["verdict"], "BLOCKED")
+        self.assertEqual(result["retrieval"]["aggregate"]["delta_mrr"], -1)
+        self.assertEqual(result["retrieval"]["query_drops"][0]["id"], "q")
+        self.assertTrue(self.result("review", "draft", *flags, "--exclude", "a")["ready"])
+        for bad in [b"", b"{}", data + b"\n" + data]:
+            self.fail_with("ERR_INVALID_ARG", "merge", "draft", "--eval-suite", "-", data=bad)
+        self.result("merge", "draft", *flags, "--only", "b")
+        self.assertEqual(self.result("get", "a")["doc"]["text"], "needle")
+
+    def test_candidate_vector_only_change(self):
+        self.raw("vector", "put", "a", "[1,0]")
+        self.raw("vector", "put", "b", "[0,1]")
+        self.fork()
+        self.raw("vector", "put", "a", "[-1,0]", "--branch", "draft")
+        data = b'{"id":"q","text":"absent","vector":[1,0],"relevant":["a"],"k":1}'
+        gate = self.result("review", "draft", "--eval-suite", "-", data=data)
+        self.assertEqual(gate["verdict"], "BLOCKED")
+        oracle = self.result("eval", "--suite-stdin", "--compare", "branch:main", "branch:draft", data=data)
+        self.assertEqual(gate["retrieval"]["aggregate"], oracle["aggregate"])
+
     def skew(self, date):
         key = "booking/101"
         def stay(a, b):

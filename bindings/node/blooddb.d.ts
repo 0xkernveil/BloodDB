@@ -19,6 +19,7 @@ export type GetManyRow = { branch: string; commit: number; key: string } & (
   | { found: true; rev: number; kind: "bytes"; base64: string });
 export interface Write { branch?: string; ifHead?: number }
 export type MergeGates = {
+  evalSuite?: readonly EvalQuery[];
   jsonFields?: boolean; assertions?: Where; uniqueRelations?: Where; disjointRelations?: Where;
   noDanglingEdges?: boolean; atomicPrefixes?: Where;
 } & (
@@ -47,6 +48,8 @@ export type OntologyViolation =
   | { kind: "disjoint_relations"; from: string; to: string; relations: [string, string] }
   | { kind: "dangling_edge"; from: string; relation: string; to: string; missing: "from" | "to" | "both" };
 export interface GateResults {
+  retrieval?: { count: number; regressed: boolean; aggregate: Comparison;
+    query_drops: Array<Comparison & { id: string; k: number }> };
   invariant_violations?: Array<{ id: string; rule: string; reason: "predicate_failed" | "not_json" }>;
   ontology_violations?: OntologyViolation[];
 }
@@ -132,6 +135,7 @@ export interface Change { id: string; change: "added" | "removed" | "modified"; 
 export interface Diff { from: number; to: number; count: number; changes: Change[] }
 export interface Conflict { id: string; base: Summary | null; ours: Summary | null; theirs: Summary | null }
 export interface MergeReview extends GateResults {
+  verdict?: "BLOCKED" | "CLEAN";
   base: number;
   ours: number;
   theirs: number;

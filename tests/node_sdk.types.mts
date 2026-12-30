@@ -2,9 +2,10 @@
 import {openCli, openWasm, type Database, type Edit, type Row} from "../bindings/node/blooddb.mjs";
 
 function exercise(db: Database) {
-  const gates = {assertions: ["booking/:arrival<@departure"], uniqueRelations: "tier",
+  const gates = {evalSuite: [{id: "q", text: "guide", relevant: ["a"]}], assertions: ["booking/:arrival<@departure"], uniqueRelations: "tier",
     disjointRelations: ["approved,rejected"], noDanglingEdges: true, atomicPrefixes: "policy/"};
   const gated = db.review("agent", {...gates, overlapThreshold: 0.95, jsonFields: true});
+  gated.retrieval?.query_drops[0].delta_mrr.toFixed();
   gated.semantic_overlaps?.[0].cosine.toFixed();
   gated.invariant_violations?.[0].rule.toUpperCase();
   const plan = db.previewMerge("agent", gates);
