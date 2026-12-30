@@ -15,6 +15,7 @@ for file in src/*.blood; do
         *) cp "$file" "$pkg/src/" ;;
     esac
 done
+cp package.lock "$pkg/"
 cp bindings/blood/bridge.blood "$pkg/src/"
 case "$target" in
     native)
@@ -39,6 +40,7 @@ Package {
     name: "blooddb"
     src: "src"
     caps: [.Env, .Stdio, .Fs, .Random, .Clock]
+    deps: [Dep { name: "parquet", source: .Blood }]
     ffi: $ffi
 }
 EOF

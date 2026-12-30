@@ -11,6 +11,7 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
   blame ID [--rev N] [--branch NAME | --snapshot NAME | --commit N]
   import JSONL --id-field FIELD
   export --format jsonl [--all-revisions] [--prefix KEY]
+  export --format parquet [--branch NAME | --snapshot NAME | --commit N] [--at REV] [--prefix KEY]
   scan [--keys] [--prefix KEY] [--snapshot NAME | --branch NAME]
   batch [--atomic]             JSONL operations on stdin
   snapshot create NAME | snapshot list | snapshot drop NAME

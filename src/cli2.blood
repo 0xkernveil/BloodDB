@@ -79,6 +79,7 @@ priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCach
     let all = false
     let keys_only = false
     let jsonl = false
+    let columnar = false
     let rev: Option<u64> = .None
     let starts: Option<str> = .None
     while i < a.len {
@@ -93,15 +94,19 @@ priv fn read_command(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCach
             }
             "--rev" if (op == "get" || op == "blame") && rev.is_none() => rev = .Some(parse_rev(a[i + 1])?)
             "--prefix" if !by_id && starts.is_none() => starts = .Some(a[i + 1].clone())
-            "--format" if op == "export" && a[i + 1] == "jsonl" && !jsonl => jsonl = true
+            "--format" if op == "export" && a[i + 1] == "jsonl" && !jsonl && !columnar => jsonl = true
+            "--format" if op == "export" && a[i + 1] == "parquet" && !jsonl && !columnar => columnar = true
+            "--at" if op == "export" && rev.is_none() => rev = .Some(search_revision(db, a[i + 1])?)
             _ => fail err("ERR_INVALID_ARG")
         }
         i += 2
     }
+    if op == "export" && ((rev.is_some() && !columnar) || (columnar && all)) { fail err("ERR_INVALID_ARG") }
     if !selector.is_empty() { select_read_view(fd, mut db, selector, argument, mut pc)? }
     if op == "get" { query_one(fd, db, mut pc, a[2], rev, raw, false)? }
     else if op == "blame" { blame_key(fd, db, a[2], rev, mut pc)? }
     else if op == "history" { query_history(fd, db, a[2], false, mut pc)? }
+    else if columnar { export_parquet(fd, db, selector, argument, starts ?? "", rev ?? db.view.state.latest, mut pc)? }
     else if op == "scan" || jsonl { export2(fd, db, all, starts ?? "", keys_only, mut pc)? }
     else { fail err("ERR_INVALID_ARG") }
 }

@@ -3,4 +3,5 @@ Package {
     src: "src"
     entry: "blooddb.main"
     caps: [.Env, .Stdio, .Fs, .Random, .Clock]
+    deps: [Dep { name: "parquet", source: .Blood }]
 }

@@ -1,0 +1,130 @@
+namespace blooddb
+
+// Each group holds at most 512 documents and 2 MiB of payload, except
+// that one larger value (up to MAX_DOC) occupies a group of its own.
+priv struct ExportGroup {
+    ids: Vec<str> = []
+    revisions: Vec<u64> = []
+    kinds: Vec<str> = []
+    docs: Vec<Vec<u8>> = []
+    texts: Vec<Vec<u8>> = []
+    blobs: Vec<Vec<u8>> = []
+    json_valid: Vec<bool> = []
+    text_valid: Vec<bool> = []
+    blob_valid: Vec<bool> = []
+    bytes: u64 = 0
+}
+
+priv struct ExportCursor {
+    pending: Vec<Entry>
+    next: u64 = 0
+    target: u64
+    group: ExportGroup = ExportGroup {}
+    buffer: Vec<u8> = []
+    values: Window
+}
+
+priv fn flush_group(mut cursor: ExportCursor, mut writer: parquet.Writer)
+    needs { std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if cursor.group.ids.is_empty() { return }
+    let g = ExportGroup {}
+    std.mem.swap(mut g, mut cursor.group)
+    let cols: Vec<parquet.Column> = [
+        parquet.Column { values: .String(move g.ids) },
+        parquet.Column { values: .Uint64(move g.revisions) },
+        parquet.Column { values: .String(move g.kinds) },
+        parquet.Column { values: .Binary(move g.docs), valid: .Some(move g.json_valid) },
+        parquet.Column { values: .Binary(move g.texts), valid: .Some(move g.text_valid) },
+        parquet.Column { values: .Binary(move g.blobs), valid: .Some(move g.blob_valid) }
+    ]
+    writer.write_row_group(cols, mut cursor.buffer) catch { _ => fail err("ERR_LIMIT_EXCEEDED") }
+    std.sys.Stdio.write_out(cursor.buffer)?
+    cursor.buffer.clear()
+}
+
+priv fn parquet_entry(fd: std.os.Fd, db: Database, e: Entry, mut cursor: ExportCursor, mut writer: parquet.Writer)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if db.memory && (std.text.starts_with(e.key, VECTOR_PREFIX) || std.text.starts_with(e.key, EDGE_PREFIX)) { return }
+    let .Some(row) = visible_row(fd, db, mut cursor.values, e.link, e.key, cursor.target, true)? else { return }
+    let size = payload(cursor.values, row).len
+    if cursor.group.ids.len() >= 512 || cursor.group.bytes + size > 2097152 {
+        flush_group(mut cursor, mut writer)?
+    }
+    let raw = payload(cursor.values, row)
+    let kind = row.h.kind
+    cursor.group.ids.push(e.key.clone())
+    cursor.group.revisions.push(row.h.rev)
+    cursor.group.kinds.push(kind_name(kind))
+    cursor.group.json_valid.push(kind == 1)
+    cursor.group.text_valid.push(kind == 3)
+    cursor.group.blob_valid.push(kind == 4)
+    cursor.group.docs.push(if kind == 1 { std.slice.to_vec(raw) } else { [] })
+    cursor.group.texts.push(if kind == 3 { std.slice.to_vec(raw) } else { [] })
+    cursor.group.blobs.push(if kind == 4 { std.slice.to_vec(raw) } else { [] })
+    cursor.group.bytes += size
+}
+
+// Merge each leaf with the bounded pending tail. As in scan_pages, save
+// checked child links before descending because the cache may evict a parent.
+priv fn parquet_pages(fd: std.os.Fd, db: Database, node: Link, upper: u64, level: u64, prefix: str,
+    mut cursor: ExportCursor, mut writer: parquet.Writer, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if node.at == 0 { return }
+    let b = cached_page(fd, node, upper, level, mut pc)?
+    let depth = b[12].to_u64()
+    let children: Vec<Link> = []
+    for i in lower_slot(b, prefix)..page_count(b) {
+        let matches = std.bytes.starts_with(page_key(b, i), prefix)
+        if depth != 0 {
+            children.push(get_link(b, slot(b, i)))
+            if !matches { break }
+            continue
+        }
+        if !matches { break }
+        let e = entry_at(b, i)?
+        while cursor.next < cursor.pending.len() && std.bytes.cmp(cursor.pending[cursor.next].key, e.key) is .Less {
+            let item = cursor.pending[cursor.next].clone()
+            parquet_entry(fd, db, item, mut cursor, mut writer)?
+            cursor.next += 1
+        }
+        if cursor.next < cursor.pending.len() && cursor.pending[cursor.next].key == e.key { continue }
+        parquet_entry(fd, db, e, mut cursor, mut writer)?
+    }
+    for child in children {
+        parquet_pages(fd, db, child, node.at, depth - 1, prefix, mut cursor, mut writer, mut pc)?
+    }
+}
+
+priv fn parquet_writer(db: Database, selector: str, argument: str, prefix: str, target: u64)
+    -> parquet.Writer fails { parquet.Writer.Error } {
+    let schema: Vec<parquet.Field> = [
+        parquet.Field { name: "id", column_type: .String },
+        parquet.Field { name: "rev", column_type: .Uint64 },
+        parquet.Field { name: "type", column_type: .String },
+        parquet.Field { name: "doc", column_type: .Json, nullable: true },
+        parquet.Field { name: "text", column_type: .String, nullable: true },
+        parquet.Field { name: "bytes", column_type: .Binary, nullable: true }
+    ]
+    let writer = parquet.Writer.new(schema, parquet.Writer.Options { codec: .Uncompressed, dictionary: false, statistics: false })?
+    writer.push_metadata("blooddb.commit", .Some("${db.view.state.gen}"))?
+    writer.push_metadata("blooddb.rev", .Some("$target"))?
+    writer.push_metadata("blooddb.prefix", .Some(prefix.clone()))?
+    if selector == "--snapshot" { writer.push_metadata("blooddb.snapshot", .Some(argument.clone()))? }
+    else if selector == "--branch" { writer.push_metadata("blooddb.branch", .Some(argument.clone()))? }
+    else if selector.is_empty() { writer.push_metadata("blooddb.branch", .Some(db.current.active.clone()))? }
+    writer
+}
+
+priv fn export_parquet(fd: std.os.Fd, db: Database, selector: str, argument: str, prefix: str, target: u64, mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let writer = parquet_writer(db, selector, argument, prefix, target) catch { _ => fail err("ERR_LIMIT_EXCEEDED") }
+    let cursor = ExportCursor { pending: sorted_delta(db.view.delta, prefix), target, values: window() }
+    parquet_pages(fd, db, db.view.state.root, db.view.point.at, MAX_DEPTH, prefix, mut cursor, mut writer, mut pc)?
+    for i in cursor.next..cursor.pending.len() {
+        let item = cursor.pending[i].clone()
+        parquet_entry(fd, db, item, mut cursor, mut writer)?
+    }
+    flush_group(mut cursor, mut writer)?
+    writer.finish(mut cursor.buffer) catch { _ => fail err("ERR_LIMIT_EXCEEDED") }
+    std.sys.Stdio.write_out(cursor.buffer)?
+}

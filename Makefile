@@ -12,6 +12,7 @@ build:
 bootstrap:
 	sh scripts/bootstrap.sh
 	$(CURDIR)/build/toolchain/bin/blood --version | grep -F "$(BLOOD_VERSION)"
+	$(CURDIR)/build/toolchain/bin/blood pkg fetch
 
 check:
 	$(BLOOD) check
