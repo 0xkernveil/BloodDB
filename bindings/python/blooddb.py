@@ -344,6 +344,8 @@ class Database:
                atomic_prefixes=None, overlap_threshold=None, capacity=2097152):
         args = self._merge_flags(json_fields, only, exclude, assertions, unique_relations,
                                  disjoint_relations, no_dangling_edges, atomic_prefixes)
+        if not isinstance(source, str) or (into is not None and not isinstance(into, str)):
+            raise TypeError("Expected string source and target branch names")
         if into is not None:
             args.extend(["--into", into])
         if overlap_threshold is not None:
@@ -357,6 +359,10 @@ class Database:
               atomic_prefixes=None, if_head=None, if_source_head=None, base=None, capacity=2097152):
         args = self._merge_flags(json_fields, only, exclude, assertions, unique_relations,
                                  disjoint_relations, no_dangling_edges, atomic_prefixes)
+        if not isinstance(source, str) or (branch is not None and not isinstance(branch, str)):
+            raise TypeError("Expected string source and target branch names")
+        if type(preview) is not bool:
+            raise TypeError("preview must be a boolean")
         if preview:
             args.append("--preview")
         for key, value in (("--branch", branch), ("--if-head", if_head),

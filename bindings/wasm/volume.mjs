@@ -60,6 +60,8 @@ export async function createBloodDB(module, initial = new Uint8Array()) {
     if (!Array.isArray(args) || !args.length || !args.every(x => typeof x === "string")) {
       throw new TypeError("Pass an array of command arguments");
     }
+    // TextEncoder replaces unpaired surrogates, which would change a write.
+    if (typeof data === "string" && /[\ud800-\udfff]/u.test(data)) throw new TypeError("Malformed Unicode input");
     input = typeof data === "string" ? encoder.encode(data) : data;
     if (!(input instanceof Uint8Array) || input.length > limit) throw new RangeError("Invalid input");
     const argv = encoder.encode(JSON.stringify([args[0], "/memory.bdb", ...args.slice(1)]));

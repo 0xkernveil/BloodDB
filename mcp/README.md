@@ -107,7 +107,7 @@ All names below have the `blooddb_` prefix. The default view is the file's activ
 | `get_many` | Read `keys` across a `branches` array or a `branches_prefix` string. Optional `limit` counts all rows. Returns `rows`. |
 | `blame` | Read-only [field provenance](../docs/branches.md#field-provenance) for a JSON `id`, with optional `rev` and one read view. |
 | `history` / `restore` | List `id` revisions. Restore a live value by `id` and positive `rev` as a new revision. |
-| `batch_atomic` | `edits` is an array of 1–1,024 [batch objects](../docs/memory.md) with op `put`, `delete`, `restore`, `vector`, `unvector`, `edge` or `unedge`. Returns `rows`. |
+| `batch_atomic` | `edits` is an array of 1–1,024 [batch objects](../docs/memory.md) with op `put`, `delete`, `restore`, `vector`, `unvector`, `edge` or `unedge`. A vector edit accepts exactly one of `vector` (coordinates) or `base64` (packed little-endian f32). Returns `rows`. |
 | `diff` | `to`, optional `from`, `prefix` and `values`. Endpoints accept a branch, `snapshot:NAME`, `commit:N` or `@`. |
 | `review` | Read-only three-way review of `source`, optional `into` and `protect` array of prefixes. |
 | `search_diff` | Read-only ranked comparison. Supply `from` and `to` selectors, `text` and optional `vector`, `limit` and `prefix`. |

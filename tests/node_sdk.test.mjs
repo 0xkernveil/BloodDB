@@ -28,6 +28,16 @@ for (const backend of ["cli", "wasm"]) {
     return db;
   }
 
+  test(backend + " / reject malformed string input before encoding stdin", async t => {
+    const db = await fresh(t);
+    const before = db.status();
+    const args = ["put", "item", "--type", "text", "--stdin"];
+    assert.throws(() => db.execute(args, "\ud800"), TypeError);
+    assert.deepEqual(db.status(), before);
+    db.execute(args, "a\0\ud83d\ude00");
+    assert.equal(db.get("item").text, "a\0\ud83d\ude00");
+  });
+
   test(backend + " / candidate gates across review, preview and guarded apply", async t => {
     const db = await fresh(t, true);
     db.put("booking/101", {a: 10, b: 20});

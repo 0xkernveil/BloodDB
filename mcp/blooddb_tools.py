@@ -84,7 +84,8 @@ EDITS = {
     "put": edit("put", {"id": ID, **VALUE}, "id"),
     "delete": edit("delete", {"id": ID}, "id"),
     "restore": edit("restore", {"id": ID, "rev": REV}, "id", "rev"),
-    "vector": edit("vector", {"id": ID, "vector": VECTOR}, "id", "vector"),
+    "vector": {**edit("vector", {"id": ID, "vector": VECTOR, "base64": VALUE["base64"]}, "id"),
+               "oneOf": [{"properties": {key: {}}, "required": [key]} for key in ("vector", "base64")]},
     "unvector": edit("unvector", {"id": ID}, "id"),
     "edge": edit("edge", {**EDGE, "doc": DOC}, *EDGE),
     "unedge": edit("unedge", EDGE, *EDGE),
@@ -207,7 +208,7 @@ def validate(value, schema, at="arguments"):
             choices = [option["required"][0] for option in schema["oneOf"]]
             if len(value.keys() & set(choices)) != 1:
                 raise InvalidInput(f"{at}: choose exactly one of {', '.join(choices)}")
-        if "base64" in properties and len(value.keys() & VALUE.keys()) != 1:
+        if "base64" in properties and "doc" in properties and len(value.keys() & VALUE.keys()) != 1:
             raise InvalidInput(f"{at}: choose exactly one of doc, text or base64")
         for field in schema["required"]:
             if field not in value:

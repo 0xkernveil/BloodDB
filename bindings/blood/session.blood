@@ -13,14 +13,14 @@ priv shareable extern service HostSession {
 priv fn pipe_read_exact(fd: std.os.Fd, n: u64) -> std.bytes.Bytes
     needs { std.os.Libc } fails { Error, std.os.Errno } {
     if n > SESSION_FRAME { fail err("ERR_LIMIT_EXCEEDED") }
-    let b = std.bytes.Bytes.new()
-    while b.len() < n {
-        let want = n - b.len()
-        let chunk = std.bytes.Bytes.new()
-        chunk.resize(want, 0)
-        let got = std.os.Fd.read(fd, mut chunk.slice_mut(0, want))?
-        if got == 0 || got > want { fail err("ERR_IO") }
-        b.push_bytes(chunk.view_of()[0..got])
+    // A socket may return short reads. Allocate the frame once and fill
+    // its unread suffix directly, without zeroing that suffix per read.
+    let b = std.bytes.Bytes.zeroed(n)
+    let at: u64 = 0
+    while at < n {
+        let got = std.os.Fd.read(fd, mut b.slice_mut(at, n))?
+        if got == 0 || got > n - at { fail err("ERR_IO") }
+        at += got
     }
     b
 }

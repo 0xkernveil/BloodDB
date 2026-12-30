@@ -357,6 +357,17 @@ class Workflows(StdioCase):
         self.call("get_many", keys=keys, branches=["main", "unknown"], limit=1, error="ERR_NOT_FOUND")
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_batch_vector_accepts_exactly_one_encoding(self):
+        vector = dict(op="vector", id="a")
+        before = self.db.read_bytes()
+        for bad in ({}, {"base64": "!"}, {"vector": [1], "base64": "AACAPw=="}):
+            self.call("batch_atomic", edits=[dict(op="put", id="x", doc={}), {**vector, **bad}],
+                      error="ERR_INVALID_ARG")
+            self.assertEqual(self.db.read_bytes(), before)
+        self.call("batch_atomic", edits=[dict(vector, base64="AACAPw==")])
+        self.assertEqual(self.call("get", id="@vector/a")["base64"], "AACAPw==")
+        self.assertEqual(self.call("context", vector_id="a")["seeds"][0]["score"], 1)
+
     def test_merge_gates_and_closed_arguments(self):
         self.call("put", id="a", doc={"n": 1, "limit": 4})
         self.call("branch_create", name="agent")

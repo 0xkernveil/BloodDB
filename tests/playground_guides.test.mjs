@@ -456,6 +456,21 @@ test("saved field history and read-only retrieval preserve the pin even with opt
   assert.equal(ui.position.textContent, position);
 });
 
+test("console distinguishes raw output from an ID or branch named --raw", async t => {
+  const {controls: ui} = await mount(t);
+  const run = async line => {
+    ui.query.value = line;
+    await ui.command.listeners.submit({preventDefault() {}});
+    assert.ok(ui.notice.hidden, ui.notice.textContent);
+  };
+  await run("put --raw --type text hello");
+  await run("branch create --raw");
+  await run("get --raw --branch --raw");
+  assert.match(ui.context.textContent, /^--raw rev /);
+  await run("get --raw --raw --branch --raw");
+  assert.equal(ui.result.textContent, "hello");
+});
+
 test("pinned console recognizes merge previews only at option boundaries", async t => {
   const {controls: ui} = await mount(t);
   const run = async line => {

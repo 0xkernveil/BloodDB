@@ -61,6 +61,29 @@ class RetrievalSDK(StoreCase):
         self.addCleanup(self.reader.close)
         self.adapters = [Database(self.db), self.reader]
 
+    def test_merge_requires_explicit_types_before_selecting_or_writing(self):
+        for name in ("23", "False"):
+            self.raw("branch", "create", name)
+        self.raw("put", "change", "{}", "--branch", "23")
+        before = self.db.read_bytes()
+        for db in self.adapters:
+            for call in (lambda: db.review(23), lambda: db.review("23", into=False),
+                         lambda: db.merge(23), lambda: db.merge("23", branch=False),
+                         lambda: db.merge("23", preview=None), lambda: db.merge("23", preview="false")):
+                with self.subTest(adapter=type(db).__name__), self.assertRaises(TypeError):
+                    call()
+                self.assertEqual(self.db.read_bytes(), before)
+            self.assertEqual(db.merge("23", branch="False", preview=True)["changes"], 1)
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_large_rejected_input_does_not_bleed_into_next_frame(self):
+        data = bytes(range(256)) * 8192 + b"tail"
+        with self.assertRaises(BloodDBError) as caught:
+            self.reader.put("payload", data, "--if-head", 0)
+        self.assertEqual(caught.exception.code, "ERR_HEAD_CHANGED")
+        self.reader.put("payload", data[::-1])
+        self.assertEqual(Database(self.db).get("payload"), data[::-1])
+
     def test_gate_refusal_drops_selected_view_before_next_session_write(self):
         for name in ("target", "source"):
             self.raw("branch", "create", name)

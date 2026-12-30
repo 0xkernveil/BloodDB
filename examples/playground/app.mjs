@@ -290,19 +290,24 @@ function mergePreview(args) {
 
 // A query, ID, prefix or predicate can itself look like an option. Scan
 // option positions, allowing switches such as --explain without an operand.
-function explicitView(args) {
+function hasReadOption(args, match) {
   const op = args[0];
   const vectorSearch = op === "vector" && args[1] === "search";
-  const retrieval = op === "search" || op === "context" || vectorSearch;
   let i = vectorSearch && args[2] === "--id" ? 4 :
     ["vector", "edge"].includes(op) ? 3 : ["get", "history", "blame"].includes(op) ? 2 : 1;
   while (i < args.length) {
     const option = args[i];
-    if (["--branch", "--snapshot", "--commit"].includes(option) ||
-        (retrieval && ["--at", "--rev"].includes(option))) return true;
+    if (match.includes(option)) return true;
     i += ["--explain", "--incoming", "--raw", "--all-revisions", "--keys"].includes(option) ? 1 : 2;
   }
   return false;
+}
+
+function explicitView(args) {
+  const retrieval = ["search", "context"].includes(args[0]) || args[0] === "vector" && args[1] === "search";
+  const views = ["--branch", "--snapshot", "--commit"];
+  if (retrieval) views.push("--at", "--rev");
+  return hasReadOption(args, views);
 }
 
 async function run(e) {
@@ -325,7 +330,8 @@ async function run(e) {
     snapshot = null;
     refresh(op === "put" ? args[1] : current, false);
   }
-  if (args.includes("--raw") || !result.length) report("", result.length ? text(result) : "No results");
+  const rawOutput = (op === "get" || op === "vector" && args[1] === "get") && hasReadOption(args, ["--raw"]);
+  if (rawOutput || !result.length) report("", result.length ? text(result) : "No results");
   else {
     const raw = text(result);
     let parsed;

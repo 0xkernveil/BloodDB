@@ -141,6 +141,7 @@ function database(backend, invoke) {
     if (!(data instanceof Uint8Array) && typeof data !== "string") {
       throw new TypeError("Expected a string or byte input");
     }
+    if (typeof data === "string" && !data.isWellFormed()) throw new TypeError("Malformed Unicode input");
     try {
       return invoke(args, data);
     } catch (error) {
@@ -189,7 +190,6 @@ function database(backend, invoke) {
     put(id, value, options = {}) {
       const kind = value instanceof Uint8Array ? "bytes" : typeof value === "string" ? "text" : "json";
       const data = kind === "json" ? encode(record(value)) : value;
-      if (kind === "text" && !value.isWellFormed()) throw new TypeError("Malformed Unicode text");
       return json(["put", id, "--type", kind, "--stdin", ...flags(options, write)], data);
     },
     get(id, options = {}) { return json(["get", id, ...flags(options, [...view, "rev"])]); },

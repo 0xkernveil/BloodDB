@@ -29,6 +29,7 @@ assert.equal(db.json(["diff", "snapshot:base", "@"]).count, 1);
 const binary = Uint8Array.from({length: 190000}, (_, i) => (i * 3) & 255);
 db.json(["put", "bin", "--type", "bytes", "--stdin"], binary);
 assert.deepEqual(db.execute(["get", "bin", "--raw"]), binary);
+assert.throws(() => db.execute(["put", "item", "--type", "text", "--stdin"], "\udfff"), TypeError);
 const before = db.image();
 assert.throws(() => db.json(["batch", "--atomic"], '{"op":"delete","id":"task"}\n!'), {code:"ERR_INVALID_JSON"});
 assert.deepEqual(db.image(), before);
