@@ -1,0 +1,83 @@
+namespace blooddb
+
+// Owned by the same validated file as PageCache. Offsets identify candidates
+// only. Recheck the tag, key and enclosing commit before reusing a row.
+@derive(Copy)
+priv struct Posting { row: u64, count: u64 }
+priv struct IndexedRow { head: Entry, rev: u64, size: u64, length: u64 }
+priv struct Postings {
+    terms: Terms
+    offsets: Map<u64, u64>
+    rows: Vec<IndexedRow> = []
+    lists: Vec<Vec<Posting>> = []
+    size: u64 = 0
+}
+
+priv fn add_postings(mut index: Postings, e: Entry, row: Row, raw: [u8]) fails { Error } {
+    index.terms.length = 0
+    if row.h.kind == 3 {
+        std.bytes.validate_utf8(raw) catch { std.Malformed { .. } => fail err("ERR_CORRUPT") }
+        tokenize(mut index.terms, raw, false)?
+    } else {
+        let p = std.json.Pull.with_surrogates(raw, .Reject)
+        json_terms(mut p, mut index.terms, 0) catch { std.json.Bad { .. } => fail err("ERR_CORRUPT"), _ => ? }
+        if !p.at_end() { fail err("ERR_CORRUPT") }
+    }
+    index.size += index.terms.touched.len()
+    if index.size > MAX_REUSED_FREQUENCIES { fail err("INDEX_FULL") }
+    while index.lists.len() < index.terms.counts.len() { index.lists.push([]) }
+    let pos = index.rows.len()
+    for term in index.terms.touched {
+        index.lists[term].push(Posting { row: pos, count: index.terms.counts[term] })
+        index.terms.counts[term] = 0
+    }
+    index.terms.touched.clear()
+    index.offsets.insert(e.link.at, pos)
+    index.rows.push(IndexedRow { head: e.clone(), rev: row.h.rev, size: row.h.size, length: index.terms.length })
+}
+
+// Membership and tie order are local to the selected view and prefix.
+// Unchanged row postings can therefore serve multiple branches and snapshots.
+priv fn project_postings(fd: std.os.Fd, db: Database, mut index: Postings, entries: [Entry], terms: Terms, mut c: Corpus)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let w = window()
+    let ranks: Vec<u64> = []
+    for _ in index.rows { ranks.push(entries.len) }
+    for i in 0..entries.len {
+        let e = entries[i]
+        if db.memory && std.text.starts_with(e.key, VECTOR_PREFIX) { continue }
+        if index.offsets.get_cloned(e.link.at) is .Some(pos) {
+            let old = index.rows[pos].head
+            if !same_link(old.link, e.link) || old.key != e.key || e.link.at >= db.view.point.at ||
+                index.rows[pos].rev > db.view.state.latest || index.rows[pos].size > db.view.point.at - e.link.at {
+                fail err("ERR_CORRUPT")
+            }
+            ranks[pos] = i
+            c.total += index.rows[pos].length
+        } else {
+            let .Some(row) = visible_row(fd, db, mut w, e.link, e.key, db.view.state.latest, true)? else { continue }
+            if row.h.kind != 1 && row.h.kind != 3 { continue }
+            if index.rows.len() >= MAX_REUSED_ROWS { fail err("INDEX_FULL") }
+            add_postings(mut index, e, row, payload(w, row))?
+            ranks.push(i)
+            c.total += index.terms.length
+        }
+        c.n += 1
+    }
+    let positions: Map<u64, u64> = Map.new()
+    let words = terms.index.keys_view()
+    for j in 0..words.len {
+        let .Some(term) = index.terms.index.index_of_slice_opt(words[j]) else { continue }
+        for item in index.lists[term] {
+            let rank = ranks[item.row]
+            if rank == entries.len { continue }
+            let pos = positions.get_cloned(item.row) ?? c.docs.len()
+            if pos == c.docs.len() {
+                positions.insert(item.row, pos)
+                c.docs.push(MatchDoc { id: entries[rank].key.clone(), order: rank, length: index.rows[item.row].length, matches: [] })
+            }
+            c.docs[pos].matches.push(Frequency { term: j, count: item.count })
+            c.df[j] += 1
+        }
+    }
+}

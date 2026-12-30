@@ -199,6 +199,28 @@ priv fn read_corpus(fd: std.os.Fd, db: Database, target: u64, prefix: str, mut p
             entries.append_move(move more)
         }
     }
+    // Filtered reads, historical ceilings and hybrid explanations need
+    // payloads or nonmatching documents. Retain the scan as their oracle.
+    if db.keep_view && !filtered && target == db.view.state.latest && !(plan.explain && hybrid) &&
+        entries.len() <= MAX_REUSED_ROWS && !entries.is_empty() {
+        let index = pc.postings.take() ?? Postings {
+            terms: Terms { index: std.SecureMap.with_key(db.seed), building: true }, offsets: Map.new()
+        }
+        let complete = true
+        project_postings(fd, db, mut index, entries, plan.terms, mut c) catch {
+            Error { code, .. } if code == "INDEX_FULL" => { complete = false }
+            _ => ?
+        }
+        if complete {
+            pc.postings = .Some(move index)
+            if hybrid { entries.retain(|e: Entry| -> bool { std.text.starts_with(e.key, VECTOR_PREFIX) }) }
+            else { entries.clear() }
+            plan.previous.clear()
+        } else {
+            c = Corpus { df: plan.terms.counts.clone() }
+            for _ in plan.hybrids { c.scores.push([]) }
+        }
+    }
     let ranked = reuse_channels(mut entries, mut c, mut plan)
     let w = window()
     let order = physical_order(entries)

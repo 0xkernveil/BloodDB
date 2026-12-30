@@ -92,6 +92,8 @@ priv struct PageCache {
     file_tag: u32 = 0
     capacity: u64 = 8
     slots: Vec<PageSlot> = []
+    postings: Option<Postings> = .None
+    incoming: Option<Incoming> = .None
 }
 
 priv fn cached_page(fd: std.os.Fd, link: Link, upper: u64, level: u64, mut cache: PageCache)

@@ -9,6 +9,8 @@ priv struct Terms {
     length: u64 = 0
     lengths: u64 = 0
     initials: u64 = 0
+    building: bool = false
+    dictionary_bytes: u64 = 0
 }
 
 priv fn folded(mut token: std.bytes.Bytes, raw: [u8]) {
@@ -40,7 +42,11 @@ priv fn folded(mut token: std.bytes.Bytes, raw: [u8]) {
 priv fn count_token(mut terms: Terms, word: [u8], query: bool) fails { Error } {
     let pos = terms.index.index_of_slice_opt(word) ?? terms.counts.len()
     if pos == terms.counts.len() {
-        if !query { return }
+        if !query && !terms.building { return }
+        if terms.building {
+            terms.dictionary_bytes += word.len
+            if terms.dictionary_bytes > 4194304 || pos >= 65536 { fail err("INDEX_FULL") }
+        }
         terms.index.insert(std.slice.to_vec(word), true)
         terms.counts.push(0)
         terms.lengths = terms.lengths | (1u64 << (word.len & 63))
@@ -78,7 +84,7 @@ priv fn tokenize(mut terms: Terms, raw: [u8], query: bool) fails { Error } {
         fold = false
         // Every supported fold preserves byte length. Collisions in either
         // mask only cost a lookup. Cyrillic can change the lead byte.
-        if !query {
+        if !query && !terms.building {
             if (terms.lengths & (1u64 << ((i - from) & 63))) == 0 { continue }
             let first = raw[from]
             let initial = if first >= 'A' && first <= 'Z' { first + 32 } else { first }

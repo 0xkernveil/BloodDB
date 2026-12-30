@@ -47,6 +47,18 @@ def smoke(path):
         assert mem.search("p")["hits"][0]["id"] == "p"
         assert mem.edges("q", "--incoming")[0]["from"] == "p"
         assert mem.result("verify")["ok"]
+        oracle = Database(path.with_suffix(".memory.bdb"), buffered=True)
+        mem.result("snapshot", "create", "base")
+        for i in range(5):
+            for view in ([], ["--commit", "1"], ["--snapshot", "base"], ["--at", "2"]):
+                for args in (["search", "--text", "first second", "--vector", "[1,0,0,0]"],
+                             ["context", "--text", "first", "--direction", "in"],
+                             ["context", "--text", "first", "--direction", "both", "--relation", "mentions"]):
+                    assert mem.execute(*args, *view) == oracle.execute(*args, *view)
+            mem.batch([dict(op="put", id="p", text="first" if i % 2 else "second"),
+                       {"op": "edge", "from": str(i), "relation": "mentions", "to": "p"}])
+        oracle.put("p", {"note": "external"})
+        assert mem.search(text="external") == oracle.search(text="external")
 
     gone = path.with_name("gone.bdb")
     session = Session(gone, buffered=True)

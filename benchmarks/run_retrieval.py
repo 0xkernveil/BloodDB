@@ -310,6 +310,11 @@ def context_case(tmp, report, args, sdk, lib):
                                  seeds=8, nodes=32, edges=24, hops=1)
         measure(report, "context_one_hop", args.rounds, call)
         assert report["metrics"]["context_one_hop"]["sha256"] == digest(canonical(expected))
+        if args.incoming:
+            def incoming():
+                return s.context(text="reference", snapshot="base", limit=8, relation="cites", direction="in")
+            assert len(incoming()["edges"]) == 8
+            measure(report, "context_incoming", args.rounds, incoming)
     assert before == sha(path)
 
 
@@ -391,7 +396,10 @@ def main():
     scope.add_argument("--only", nargs="+", help="Run selected metric names")
     scope.add_argument("--supplement", action="store_true", help="Only dense, shuffled, hybrid, mixed-dimension and pending-history controls")
     scope.add_argument("--context", choices=("composed", "native"), help="Pinned graph workflow only")
+    parser.add_argument("--incoming", action="store_true", help="Also time snapshot reverse traversal")
     args = parser.parse_args()
+    if args.incoming and args.context != "native":
+        parser.error("--incoming requires --context native")
     if args.supplement:
         args.only = SUPPLEMENT
     if not __debug__ or args.rounds < 1:

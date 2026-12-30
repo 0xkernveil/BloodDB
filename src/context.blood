@@ -26,9 +26,11 @@ priv fn traversal_option(mut o: Traversal, flag: str, arg: str) fails { Error } 
 }
 
 // Outgoing adjacency is a key range. For reverse traversal group the key
-// offsets by target once per call, preserving encoded key order in each
+// offsets by target once per selected tip, preserving encoded key order in each
 // bucket. Neither document bodies nor edge properties enter this directory.
 priv struct Incoming {
+    point: Link = Link {}
+    decoded: std.SecureMap<str, str>
     keys: Vec<Entry> = []
     buckets: Vec<Vec<u64>> = []
     targets: std.SecureMap<str, u64>
@@ -36,16 +38,26 @@ priv struct Incoming {
 
 priv fn reverse_edges(fd: std.os.Fd, db: Database, o: Traversal, mut pc: PageCache)
     -> Incoming needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let index = Incoming { targets: std.SecureMap.with_key(db.seed) }
+    let index = Incoming { targets: std.SecureMap.with_key(db.seed), decoded: std.SecureMap.with_key(db.seed) }
     if o.direction == "out" { return index }
+    // Keep decoded destinations across commits. Reproject buckets from
+    // the selected ordered heads only when the immutable tip changes.
+    if pc.incoming.take() is .Some(prior) {
+        if same_link(prior.point, db.view.point) { return prior }
+        if prior.decoded.len() < MAX_REUSED_ROWS { std.mem.swap(mut index.decoded, mut prior.decoded) }
+    }
+    index.point = db.view.point
     index.keys = entries_cached(fd, db.view, EDGE_PREFIX, mut pc)?
     for i in 0..index.keys.len() {
-        let edge = parse_edge(index.keys[i].key) catch { Error { .. } => fail err("ERR_CORRUPT") }
-        if !o.relation.is_empty() && edge.relation != o.relation { continue }
-        if !std.text.starts_with(edge.source, o.prefix) || !std.text.starts_with(edge.target, o.prefix) { continue }
-        let pos = index.targets.get_cloned_str(edge.target) ?? index.buckets.len()
+        let key = index.keys[i].key
+        let target = if index.decoded.get_cloned_str(key) is .Some(saved) { saved } else {
+            let edge = parse_edge(key) catch { Error { .. } => fail err("ERR_CORRUPT") }
+            if db.keep_view && index.decoded.len() < MAX_REUSED_ROWS { index.decoded.insert(key.clone(), edge.target.clone()) }
+            edge.target.clone()
+        }
+        let pos = index.targets.get_cloned_str(target) ?? index.buckets.len()
         if pos == index.buckets.len() {
-            index.targets.insert(move edge.target, pos)
+            index.targets.insert(move target, pos)
             index.buckets.push([])
         }
         index.buckets[pos].push(i)
@@ -141,6 +153,14 @@ priv fn expand_edges(fd: std.os.Fd, db: Database, o: Traversal, mut g: Expansion
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     if g.queue.is_empty() { return }
     let reverse = reverse_edges(fd, db, o, mut pc)?
+    walk_edges(fd, db, o, reverse, mut g, mut pc)?
+    if db.keep_view && o.direction != "out" && reverse.keys.len() <= MAX_REUSED_ROWS {
+        pc.incoming = .Some(move reverse)
+    }
+}
+
+priv fn walk_edges(fd: std.os.Fd, db: Database, o: Traversal, reverse: Incoming, mut g: Expansion, mut pc: PageCache)
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let w = window()
     let start: u64 = 0
     for hop in 0..o.hops {
