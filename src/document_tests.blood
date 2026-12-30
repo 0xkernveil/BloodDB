@@ -31,3 +31,26 @@ test "strict keys, escaped equivalents, depth and extracting a string ID" {
     }
     assert validation("{\"k\":$s}") == "ERR_LIMIT_EXCEEDED"
 }
+
+test "merge_json rejects duplicate keys and trailing bytes" {
+    let key = std.crypto.SipKey.from_bytes([1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8])
+    let conflicts: Vec<str> = []
+    let dup_ok = try {
+        let _ = combine_fields("{\"role\":\"user\"}", "{\"role\":\"user\",\"role\":\"admin\"}", "{\"role\":\"user\"}", key, mut conflicts)?
+        false
+    } catch {
+        Error { code: "ERR_DUPLICATE_KEY", .. } => true
+        _ => false
+    }
+    assert dup_ok
+
+    let trail_ok = try {
+        let _ = combine_fields("{\"a\":1}", "{\"a\":1} garbage", "{\"a\":1}", key, mut conflicts)?
+        false
+    } catch {
+        std.json.Bad { .. } => true
+        Error { code: "ERR_CORRUPT", .. } => true
+        _ => false
+    }
+    assert trail_ok
+}
