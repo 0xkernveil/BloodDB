@@ -10,11 +10,13 @@ priv fn split_fields(raw: [u8], seed: std.crypto.SipKey, mut names: std.SecureMa
     p.enter_object()?
     while p.next_field_key()? is .Some(k) {
         let name = std.json.key_str(k)?
+        if fields.contains_str(name) { fail err("ERR_DUPLICATE_KEY") }
         let field = checked_utf8(p.read_raw()?)?
         names.insert(name.clone(), true)
         fields.insert(move name, move field)
         if names.len() > MAX_ROWS { fail err("ERR_LIMIT_EXCEEDED") }
     }
+    if !p.at_end() { fail err("ERR_CORRUPT") }
     fields
 }
 
