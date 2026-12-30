@@ -35,22 +35,24 @@ test "strict keys, escaped equivalents, depth and extracting a string ID" {
 test "merge_json rejects duplicate keys and trailing bytes" {
     let key = std.crypto.SipKey.from_bytes([1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8])
     let conflicts: Vec<str> = []
-    let dup_ok = try {
+    let dup_code = try {
         let _ = combine_fields("{\"role\":\"user\"}", "{\"role\":\"user\",\"role\":\"admin\"}", "{\"role\":\"user\"}", key, mut conflicts)?
-        false
+        "ok"
     } catch {
-        Error { code: "ERR_DUPLICATE_KEY", .. } => true
-        _ => false
+        Error { code, .. } => code
+        std.json.Bad { .. } => "ERR_JSON_BAD"
     }
-    assert dup_ok
+    assert dup_code == "ERR_DUPLICATE_KEY"
 
-    let trail_ok = try {
+    let trail_code = try {
         let _ = combine_fields("{\"a\":1}", "{\"a\":1} garbage", "{\"a\":1}", key, mut conflicts)?
-        false
+        "ok"
     } catch {
-        std.json.Bad { .. } => true
-        Error { code: "ERR_CORRUPT", .. } => true
-        _ => false
+        Error { code, .. } => code
+        std.json.Bad { .. } => "ERR_JSON_BAD"
     }
-    assert trail_ok
+    assert trail_code == "ERR_CORRUPT" || trail_code == "ERR_JSON_BAD"
+
+    let ws_merged = combine_fields("{\"a\":1}", "{\"a\":2} \n", "{\"a\":1}", key, mut conflicts)?
+    assert ws_merged is .Some(_)
 }
