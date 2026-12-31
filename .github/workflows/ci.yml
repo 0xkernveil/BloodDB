@@ -2,8 +2,24 @@ name: BloodDB CI
 
 on:
   pull_request:
+    paths-ignore:
+      - "README.md"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - "CONTRIBUTING.md"
+      - "AGENTS.md"
+      - "docs/**"
+      - "benchmarks/*.md"
   push:
     branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - "CONTRIBUTING.md"
+      - "AGENTS.md"
+      - "docs/**"
+      - "benchmarks/*.md"
   workflow_dispatch:
 
 permissions:
