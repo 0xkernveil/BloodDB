@@ -19,6 +19,20 @@ Indexing added 1,628.25 bytes per update on one branch and 1,479 on 16. Compacti
 
 Five consecutive runs gave [identical reports](../benchmarks/results/branch-space-linux.json) on BloodDB v0.7.0 (`809feab`), Blood 0.0.23 (`304e45c1`), Clang 23.1.7 and Python 3.14.10. Host: Arch Linux x86-64 7.3.10-arch1-1, Ryzen AI 9 HX 370, Btrfs. No cache eviction or timing measurements.
 
+## Peak memory for branch reads on Linux
+
+After `make bootstrap`, run these commands from the repository root with Python assertions enabled:
+
+```sh
+make build
+cc -std=c11 -O2 -Wall -Wextra -Werror benchmarks/peak.c -o build/peak
+python3 benchmarks/history.py
+```
+
+The [driver](../benchmarks/history.py) seeds 2,048 keys, takes a snapshot and distributes 128 atomic batches of 128 edits across four sibling branches (seed 42, buffered writes). Each indexed and unindexed pair uses the same edits. The update pool covers either the first 128 keys or all 2,048. The driver checks the snapshot and each branch, then reads `w0` with a full history export, a `k00` prefix export and a scan. It checks every read against the generated revisions or latest documents.
+
+Each JSON line includes the logical file length, normalized output hash and ten peak RSS samples after one warmup. The [helper](../benchmarks/peak.c) uses Linux `wait4` to measure one fresh CLI child in KiB. This includes startup, opening the file and producing output, but not the Python reader. The OS cache is not flushed. These small fixtures do not establish a RAM budget.
+
 ## Multi-branch CLI reads
 
 On macOS arm64, run `make benchmark-get-many` with Python assertions enabled. The [driver](../benchmarks/run_get_many.py) builds fresh format 2 fixtures with 1, 10 and 100 sibling branches. Seed 42 shuffles creation order. Each branch has a distinct JSON value for `meta`. Setup uses default durable writes and verification outside the timer.
