@@ -58,3 +58,38 @@ test "padding validation checks every byte across scalar and bulk boundaries" {
         bytes[size + 1] = 0
     }
 }
+
+priv fn reseal_header(bytes: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(FILE_HEADER)
+    out.push_bytes(bytes[0..60])
+    seal(mut out)
+    out
+}
+
+test "check_file rejects unsupported version or header size with valid CRC and decode_body checks id_len bound" {
+    let uuid: Vec<u8> = []
+    for i in 0..16u64 { uuid.push(i.to_u8()) }
+    let base = std.bytes.Bytes.into_vec(file_header(uuid)?)
+
+    // Unsupported version (2) with valid header_len (64) and valid CRC.
+    let bad_ver = base.clone()
+    bad_ver[8] = 2
+    bad_ver[9] = 0
+    let ver_res = try check_file(reseal_header(bad_ver))
+    assert ver_res is .Err(Error { code: "ERR_UNSUPPORTED_VERSION", .. })
+
+    // Unsupported header_len (128) with valid version (1) and valid CRC.
+    let bad_len = base.clone()
+    bad_len[10] = 128
+    bad_len[11] = 0
+    let len_res = try check_file(reseal_header(bad_len))
+    assert len_res is .Err(Error { code: "ERR_UNSUPPORTED_VERSION", .. })
+
+    // Direct decode_body call where h.size (44) < 44 + h.id_len (48) even with valid CRC.
+    let raw = std.bytes.Bytes.with_capacity(44)
+    raw.resize(40, 0)
+    seal(mut raw)
+    let bad_frame = Frame { rev: 1, prev: 0, size: 44, id_len: 4, deleted: false, kind: 1 }
+    let body_res = try decode_body(raw, bad_frame)
+    assert body_res is .Err(Error { code: "ERR_CORRUPT", .. })
+}
