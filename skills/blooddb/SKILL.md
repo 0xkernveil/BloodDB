@@ -174,9 +174,9 @@ get-many DB (--branches NAME[,NAME...] | --branches-prefix PREFIX) --keys KEY[,K
 history DB ID [VIEW]
 delete DB ID [WRITE]
 restore DB ID --rev N [WRITE]
-scan DB [--keys] [--prefix KEY] [VIEW]
+scan DB [--keys] [--prefix KEY] [--where PREDICATE]... [VIEW]
 import DB JSONL --id-field FIELD [WRITE]
-export DB --format jsonl [--all-revisions] [--prefix KEY] [VIEW]
+export DB --format jsonl [--all-revisions | --where PREDICATE...] [--prefix KEY] [VIEW]
 batch DB [--atomic] [WRITE]
 ```
 

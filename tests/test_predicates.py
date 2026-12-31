@@ -4,7 +4,7 @@ import json
 import operator
 import random
 
-from native import StoreCase, lines
+from native import StoreCase, lines, records
 
 
 def ids(result):
@@ -64,6 +64,37 @@ class Predicates(StoreCase):
             self.fail_with("ERR_LIMIT_EXCEEDED", *args, "--where", s)
         self.fail_with("ERR_LIMIT_EXCEEDED", *args, *(["--where", "a?"] * 17))
 
+
+class FilteredListing(StoreCase):
+    def test_scan_and_export_match_only_live_json_documents(self):
+        self.db = self.dir / "memory.bdb"
+        self.raw("init", "--memory")
+        self.atomic(*(dict(op="put", id=f"{p}/{i}", doc={"n": i, "team": "red" if i % 2 else "blue"})
+                      for p in "ab" for i in range(4)),
+                    dict(op="put", id="text", text="red"), dict(op="put", id="bytes", base64="AA=="),
+                    dict(op="vector", id="a/1", vector=[1]),
+                    {"op": "edge", "from": "a/1", "relation": "r", "to": "a/3", "doc": {"n": 1, "team": "red"}})
+        self.raw("snapshot", "create", "base")
+        self.raw("delete", "a/1")
+        self.raw("put", "b/2", '{"n":2,"team":"red"}')
+        red = ("--where", "team=red")
+        cases = {(): ["a/3", "b/1", "b/2", "b/3"], ("--prefix", "b/", "--where", "n>=2"): ["b/2", "b/3"],
+                 ("--snapshot", "base"): ["a/1", "a/3", "b/1", "b/3"], ("--where", "missing?"): [],
+                 ("--prefix", "@edge/"): []}
+        before = self.db.read_bytes()
+        for args, expected in cases.items():
+            with self.subTest(args=args):
+                rows = records(self.raw("scan", *red, *args))
+                self.assertEqual([row["id"] for row in rows], expected)
+                everything = records(self.raw("scan", *(x for x in args if x not in ("--where", "n>=2", "missing?"))))
+                self.assertEqual(rows, [row for row in everything if row["id"] in expected])
+                self.assertEqual(records(self.raw("export", "--format", "jsonl", *red, *args)), rows)
+                keys = records(self.raw("scan", "--keys", *red, *args))
+                self.assertEqual([row["id"] for row in keys], expected)
+        for args in (("scan", "--where", "a.."), ("get", "a/3", *red), ("history", "a/3", *red),
+                     ("export", "--format", "jsonl", "--all-revisions", *red)):
+            self.fail_with("ERR_INVALID_ARG", *args)
+        self.assertEqual(self.db.read_bytes(), before)
 
 class FilteredMemory(StoreCase):
     filters = ("--prefix", "p/", "--where", "meta.group=red", "--where", "meta.priority>=2", "--where", "tags~=test")

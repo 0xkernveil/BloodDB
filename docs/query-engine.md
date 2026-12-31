@@ -44,12 +44,13 @@ The serialized hit list is capped at 16 MiB. Use a smaller limit or fewer query 
 
 ## Filtering by metadata
 
-Any number from 1 to 16 of the following `--where` predicates can be combined with `--prefix` on `search`, `vector search`, `context`, `search-diff`, `bisect` and `eval`. Every predicate must match the **same live JSON document** in the selected view. No index or format change is required.
+Any number from 1 to 16 of the following `--where` predicates can be combined with `--prefix` on `scan`, `export`, `search`, `vector search`, `context`, `search-diff`, `bisect` and `eval`. Every predicate must match the **same live JSON document** in the selected view. No index or format change is required.
 
 ```sh
 blooddb search notes.bdb --text install --where 'meta.priority>=3' --where 'tags~="guide"'
 blooddb vector notes.bdb search '[1,0]' --prefix docs/ --where 'team=red' --where 'owner?'
 blooddb eval notes.bdb --compare snapshot:base branch:draft --suite cases.jsonl --where 'published=true'
+blooddb scan notes.bdb --keys --prefix docs/ --where 'status=open'
 ```
 
 | Expression | Match |
@@ -64,7 +65,7 @@ The right side of `=`, `!=`, `<`, `<=`, `>` or `>=` can be a path prefixed with 
 
 Paths are case-sensitive object keys separated by dots. Each component starts with an ASCII letter, underscore or non-ASCII character. Following characters may also include ASCII digits and hyphens. Literal dots inside a key and array indexing are unsupported. Each predicate is limited to 4,096 UTF-8 bytes and 16 path components. Use a JSON scalar for a value. Surrounding JSON whitespace (space, tab, CR and LF) is ignored for scalar literals and bare identifiers. A bare identifier following the same character rules is string shorthand, except for `true`, `false` and `null`. Quote strings such as `"true"`, `"123"`, `"NaN"` and `"two words"` explicitly. Escapes in strings and keys are decoded. JSON numbers must pass document validation. Predicates compare the original decimal digits, so `1e0` equals `1.0` and `9007199254740993` differs from `9007199254740992`. The independent `find --eq` index keeps its existing spelling-based semantics.
 
-Missing paths fail every predicate, including `!=`. A filter excludes text and byte rows, deleted documents, orphan embeddings and reserved memory rows. BM25 statistics and both ranks are computed **after** filtering. For vector-only search, `scanned` counts eligible vectors of matching dimension and `skipped_dimensions` counts eligible vectors of other dimensions. A query vector supplied by `--id` is read at the requested view even when that ID is outside the result filter. Select at most one of `--branch`, `--snapshot`, `--commit` or `--rev` (`--at`). Unfiltered searches retain their v0.7.0 semantics. Eval applies the same filters to every query and keeps the supplied relevance denominators.
+Missing paths fail every predicate, including `!=`. A filter excludes text and byte rows, deleted documents, orphan embeddings and reserved memory rows. BM25 statistics and both ranks are computed **after** filtering. For vector-only search, `scanned` counts eligible vectors of matching dimension and `skipped_dimensions` counts eligible vectors of other dimensions. A query vector supplied by `--id` is read at the requested view even when that ID is outside the result filter. Select at most one of `--branch`, `--snapshot`, `--commit` or `--rev` (`--at`). `scan`, including `--keys`, and `export` list matching documents in key order without ranking. `export --all-revisions` rejects `--where`. Unfiltered searches retain their v0.7.0 semantics. Eval applies the same filters to every query and keeps the supplied relevance denominators.
 
 ## Retrieval regression
 
