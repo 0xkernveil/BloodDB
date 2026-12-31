@@ -22,6 +22,24 @@ def cosine(x, y):
 
 
 class OptIn(StoreCase):
+    def test_batch_distinguishes_repeated_fields_from_conflicting_values(self):
+        self.db = self.dir / "memory.bdb"
+        self.raw("init", "--memory")
+        before = self.db.read_bytes()
+        put = '{"op":"put","id":"a",'
+        edge = '{"op":"edge","from":"a","relation":"r","to":"b",'
+        repeated = [put + '"text":"x","text":"x"}', put + '"text":"x","te\\u0078t":"y"}',
+                    put + '"base64":"AA==","base64":"AA=="}', put + '"doc":{},"doc":{}}',
+                    '{"op":"vector","id":"a","vector":[1],"vector":[1]}',
+                    edge + '"from":"c"}', edge + '"relation":"s"}', edge + '"to":"c"}']
+        conflicting = [put + '"text":"x","doc":{}}', put + '"doc":{},"text":"x"}',
+                       put + '"base64":"AA==","doc":{}}', put + '"text":"x","base64":"AA=="}']
+        for code, rows in (("ERR_DUPLICATE_KEY", repeated), ("ERR_INVALID_ARG", conflicting)):
+            for row in rows:
+                with self.subTest(row=row):
+                    self.fail_with(code, "batch", "--atomic", data=row.encode())
+        self.assertEqual(self.db.read_bytes(), before)
+
     def test_existing_database_has_no_reserved_names(self):
         old = self.db.read_bytes()
         self.assertFalse(self.result("status")["memory"])
