@@ -6,6 +6,14 @@ See [v0.9.0 measurements](../docs/validation.md#retrieval-on-apple-m4) for first
 
 The [v0.8.0-dev record](results/v080-dev.md) includes timings and SHA-256 comparisons against `809feab` on Apple M4.
 
+## Scoped support lookup
+
+After `make bootstrap`, run `make bindings` and `PYTHONPATH=bindings/python python3 benchmarks/retrieval.py` from the repository root with assertions enabled. The [driver](retrieval.py) runs 16 queries against 128 synthetic documents in one buffered native session. A `live=1` predicate selects 96 documents. The other 32 deliberately match both the words and the vectors. An unfiltered control checks that these distractors can enter the top three.
+
+Each of eight word pairs shares a one-hot vector. Only the first word occurs in the matching live document. Other live documents have unrelated text and perturbed vectors. The driver checks the ordered IDs against the expected lexical matches and cosine rankings. For this fixture, a lexical match already ranks first by vector, so fusion preserves the vector order. An alias has no live lexical hit. These checks measure filter behavior, not real-world relevance or fusion when the channels disagree.
+
+Each JSON line reports the top hits, normalized hash and ten warm batches after an untimed check. Throughput includes Python query construction, native search and decoding the returned IDs. It excludes setup and validation. Compare only runs on the same host and build settings.
+
 ## Capture a baseline
 
 Build the earlier revision with `make -j1 build bindings`. Use a new directory under `build/` for each revision. The following example retains the Apple Silicon artifacts needed to exercise a previous build after switching revisions. Use `libblooddb.so` on Linux for the native-only suite.
