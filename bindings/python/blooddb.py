@@ -175,8 +175,11 @@ class Database:
 
     @staticmethod
     def _embedding(values):
-        if isinstance(values, bytes):
-            return "--f32le", values
+        # Iterating a byte buffer would turn each byte into a component.
+        # Typed views such as memoryview(array("f")) already yield numbers.
+        if (isinstance(values, (bytes, bytearray))
+                or isinstance(values, memoryview) and values.format in ("B", "b", "c")):
+            return "--f32le", bytes(values)
         if isinstance(values, (str, Mapping, Set)):
             raise TypeError("Expected ordered vector components or packed bytes")
         return "--stdin", json.dumps(list(values), allow_nan=False).encode()
