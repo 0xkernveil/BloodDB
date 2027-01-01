@@ -44,6 +44,14 @@ int main(void) {
            3, "ERR_NOT_FOUND");
     expect("[\"get-many\",\"ffi.bdb\",\"--branches\",\"main\",\"--keys\",\"a\\u0000b\"]",
            2, "ERR_INVALID_ARG");
+    expect("[\"changes\",\"ffi.bdb\",\"--branch\",\"work\",\"--since\",\"1\"]", 0, "\"cursor\":4");
+    uint8_t bundle[sizeof output];
+    uint32_t len = run("[\"bundle-create\",\"ffi.bdb\",\"work\"]", NULL, 0, 0);
+    memcpy(bundle, output, len);
+    run("[\"bundle-inspect\",\"unused.bdb\"]", bundle, len, 0);
+    assert(strstr((const char *)output, "\"bytes\":1"));
+    run("[\"bundle-apply\",\"ffi.bdb\",\"--dry-run\"]", bundle, len, 0);
+    assert(strstr((const char *)output, "\"dry_run\":true"));
     expect("[\"merge\",\"ffi.bdb\",\"work\"]", 0, "\"changes\":1");
     uint32_t n = run("[\"get\",\"ffi.bdb\",\"task\",\"--raw\"]", NULL, 0, 0);
     assert(n == sizeof data && memcmp(data, output, n) == 0);

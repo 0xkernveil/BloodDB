@@ -28,6 +28,19 @@ for (const backend of ["cli", "wasm"]) {
     return db;
   }
 
+  test(backend + " / sealed bundle between volumes", async t => {
+    const db = await fresh(t, true), target = await fresh(t, true);
+    db.branch("dev");
+    db.put("blob", new Uint8Array([0,255]), {branch:"dev"});
+    const bytes = db.bundleCreate("dev");
+    assert.equal(target.bundleInspect(bytes).ops.bytes, 1);
+    target.bundleApply(bytes, {ifHead:0, createBranch:"review"});
+    assert.deepEqual([...target.getRaw("blob", {branch:"review"})], [0,255]);
+    assert.equal(target.verify().ok, true);
+    bytes[10] ^= 1;
+    assert.throws(() => target.bundleApply(bytes));
+  });
+
   test(backend + " / changes resume on a branch", async t => {
     const db = await fresh(t, true);
     db.branch("dev");

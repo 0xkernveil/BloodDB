@@ -16,7 +16,7 @@ LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/l
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get get_many history blame "
-         "delete batch_atomic changes diff review search_diff bisect eval merge restore vector_put vector_search search context edge_put edge_list verify")
+         "delete batch_atomic bundle_create bundle_inspect bundle_apply changes diff review search_diff bisect eval merge restore vector_put vector_search search context edge_put edge_list verify")
 
 
 def line(value):
@@ -292,6 +292,15 @@ class Workflows(StdioCase):
         super().setUp()
         self.start("--db", self.db, "--backend", "cli")
         self.call("init", memory=True)
+
+    def test_inline_bundle(self):
+        self.call("branch_create", name="dev")
+        self.call("put", branch="dev", id="a", text="one")
+        bundle = self.call("bundle_create", source="dev")["bundle"]
+        self.assertEqual(self.call("bundle_inspect", bundle=bundle)["count"], 1)
+        self.call("bundle_inspect", "ERR_INVALID_ARG", path="test")
+        self.call("bundle_apply", bundle=bundle, create_branch="proposal")
+        self.assertEqual(self.call("get", id="a", branch="proposal")["text"], "one")
 
     def test_change_cursor(self):
         self.call("put", id="a", text="one")

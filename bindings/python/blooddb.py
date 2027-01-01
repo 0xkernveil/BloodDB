@@ -128,6 +128,21 @@ class Database:
         except ResponseTooLarge as exc:
             return self.execute("get", key, "--raw", *options, capacity=exc.size)
 
+    def bundle_create(self, source, *, base="@", capacity=33554944):
+        return self.execute("bundle-create", source, "--base", base, capacity=capacity)
+
+    def bundle_inspect(self, bundle, *, capacity=2097152):
+        return self.result("bundle-inspect", data=bundle, capacity=capacity)
+
+    def bundle_apply(self, bundle, *, branch=None, create_branch=None, if_head=None, dry_run=False):
+        args = []
+        for flag, value in (("--branch", branch), ("--create-branch", create_branch), ("--if-head", if_head)):
+            if value is not None:
+                args.extend([flag, value])
+        if dry_run:
+            args.append("--dry-run")
+        return self.result("bundle-apply", *args, data=bundle)
+
     def changes(self, *, branch=None, since=0, prefix="", limit=None, capacity=2097152):
         args = ["--since", since, "--prefix", prefix]
         if branch is not None:

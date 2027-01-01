@@ -228,6 +228,12 @@ export interface Database {
   delete(id: string, options?: Write): WriteResult;
   restore(id: string, rev: number, options?: Write): WriteResult & { restored_from_rev: number };
   batchAtomic(edits: readonly Edit[], options?: Write): WriteResult[];
+  bundleCreate(source: string, options?: {base?: string}): Uint8Array;
+  bundleInspect(bundle: Uint8Array): {format: number; bytes: number; memory: boolean;
+    base: {ref: string; commit: number; sha256: string}; source: {branch: string; commit: number};
+    count: number; ops: Record<string, number>; keys: string[]; prefixes: string[]};
+  bundleApply(bundle: Uint8Array, options?: {branch?: string; createBranch?: string; ifHead?: number; dryRun?: boolean}):
+    {branch: string; commit: number; count: number; dry_run: boolean};
   changes(options?: { branch?: string; since?: number; prefix?: string; limit?: number }): Array<
     {commit: number; rev: number; key: string; op: "put" | "delete"; kind: string; deleted: boolean} |
     {cursor: number; branch: string; count: number; more: boolean}>;

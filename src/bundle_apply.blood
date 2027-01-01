@@ -1,0 +1,114 @@
+namespace blooddb
+
+priv struct ApplyOptions {
+    target: str = ""
+    fork: str = ""
+    expected: Option<u64> = .None
+    dry: bool = false
+    path: str = ""
+}
+
+priv fn apply_options(a: [str]) -> ApplyOptions fails { Error } {
+    let opts = ApplyOptions {}
+    let i: u64 = 2
+    if i < a.len && !std.text.starts_with(a[i], "--") {
+        opts.path = a[i].clone()
+        i += 1
+    }
+    while i < a.len {
+        if a[i] == "--dry-run" && !opts.dry { opts.dry = true; i += 1; continue }
+        if i + 1 >= a.len { fail err("ERR_INVALID_ARG") }
+        let v = a[i + 1]
+        match a[i] {
+            "--branch" if opts.target.is_empty() && valid_name(v) => opts.target = v.clone()
+            "--create-branch" if opts.fork.is_empty() && valid_name(v) => opts.fork = v.clone()
+            "--if-head" if opts.expected.is_none() => opts.expected = .Some(commit_number(v)?)
+            _ => fail err("ERR_INVALID_ARG")
+        }
+        i += 2
+    }
+    opts
+}
+
+priv fn stage_bundle(fd: std.os.Fd, db: Database, d: Bundle, raw: [u8]) -> Tx
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let tx = edit_tx(db)?
+    for e in d.entries {
+        let _ = add_change(fd, db, mut tx, e.key, e.kind, raw[e.start..e.end])?
+    }
+    tx
+}
+
+priv fn fork_bundle(fd: std.os.Fd, mut db: Database, name: str, d: Bundle, raw: [u8]) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let source = db.selected.clone()
+    select_branch(fd, mut db, "")?
+    let fork = begin_tx(db, Operation { op: FORK, name: name.clone(), source })?
+    commit_tx(fd, mut db, fork)?
+    select_branch(fd, mut db, "b/$name")?
+    if !d.entries.is_empty() {
+        let tx = stage_bundle(fd, db, d, raw)?
+        commit_tx(fd, mut db, tx)?
+    }
+    db.view.state.gen
+}
+
+// Format 2 has separate catalog and edit transactions. Publish the pair by
+// renaming a locked copy. The anonymous WASM volume has command-level undo.
+priv fn install_fork(fd: std.os.Fd, mut db: Database, path: str, name: str, d: Bundle, raw: [u8]) -> u64
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let held = writable_metadata(fd)?.file_id()
+    if held.is_none() { return fork_bundle(fd, mut db, name, d, raw)? }
+    let tmp = temporary(path)?
+    let dst = create_new(tmp)?
+    let owned = true
+    errdefer { if owned { discard_temp(tmp) } }
+    defer std.sys.Fs.close(move dst)?
+    std.sys.Fs.lock(dst, .ExclusiveNonBlocking)?
+    let b = std.bytes.Bytes.new()
+    let pos: u64 = 0
+    while pos < db.slot.end {
+        exact(fd, pos, std.num.min(BLOCK, db.slot.end - pos), mut b)?
+        write_full(dst, pos, b)?
+        pos += b.len()
+    }
+    let copy = open2(dst, pos, db.seed, false, false)?
+    select_branch(dst, mut copy, db.selected)?
+    let gen = fork_bundle(dst, mut copy, name, d, raw)?
+    if db.durable { std.sys.Fs.sync(dst, .Stable)? }
+    if writable_metadata(fd)?.file_id() != held || std.sys.Fs.stat(path)?.file_id() != held ||
+        std.sys.Fs.size(fd)? != pos { fail err("ERR_IO") }
+    std.sys.Fs.rename(tmp, path)?
+    owned = false
+    if db.durable { std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(parent_of(path)))? }
+    gen
+}
+
+priv fn apply_bundle(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let opts = apply_options(a)?
+    let raw = bundle_input(opts.path)?
+    let d = parse_bundle(raw, db.seed)?
+    if !opts.target.is_empty() && opts.target != db.current.active { select_branch(fd, mut db, "b/${opts.target}")? }
+    if d.memory != db.memory { fail err("ERR_UNSUPPORTED_VERSION") }
+    if opts.expected is .Some(expected) && expected != db.view.state.gen { fail err("ERR_HEAD_CHANGED") }
+    if d.base != db.view.state.gen || d.digest != std.enc.hex_str(base_hash(fd, db, db.view, mut pc)?) {
+        fail err("ERR_HEAD_CHANGED")
+    }
+    let tx = stage_bundle(fd, db, d, raw)?
+    let gen = d.base
+    let name = if opts.target.is_empty() { db.current.active.clone() } else { opts.target.clone() }
+    if !opts.fork.is_empty() {
+        name = opts.fork.clone()
+        let fork = begin_tx(db, Operation { op: FORK, name: name.clone(), source: db.selected.clone() })?
+        let _ = prepare(fd, db, fork)?
+        if !opts.dry { gen = install_fork(fd, mut db, a[1], name, d, raw)? }
+    } else if tx.count > 0 {
+        let pubn = prepare(fd, db, tx)?
+        if !opts.dry {
+            publish(fd, mut db, tx, pubn)?
+            gen = db.view.state.gen
+        }
+    }
+    out("{\"branch\":${std.json.encode(name)},\"commit\":$gen,\"count\":${tx.count},\"dry_run\":${opts.dry}}")?
+}

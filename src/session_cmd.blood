@@ -43,7 +43,7 @@ priv fn drop_cache(mut cache: SessionCache, durable: bool) {
 priv fn command_write(a: [str]) -> bool {
     match a[0] {
         "search-diff" | "bisect" | "eval" | "review" => false
-        "put" | "delete" | "restore" | "batch" | "import" | "use" | "merge" | "repair" | "index" => true
+        "bundle-apply" | "put" | "delete" | "restore" | "batch" | "import" | "use" | "merge" | "repair" | "index" => true
         "vector" => a.len >= 3 && (a[2] == "put" || a[2] == "delete")
         "edge" => a.len >= 3 && (a[2] == "add" || a[2] == "remove")
         "snapshot" | "branch" => a.len != 3 || a[2] != "list"
@@ -114,6 +114,7 @@ priv fn command_cached(a: [str], durable: bool, mut cache: SessionCache)
     if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
     let op = a[0]
     let db = a[1]
+    if op == "bundle-inspect" { inspect_bundle(a)?; return }
     if op == "init" {
         drop_cache(mut cache, durable)
         if a.len == 4 && a[2] == "--format" && a[3] == "v0" {
@@ -146,6 +147,7 @@ pub fn command_cached_ms(a: [str], durable: bool, mut cache: SessionCache, lock_
     if a.len < 2 || a[1].is_empty() { fail err("ERR_INVALID_ARG") }
     let op = a[0]
     let db = a[1]
+    if op == "bundle-inspect" { inspect_bundle(a)?; return }
     if op == "init" {
         drop_cache(mut cache, durable)
         if a.len == 4 && a[2] == "--format" && a[3] == "v0" {
@@ -225,6 +227,7 @@ priv fn command_cached_body(a: [str], durable: bool, mut cache: SessionCache, fd
             return
         }
         execute2(fd, mut cache.store, a, mut cache.pages)?
+        if op == "bundle-apply" { drop_cache(mut cache, durable); return }
         if cache.keep {
             try {
                 if command_write(a) {

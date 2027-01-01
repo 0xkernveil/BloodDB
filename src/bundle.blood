@@ -1,0 +1,189 @@
+namespace blooddb
+
+// BDBD1: memory byte, base/source generations, base SHA-256, length-prefixed
+// base label and source name, sorted typed entries and a raw SHA-256 trailer.
+// All lengths and generations are little endian. Values are never re-encoded.
+priv struct Bundle {
+    memory: bool
+    base: u64
+    source: u64
+    digest: str
+    label: str
+    name: str
+    entries: Vec<BundleEntry> = []
+}
+
+priv struct BundleEntry { key: str, kind: u8, start: u64, end: u64 }
+
+priv fn bundle_string(mut b: std.bytes.Bytes, s: str) {
+    b.push_u64_le(s.len())
+    b.push_str(s)
+}
+
+priv fn bundle_span(b: [u8], at: u64) -> u64 fails { Error } {
+    if at > b.len || b.len - at < 8 { fail err("ERR_CORRUPT") }
+    let n = std.bytes.load_u64_le(b, at)
+    if n > b.len - at - 8 { fail err("ERR_CORRUPT") }
+    at + 8 + n
+}
+
+priv fn parse_bundle(raw: [u8], seed: std.crypto.SipKey) -> Bundle fails { Error } {
+    if raw.len < 102 || !raw[0..5].eq("BDBD1") || raw[5] > 1 { fail err("ERR_CORRUPT") }
+    let b = raw[0..raw.len - 32]
+    if !raw[b.len..raw.len].eq(std.crypto.sha256(b)) { fail err("ERR_CORRUPT") }
+    let middle = bundle_span(b, 54)?
+    let at = bundle_span(b, middle)?
+    let label = checked_utf8(b[62..middle])?
+    let name = checked_utf8(b[middle + 8..at])?
+    if !valid_name(name) || label.is_empty() || label.len() > 128 { fail err("ERR_CORRUPT") }
+    let delta = Bundle { memory: b[5] == 1, base: std.bytes.load_u64_le(b, 6), source: std.bytes.load_u64_le(b, 14),
+        digest: std.enc.hex_str(b[22..54]), label, name }
+    let size: u64 = 0
+    while at < b.len {
+        let kind = b[at]
+        let split = bundle_span(b, at + 1)?
+        let key = checked_utf8(b[at + 9..split])?
+        check_id(key)?
+        let end = bundle_span(b, split)?
+        let value = b[split + 8..end]
+        check_value(kind, value, seed)?
+        if delta.memory { memory_value(key, kind, value, false)? }
+        let n = delta.entries.len()
+        if n > 0 && !(std.bytes.cmp(delta.entries[n - 1].key, key) is .Less) { fail err("ERR_CORRUPT") }
+        size += 44 + key.len() + value.len
+        if n >= MAX_ROWS || size > MAX_BATCH { fail err("ERR_LIMIT_EXCEEDED") }
+        delta.entries.push(BundleEntry { key, kind, start: split + 8, end })
+        at = end
+    }
+    delta
+}
+
+// Hash the entire visible base, including untouched keys. Two independent
+// databases can share the same logical base without sharing a file UUID.
+priv fn base_hash(fd: std.os.Fd, db: Database, v: View, mut pc: PageCache) -> [u8; 32]
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let h = std.crypto.Sha256.new()
+    let w = window()
+    let b = std.bytes.Bytes.new()
+    bundle_string(mut b, v.state.field)
+    h.update(b)
+    for key in candidate_keys(fd, db, Link {}, v.point, "")? {
+        let c = read_cell(fd, v, key, mut pc, mut w)?
+        if c.row is .Some(r) {
+            b.clear()
+            b.push_byte(r.h.kind)
+            bundle_string(mut b, key)
+            let raw = payload(w, r)
+            b.push_u64_le(raw.len)
+            h.update(b)
+            h.update(raw)
+        }
+    }
+    h.finish()
+}
+
+priv fn create_bundle(fd: std.os.Fd, db: Database, a: [str], mut pc: PageCache)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if a.len < 3 || !valid_name(a[2]) { fail err("ERR_INVALID_ARG") }
+    let label = "@"
+    let path = ""
+    let encoded = false
+    let i: u64 = 3
+    while i < a.len {
+        if a[i] == "--encoded" { encoded = true; i += 1; continue }
+        if i + 1 >= a.len || a[i + 1].is_empty() { fail err("ERR_INVALID_ARG") }
+        if a[i] == "--base" { label = a[i + 1].clone() }
+        else if a[i] == "--output" { path = a[i + 1].clone() }
+        else { fail err("ERR_INVALID_ARG") }
+        i += 2
+    }
+    if label.len() > 128 || (encoded && !path.is_empty()) { fail err("ERR_INVALID_ARG") }
+    let left = load_view(fd, endpoint(fd, db, label, mut pc)?, db.slot.end, db.seed)?
+    let right = load_view(fd, lookup_ref(fd, db, "b/${a[2]}")?, db.slot.end, db.seed)?
+    let b = std.bytes.Bytes.new()
+    b.push_str("BDBD1")
+    b.push_byte(if db.memory { 1 } else { 0 })
+    b.push_u64_le(left.state.gen)
+    b.push_u64_le(right.state.gen)
+    b.push_bytes(base_hash(fd, db, left, mut pc)?)
+    bundle_string(mut b, label)
+    bundle_string(mut b, a[2])
+    let x = window()
+    let y = window()
+    let count: u64 = 0
+    let size: u64 = 0
+    for key in candidate_keys(fd, db, left.point, right.point, "")? {
+        let before = read_cell(fd, left, key, mut pc, mut x)?
+        let after = read_cell(fd, right, key, mut pc, mut y)?
+        if equal_cell(before, x, after, y) { continue }
+        count += 1
+        size += 44 + key.len()
+        if after.row is .Some(r) {
+            let raw = payload(y, r)
+            size += raw.len
+            b.push_byte(r.h.kind)
+            bundle_string(mut b, key)
+            b.push_u64_le(raw.len)
+            b.push_bytes(raw)
+        } else {
+            b.push_byte(2)
+            bundle_string(mut b, key)
+            b.push_u64_le(0)
+        }
+        if count > MAX_ROWS || size > MAX_BATCH { fail err("ERR_LIMIT_EXCEEDED") }
+    }
+    let seal = std.crypto.sha256(b)
+    b.push_bytes(seal)
+    if encoded {
+        if b.len() > 1500000 { fail err("ERR_LIMIT_EXCEEDED") }
+        out("{\"bundle\":\"${std.enc.base64_str(b, .Standard)}\"}")?
+    } else if path.is_empty() { std.sys.Stdio.write_out(b)? }
+    else {
+        let dst = create_new(path)?
+        errdefer { discard_temp(path) }
+        defer std.sys.Fs.close(move dst)?
+        write_full(dst, 0, b)?
+        if db.durable { std.sys.Fs.sync(dst, .Stable)? }
+        out("{\"bytes\":${b.len()},\"count\":$count}")?
+    }
+}
+
+priv fn bundle_input(path: str) -> std.bytes.Bytes needs { std.sys.Fs, std.sys.Stdio }
+    fails { Error, std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    if path.is_empty() || path == "-" {
+        while std.sys.Stdio.read_in_max(mut b, 65536)? != 0 {
+            if b.len() > MAX_BATCH + 512 { fail err("ERR_LIMIT_EXCEEDED") }
+        }
+    } else {
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let size = lock_file(fd, false)?
+        if size > MAX_BATCH + 512 { fail err("ERR_LIMIT_EXCEEDED") }
+        exact(fd, 0, size, mut b)?
+    }
+    b
+}
+
+priv fn inspect_bundle(a: [str]) needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    if a.len > 3 { fail err("ERR_INVALID_ARG") }
+    let raw = bundle_input(if a.len == 3 { a[2].clone() } else { "" })?
+    let d = parse_bundle(raw, std.crypto.SipKey.random()?)?
+    let keys: Vec<str> = []
+    let seen: std.SecureMap<str, bool> = std.SecureMap.with_key(std.crypto.SipKey.random()?)
+    let counts = [0u64, 0, 0, 0, 0, 0]
+    for e in d.entries {
+        keys.push(e.key.clone())
+        let prefix = std.text.split(e.key, "/")[0].clone()
+        seen.insert(prefix, true)
+        let kind = logical_kind(d.memory, e.key, e.kind)
+        let idx: u64 = if e.kind == 2 { 0 } else if kind == "vector" { 4 } else if kind == "edge" { 5 }
+            else if e.kind == 1 { 1 } else if e.kind == 3 { 2 } else { 3 }
+        counts[idx] += 1
+    }
+    let prefixes = seen.keys()
+    prefixes.sort()
+    let ops = "{\"delete\":${counts[0]},\"json\":${counts[1]},\"text\":${counts[2]},\"bytes\":${counts[3]},\"vector\":${counts[4]},\"edge\":${counts[5]}}"
+    out("{\"format\":1,\"bytes\":${raw.len()},\"memory\":${d.memory},\"base\":{\"ref\":${std.json.encode(d.label)},\"commit\":${d.base},\"sha256\":\"${d.digest}\"},\"source\":{\"branch\":${std.json.encode(d.name)},\"commit\":${d.source}},\"count\":${keys.len()},\"ops\":$ops,\"keys\":${std.json.encode(keys)},\"prefixes\":${std.json.encode(prefixes)}}")?
+}

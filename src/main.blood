@@ -17,6 +17,9 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
   snapshot create NAME | snapshot list | snapshot drop NAME
   branch create NAME [--from BRANCH | --snapshot NAME] | branch list | branch drop NAME
   use BRANCH | status | log [--branch NAME | --snapshot NAME] [--limit N]
+  bundle create DB SOURCE [--base REF] [--output PATH]
+  bundle inspect [PATH]
+  bundle apply DB [PATH] [--branch NAME] [--create-branch NAME] [--if-head N] [--dry-run]
   changes [--branch NAME] [--since COMMIT] [--prefix KEY] [--limit COMMITS]
           [--follow [--poll-ms N] [--idle-ms N] [--max-events N]]
   diff [FROM] TO [--values] [--prefix KEY]    BRANCH, snapshot:NAME, commit:N or @
@@ -177,6 +180,14 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, st
     if args.len() == 1 && args[0] == "--version" { out("blooddb 0.9.0")?; return }
     let globals = parse_cli_globals(args)?
     let rest = args.view_of()[globals.rest..args.len()]
+    if rest.len >= 2 && rest[0] == "bundle" {
+        if rest[1] == "inspect" { inspect_bundle(rest)?; return }
+        if rest[1] != "apply" && rest[1] != "create" { fail err("ERR_INVALID_ARG") }
+        let sub: Vec<str> = ["bundle-${rest[1]}"]
+        for i in 2..rest.len { sub.push(rest[i].clone()) }
+        command_ms(sub, globals.durable, globals.lock_timeout_ms)?
+        return
+    }
     if rest.len >= 2 && rest[0] == "changes" {
         let f = feed_options(rest)?
         if f.follow { follow_feed(rest[1], move f, globals.lock_timeout_ms)?; return }

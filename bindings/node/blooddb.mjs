@@ -134,7 +134,7 @@ function embedding(values) {
 
 function database(backend, invoke) {
   const execute = (args, data = new Uint8Array()) => {
-    if (!Array.isArray(args) || !args.length || !/^(?:[a-z]+|get-many|search-diff)$/.test(string(args[0]))) {
+    if (!Array.isArray(args) || !args.length || !/^(?:[a-z]+|get-many|search-diff|bundle-(?:create|inspect|apply))$/.test(string(args[0]))) {
       throw new TypeError("Expected a BloodDB command without a database path");
     }
     for (const arg of args) string(arg);
@@ -223,6 +223,14 @@ function database(backend, invoke) {
       if (!Array.isArray(edits) || edits.length === 0) throw new TypeError("Expected a non-empty edit array");
       const data = Array.from(edits, edit => encode(record(edit))).join("\n");
       return rows(["batch", "--atomic", ...flags(options, write)], data);
+    },
+    bundleCreate(source, options = {}) {
+      const {base = "@", ...extra} = record(options);
+      return execute(["bundle-create", string(source), "--base", string(base), ...flags(extra, [])]);
+    },
+    bundleInspect(bundle) { return json(["bundle-inspect"], bundle); },
+    bundleApply(bundle, options = {}) {
+      return json(["bundle-apply", ...flags(options, [...write, "createBranch", "dryRun"])], bundle);
     },
     changes(options = {}) {
       return rows(["changes", ...flags(options, ["branch", "since", "prefix", "limit"])]);

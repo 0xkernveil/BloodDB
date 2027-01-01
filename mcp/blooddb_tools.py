@@ -136,6 +136,12 @@ def catalog(pinned):
     add("delete", "Append a tombstone. History remains.", {"id": ID, **WRITE}, "id")
     add("batch_atomic", "Publish all edits or none. Each put needs exactly one of doc, text, base64.",
         {"edits": BATCH, **WRITE}, "edits")
+    blob = {**VALUE["base64"], "maxLength": 2000000}
+    add("bundle_create", "Export a branch delta as base64 (up to 1500000 bytes).",
+        {"source": NAME, "base": ENDPOINT}, "source", read=True)
+    add("bundle_inspect", "Verify and summarize inline bundle bytes.", {"bundle": blob}, "bundle", read=True)
+    add("bundle_apply", "Apply an inline bundle to the matching base.",
+        {"bundle": blob, "create_branch": NAME, "dry_run": BOOL, **WRITE}, "bundle")
     add("changes", "Read first-parent mutations and a resume cursor. Limit counts whole commits.",
         {"branch": NAME, "since": HEAD, "prefix": PREFIX, "limit": K}, read=True)
     add("diff", "Compare two views. From defaults to the active branch. Values are opt-in.",
@@ -290,6 +296,13 @@ def command(name, args):
     elif op == "batch_atomic":
         argv, rows = ["batch", "--atomic"], "rows"
         data = "\n".join(map(encode, args["edits"])).encode()
+    elif op == "bundle_create":
+        argv = ["bundle-create", args["source"], "--base", args.get("base", "@"), "--encoded"]
+    elif op in ("bundle_inspect", "bundle_apply"):
+        argv = [op.replace("_", "-")]
+        data = base64.b64decode(args["bundle"], validate=True)
+        if "create_branch" in args:
+            argv += ["--create-branch", args["create_branch"]]
     elif op == "changes":
         argv, rows = ["changes", "--since", str(args.get("since", 0))], "rows"
     elif op == "diff":

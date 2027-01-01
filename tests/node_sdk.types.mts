@@ -2,6 +2,13 @@
 import {openCli, openWasm, type Database, type Edit, type Row} from "../bindings/node/blooddb.mjs";
 
 function exercise(db: Database) {
+  const bundle = db.bundleCreate("agent", {base: "commit:0"});
+  db.bundleInspect(bundle).base.sha256.toUpperCase();
+  db.bundleApply(bundle, {ifHead: 0, dryRun: true, createBranch: "trial"}).count.toFixed();
+  for (const item of db.changes({since: 0, limit: 1})) {
+    if ("cursor" in item) item.cursor.toFixed();
+    else item.key.toUpperCase();
+  }
   const gates = {evalSuite: [{id: "q", text: "guide", relevant: ["a"]}], assertions: ["booking/:arrival<@departure"], uniqueRelations: "tier",
     disjointRelations: ["approved,rejected"], noDanglingEdges: true, atomicPrefixes: "policy/"};
   const gated = db.review("agent", {...gates, overlapThreshold: 0.95, jsonFields: true});
