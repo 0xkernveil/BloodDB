@@ -1,6 +1,13 @@
 # BloodDB for MCP clients
 
-Give a local agent a versioned database. It can fork an experiment, inspect the changes and apply a reviewed merge without running arbitrary shell commands. The client starts a Python 3.9+ process over stdio. No pip packages, sockets, API keys or background service are needed.
+Give a local agent a versioned database. It can fork an experiment, inspect the changes and apply a reviewed merge without running arbitrary shell commands. **Start one executable with no Python runtime or shared library.** The client speaks newline-delimited JSON-RPC over stdio.
+
+```sh
+./build/blooddb mcp /private/agent.bdb
+./build/blooddb mcp --db /private/agent.bdb --lock-timeout-ms 500 --read-only
+```
+
+Choose one command. Both pin the file at startup. The binary reuses one in-process session, including CoW pages, postings and reverse edges. Each call locks independently and checks for external changes. The default is durable. Use `--buffered` only for disposable data. `--read-only` lists and accepts only the 19 read tools out of 31. It excludes initialization, bundle apply and merge, including their dry runs.
 
 ## Build and smoke-test
 
@@ -8,19 +15,22 @@ From a trusted BloodDB checkout on macOS arm64 with the Xcode Command Line Tools
 
 ```sh
 make bootstrap
-make build bindings
-python3 -m unittest tests/test_mcp.py
+make build
 mkdir -p "$PWD/build/agent-data"
-python3 mcp/blooddb_mcp.py --db "$PWD/build/agent-data/demo.bdb" <<'JSONL'
+./build/blooddb mcp --db "$PWD/build/agent-data/demo.bdb" <<'JSONL'
 {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 JSONL
 ```
 
-The smoke test lists tools without creating a database. The default backend loads the [Python C ABI](../bindings/python/blooddb.py). If it cannot load the library, it selects this checkout's `build/blooddb` **before** any operation. `make build` alone is enough for CLI mode. Use `--backend native` to require the library or `--backend cli` to force the executable. Only the server operator can override `--library` or `--cli`. `--lock-timeout-ms N` waits up to `N` milliseconds for a contended database lock; the default `0` fails immediately. Keep `N` below the 60 second CLI timeout. Rebuild both after changing engine versions.
+The smoke test lists tools without creating a database. Use `make test-mcp` to build the adapters, verify the embedded catalog and run the test module in both modes. Regenerate catalog changes with `python3 scripts/mcp_catalog.py` before rebuilding.
 
-Native mode reuses at most 32 path-bound sessions and evicts the least recently used handle. The server checks the allowed filename on each call. Each handle reopens and locks the file, checks its identity and publication state and refreshes after other writers. Failed calls evict the handle, including on traps and oversized replies. A later request can open a fresh one. An uncertain write is never replayed.
+## Optional Python adapter
+
+Use `python3 mcp/blooddb_mcp.py --db /private/agent.bdb` with Python 3.9+ for the existing adapter. It also accepts `--read-only`. The default Python backend loads the [Python C ABI](../bindings/python/blooddb.py). If it cannot load the library, it selects this checkout's `build/blooddb` **before** any operation. `make build` alone is enough for CLI mode. Use `--backend native` to require the library or `--backend cli` to force the executable. Only the server operator can override `--library` or `--cli`. `--lock-timeout-ms N` waits up to `N` milliseconds for a contended database lock; the default `0` fails immediately. Keep `N` below the 60 second CLI timeout. Rebuild both after changing engine versions.
+
+The Python native backend reuses at most 32 path-bound sessions and evicts the least recently used handle. The server checks the allowed filename on each call. Each handle reopens and locks the file, checks its identity and publication state and refreshes after other writers. Failed calls evict the handle, including on traps and oversized replies. A later request can open a fresh one. An uncertain write is never replayed.
 
 ## Client configuration
 
@@ -36,7 +46,7 @@ Use a [local MCP server](https://opencode.ai/docs/mcp-servers/) in the project c
   "mcp": {
     "blooddb": {
       "type": "local",
-      "command": ["python3", "/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bdb"],
+      "command": ["/absolute/BloodDB/build/blooddb", "mcp", "--db", "/absolute/data/agent.bdb"],
       "enabled": true
     }
   }
@@ -52,8 +62,8 @@ Place this in the [project root](https://code.claude.com/docs/en/mcp) and approv
   "mcpServers": {
     "blooddb": {
       "type": "stdio",
-      "command": "python3",
-      "args": ["/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bdb"]
+      "command": "/absolute/BloodDB/build/blooddb",
+      "args": ["mcp", "--db", "/absolute/data/agent.bdb"]
     }
   }
 }
@@ -65,8 +75,8 @@ Add this [stdio command and argument list](https://developers.openai.com/codex/c
 
 ```toml
 [mcp_servers.blooddb]
-command = "python3"
-args = ["/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bdb"]
+command = "/absolute/BloodDB/build/blooddb"
+args = ["mcp", "--db", "/absolute/data/agent.bdb"]
 ```
 
 #### Test Codex without signing in
@@ -85,12 +95,20 @@ Use a project-level [MCP configuration](https://cursor.com/docs/context/mcp).
 {
   "mcpServers": {
     "blooddb": {
-      "command": "python3",
-      "args": ["/absolute/BloodDB/mcp/blooddb_mcp.py", "--db", "/absolute/data/agent.bdb"]
+      "command": "/absolute/BloodDB/build/blooddb",
+      "args": ["mcp", "--db", "/absolute/data/agent.bdb"]
     }
   }
 }
 ```
+
+## Change feeds and proposals
+
+- Call `blooddb_changes` with `{"branch":"main","since":0,"limit":20,"prefix":"note/"}`. Read `rows` in order. Persist the final row's `cursor` after processing and repeat with that `since` while `more` is true. Use the CLI for continuous follow.
+- On a pinned server, call `blooddb_bundle_create` with `{"source":"draft","base":"main"}`. Its `bundle` field holds standard base64. Pass that field to `blooddb_bundle_inspect` and check the base, operations and touched keys.
+- Pass the same field to `blooddb_bundle_apply` with `branch`, `create_branch`, `if_head` and `dry_run:true`. After approval, apply to the proposal branch and review it before merging. See [bundle semantics](../docs/branches.md#branch-delta-bundles). A checksum does not authenticate the sender.
+
+Bundle tools accept inline data up to 1,500,000 decoded bytes. They never accept file paths. The Python directory mode omits them. Requests must be valid UTF-8 JSON. Literal NUL bytes and NUL in command arguments are rejected. Escaped NUL in stored text can travel through the input channel.
 
 ## First agent task
 
@@ -147,10 +165,10 @@ For `blooddb_merge` use `branch` for the target, omit the review-only `overlap_t
 
 ## Scope and limits
 
-- `--db /private/agent.bdb` pins one file. A per-call `db` may only repeat its basename. For multiple files, use `--root /private` instead and pass `"db":"agent.bdb"` on each call. Without either flag the directory is the launch working directory. Only visible regular `.bdb` filenames without directory components, leading dashes, symlinks or hard links are accepted. Use a directory trusted against concurrent link or path replacement. Branches provide no authorization boundary.
-- Files and history are plaintext. Anyone with tool access can read and modify the allowed databases. Returned data can enter model context or client logs. Treat it as untrusted content, keep secrets out, back up separately and require approval for mutations. The CLI fallback uses private temporary output files and passes edge properties via argv. Prefer an atomic batch for large edge properties.
+- `--db /private/agent.bdb` pins one file. A per-call `db` may only repeat its basename. Only the Python adapter offers directory scope. For multiple files, use `--root /private` instead and pass `"db":"agent.bdb"` on each call. Without either flag the directory is the launch working directory. Only visible regular `.bdb` filenames without directory components, leading dashes, symlinks or hard links are accepted. Use a directory trusted against concurrent link or path replacement. Branches provide no authorization boundary.
+- Files and history are plaintext. Tool access permits reads and, unless read-only mode is active, writes. Returned data can enter model context or client logs. Treat it as untrusted content, keep secrets out, back up separately and require approval for mutations. The CLI fallback uses private temporary output files and passes edge properties via argv. Prefer an atomic batch for large edge properties.
 - [MCP stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) uses one UTF-8 JSON-RPC object per line, without Content-Length headers. The server supports [per-request metadata and discovery](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) for 2026-07-28 and the `initialize` handshake for 2025-11-25, 2025-06-18 and 2024-11-05. A request for 2025-03-26 negotiates 2025-11-25 instead. The [March revision](https://modelcontextprotocol.io/specification/2025-03-26/basic#batching) requires JSON-RPC batches, which [June removed](https://modelcontextprotocol.io/specification/2025-06-18/changelog). Request arrays are rejected without executing any calls. Use `blooddb_batch_atomic` for several edits in one transaction. Close stdin to exit. Calls are serialized. A running native operation cannot be interrupted by a notification.
-- Results contain JSON text and, where supported, `structuredContent`. Invalid arguments and database failures return `isError: true` with `error.code`. Protocol errors use JSON-RPC errors. Requests allow 4 MiB per line, engine output 2 MiB before packaging and 100 tool calls per second. Native capture may use more memory before that check. CLI timeout is 60 seconds. Use smaller views or the CLI for bulk workloads. The server preserves JSON number spellings on the wire. Clients may round numbers. Tokens over 128 characters, non-finite numbers and nonzero values that round to binary64 zero fail with `-32700` before dispatch. The engine checks document integers against signed 64-bit limits.
+- Results contain JSON text and, where supported, `structuredContent`. Invalid arguments and database failures return `isError: true` with `error.code`. Protocol errors use JSON-RPC errors. Requests allow 4 MiB per line, engine output 2 MiB before packaging and 100 tool calls per second. The binary caps captured output as it is written. Python ABI capture may use more memory before that check. CLI timeout is 60 seconds. Use smaller views or the CLI for bulk workloads. The server preserves JSON number spellings on the wire. Clients may round numbers. Tokens over 128 characters, non-finite numbers and nonzero values that round to binary64 zero fail with `-32700` before dispatch. The engine checks document integers against signed 64-bit limits.
 - **Never automatically retry a write** after a timeout, lost response, backend fault or `ERR_RESPONSE_TOO_LARGE`. A commit may already exist. Check status, branch heads and the affected keys first.
 
 ### Retrieval gates

@@ -1,5 +1,49 @@
 # Working with histories
 
+## Change feed
+
+`blooddb changes DB [--branch NAME] [--since COMMIT] [--prefix KEY] [--limit N]` reads a locked Format 2 view. It defaults to the active branch and commit zero. Each NDJSON mutation has a commit generation, revision, physical key, operation, kind and deletion flag. Memory keys use the same `@vector/` and `@edge/` names as diff. Prefix matching uses the complete stored key.
+
+```jsonl
+{"commit":4,"rev":2,"key":"note/1","op":"put","kind":"text","deleted":false}
+{"cursor":4,"branch":"draft","count":1,"more":true}
+```
+
+Read oldest first along the first-parent chain. A merge reports the changes actually applied to the target. An unrelated or missing cursor fails with `ERR_HEAD_CHANGED`. A retained database can only supply the history it still has. Limit counts whole commits including filtered or empty commits. A page may contain zero events and still advance. Save the summary cursor after processing the entire page, then use it as the exclusive `--since` with the same database, branch and filter. Ignore an unfinished page on failure. Coordinate consumer side effects with saving the cursor if they need exactly-once processing.
+
+```sh
+blooddb changes notes.bdb --branch main --since 4 --follow --poll-ms 100 --max-events 10 --idle-ms 5000
+```
+
+CLI follow keeps the initial branch, releases the lock between polls and fails closed on replacement, regressing generation or lost ancestry. Poll every 1 to 60,000 ms (default 250). Optional idle timeout ranges from 1 to 86,400,000 ms. The event budget stops after the transaction containing the last requested event. A busy lock can delay delivery. A new process must verify it is resuming against the same file. The numeric cursor alone cannot detect an unrelated replacement.
+
+## Branch delta bundles
+
+The following example uses two independent files with identical empty bases.
+
+```sh
+b=./build/blooddb
+"$b" init author.bdb --memory
+"$b" init peer.bdb --memory
+"$b" branch author.bdb create draft
+"$b" put author.bdb booking/1 '{"arrival":1,"departure":3}' --branch draft
+"$b" bundle create author.bdb draft --base main --output draft.delta
+"$b" bundle inspect draft.delta
+"$b" bundle apply peer.bdb draft.delta --branch main --create-branch proposal --if-head 0 --dry-run
+"$b" bundle apply peer.bdb draft.delta --branch main --create-branch proposal --if-head 0
+"$b" review peer.bdb proposal --assert 'booking/:arrival<@departure' --no-dangling-edges
+# After checking ours=0 and theirs=2 in this fresh example
+"$b" merge peer.bdb proposal --assert 'booking/:arrival<@departure' --no-dangling-edges --if-head 0 --if-source 2
+```
+
+Create defaults to the active view (`@`) and binary stdout. Base also accepts a branch, `branch:NAME`, `snapshot:NAME` or `commit:N`. Output paths must be new. Inspect and apply read stdin when the path is omitted. Inspection validates the complete binary without opening a database and reports the version, base digest, both generations, counts by kind, keys, first path segments and size.
+
+Version 1 bundles contain the sorted net changes in visible values. Intermediate revisions and branch history stay local. Byte strings, JSON number spellings, UTF-8, packed vectors and edge properties keep their bytes. Removing a visible value produces a tombstone. The format uses a SHA-256 trailer over every preceding byte. It provides integrity only. Verify the source separately and treat the plaintext as sensitive. The delta must fit one transaction (65,536 rows and 32 MiB including frame overhead).
+
+Apply checks memory mode, base commit generation and a SHA-256 digest of the complete visible base, including the index field, sorted keys, types and payloads. Matching logical bases can have different file UUIDs. The optional `--if-head` also guards the chosen branch. A mismatch fails before publication. Applying directly writes one transaction. With `--create-branch`, the target is the parent and remains unchanged. Native files use a locked temporary copy in the same directory and atomic rename, requiring space for a second file and changing file identity. WASM uses the volume's command rollback. Dry run validates and stages edits without publication or a space guarantee. Review and merge separately with the same [retrieval gates](#retrieval-gates) and invariants. For pinned MCP access see [the inline tools](../mcp/README.md#change-feeds-and-proposals).
+
+## Branch basics
+
 A database has one active branch, initially `main`. Branches point to writable heads. A named snapshot keeps the view it was given until dropped. All names, data and indexes live in the same file. These commands use format 2.
 
 ```sh

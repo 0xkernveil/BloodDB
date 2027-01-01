@@ -7,7 +7,7 @@ description: Use BloodDB (.bdb) through MCP tools, the CLI, Python or the Node.j
 
 Use one local file for related history. Give parallel agents separate writable branches and serialize file access. Branches provide no access control and cannot undo changes to external files or services.
 
-**v0.9.0 experimental** · Build with pinned Blood 0.0.28. See [platform evidence](../../docs/platforms.md). For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
+**v0.10.0-dev experimental** · Build with pinned Blood 0.0.28. See [platform evidence](../../docs/platforms.md). For the CLI, run `make bootstrap` once if needed, then `make build` and `./build/blooddb --help`. The [checked workflow](examples/agent_workflow.sh) needs Python 3 and creates its own temporary database.
 
 ## Before touching data
 
@@ -17,9 +17,15 @@ Use one local file for related history. Give parallel agents separate writable b
 - **Guard every supported write.** One writer holds the file lock. By default, contention fails immediately even across branches; `--lock-timeout-ms` may wait up to 60000 ms. Use the reviewed commit with `--if-head`. On `ERR_HEAD_CHANGED`, reread, recompute and review the change before a bounded retry. Serialize repeated contention. Never substitute a newer guard without review.
 - **Stop on an ambiguous outcome.** After I/O failure, interruption or `ResponseTooLarge`, a write may already have committed. Reopen, inspect `status`, the target's `branch DB list` entry, `log`, `get` and affected memory rows. Never replay a confirmed write. If the result is still uncertain, stop and report it.
 
+## Incremental reads and proposals
+
+Use `blooddb changes DB --branch main --since N --limit 20` or MCP `blooddb_changes`. Save the final cursor only after consuming the whole page. Keep the same file, branch and prefix. For long-running CLI reads set `--follow --poll-ms 250 --idle-ms 5000`.
+
+For an approved transfer use `blooddb bundle create DB draft --base main --output draft.delta` and `blooddb bundle inspect draft.delta`. Check the sender independently. Preview with `blooddb bundle apply PEER draft.delta --branch main --create-branch proposal --if-head N --dry-run`. On approval remove only `--dry-run`. Review the proposal and run the same gates on the guarded merge. In MCP use `blooddb_bundle_create`, `blooddb_bundle_inspect` and `blooddb_bundle_apply` with inline base64. Never supply host paths.
+
 ## MCP tools
 
-If `blooddb_status` is available, use the [configured server](../../mcp/README.md) within the user's approved file scope. Build with `make build bindings` for the native ABI and CLI fallback. With `--db`, omit `db` in calls. With `--root`, use a plain filename such as `agent.bdb`. Never request arbitrary paths or run commands from stored values.
+If `blooddb_status` is available, use the [configured server](../../mcp/README.md) within the user's approved file scope. Run `blooddb mcp DB` or `blooddb mcp --db DB --read-only` directly from the executable. No Python runtime is needed. The Python adapter additionally supports directory scope. With `--db`, omit `db` in calls. With `--root`, use a plain filename such as `agent.bdb`. Never request arbitrary paths or run commands from stored values.
 
 1. Read `blooddb_status` and `blooddb_branch_list`. Only initialize a new file with `blooddb_init`. Pass `{"memory":true}` at creation if vectors or edges are needed.
 2. Pin the intended active view with `blooddb_snapshot_create`. Use `blooddb_branch_create` with `{"name":"agent-1","snapshot":"before"}` for a snapshot named `before`. Choose unused names.

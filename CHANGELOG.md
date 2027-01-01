@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased] · 0.10.0-dev
+
+- Added a [standalone MCP server](mcp/README.md) with one pinned database, a warm native session and an optional read-only catalog. The Python server remains available.
+- Added a [first-parent change feed](docs/branches.md#change-feed) with commit cursors, prefix filters and CLI follow mode.
+- Added [SHA-256 branch delta bundles](docs/branches.md#branch-delta-bundles) with offline inspection, guarded application and isolated proposal branches. One-shot feeds and bundles work through the existing C ABI, Python, Node, WASM and MCP.
+- Blood stays at 0.0.28. Format 2 and the public C signatures are unchanged. See [local verification](docs/validation.md).
+
 ## [0.9.0] - 2026-12-30
 
 - Pinned Blood 0.0.28 and locked its Parquet and Snappy packages. Format 2 and the C ABI signatures are unchanged.

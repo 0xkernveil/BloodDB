@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-dc1d34?style=flat-square" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-v0.9.0%20experimental-18181b?style=flat-square" alt="v0.9.0 experimental" />
+  <img src="https://img.shields.io/badge/version-v0.10.0--dev%20experimental-18181b?style=flat-square" alt="v0.10.0-dev experimental" />
   <img src="https://img.shields.io/badge/written%20in-Blood%200.0.28-dc1d34?style=flat-square" alt="Written in Blood 0.0.28" />
   <img src="https://img.shields.io/badge/runtime-CLI%20%7C%20C%20%7C%20Python%20%7C%20WASM%20%7C%20Node%20%7C%20MCP-18181b?style=flat-square" alt="CLI C Python WASM Node MCP" />
 </p>
@@ -22,11 +22,22 @@ Every edit is versioned automatically. You can pin a **4.5 KiB snapshot** of a 1
 > [!NOTE]
 > **Independent project:** BloodDB is an independent open-source project built in Blood (`0.0.28`, pre-alpha) and is not officially affiliated with Anomaly or the Blood language team. See the [platform matrix](docs/platforms.md) for tested builds.
 
-## Try BloodDB v0.9.0
+## Try BloodDB v0.10.0-dev
 
-New in this version, native sessions reuse [lexical postings and reverse edges](docs/query-engine.md#native-session-indexes). Run [retrieval checks on a proposed merge](docs/branches.md#retrieval-gates) or stream [a snapshot to Parquet](docs/parquet.md). Existing Format 2 files need no migration.
+Run the [native MCP server](mcp/README.md) directly from a single binary. Read a branch incrementally with [changes](docs/branches.md#change-feed), or transfer a proposed edit between files with [bundle](docs/branches.md#branch-delta-bundles). The development build keeps Blood 0.0.28, the v0.9.0 C ABI and Format 2.
 
-This release reads and writes the same [format 2 files](docs/format-v2.md) as v0.7.0.
+```sh
+./build/blooddb mcp notes.bdb --read-only
+# In another terminal, with an existing main branch and a draft branch
+./build/blooddb changes notes.bdb --branch main --since 0 --limit 20
+./build/blooddb bundle create notes.bdb draft --base main --output draft.delta
+./build/blooddb bundle inspect draft.delta
+./build/blooddb bundle apply peer.bdb draft.delta --create-branch proposal --dry-run
+```
+
+Native sessions reuse [lexical postings and reverse edges](docs/query-engine.md#native-session-indexes). Run [retrieval checks on a proposed merge](docs/branches.md#retrieval-gates) or stream [a snapshot to Parquet](docs/parquet.md). Existing Format 2 files need no migration.
+
+See [Format 2](docs/format-v2.md) for the on-disk contract.
 
 - **[Debug a ranking](docs/query-engine.md#explaining-a-ranking).** Narrow a query to live JSON documents with `--where`. Add `--explain` to see term frequencies, cosine similarity and each contribution to the fused rank.
 - **[Retrieve graph context](docs/memory.md#graph-context-in-one-call).** Return ranked seeds, neighboring documents and edges from one version in one read. Use [`blame`](docs/branches.md#field-provenance) to trace a field to the commit that last changed it.

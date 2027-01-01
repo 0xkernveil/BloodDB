@@ -1,5 +1,27 @@
 # BloodDB verification record
 
+## v0.10.0-dev · 2027-01-01
+
+Local Apple M4, macOS arm64, Blood 0.0.28 (compiler `43475fb3`, store `b6a0044a`), Python 3.14.5 with PyArrow 27.0.0, Node 22.22.3 and TypeScript 6.0.3. Base commit `9a69c55`.
+
+- `make -j1 test-all test-mcp test-node-types` passed. Blood ran 59 tests, Python 248 including MCP, Studio 25 and the Node SDK 36. Blood check passed and lint reported zero findings. Static and dynamic C clients, the WASM exchange with 500 lookups, indexed history with 25,583 revisions and differential seeds 13, 42 and 129 at 1,000 steps each passed.
+- [Feed tests](../tests/test_changes.py) exercised external commits, file replacement, branch isolation, resume, vectors, edges and deletes. [Bundle tests](../tests/test_bundle.py) checked SHA-256 independently, a one-bit payload mutation, mismatched base and head, dry run and review followed by a guarded merge. Temporary files and fixtures were synthetic.
+- The [MCP module](../tests/test_mcp.py) passed 54 tests in each mode. In binary mode 47 cases exercised the standalone executable with an empty PATH. Seven tests still exercised Python-only behavior (directory scope, library loading, CLI fault injection and four Python session tests). The full pinned catalog matched all 31 schemas and annotations. The read-only catalog has 19 tools. These checks cover the tested protocol and workflows. They do not establish identical wording for every validation error.
+- A separate build from v0.9.0 (`cf041c6`) produced a byte-identical public C header. [File exchange](../tests/cross_version.py) passed both ways including dump/load and compaction. [CLI compatibility](../tests/compat_v070.py) matched 77 byte-identical replies and both write directions on masks 39, 47, 55 and 63. [Native compatibility](../tests/compat_retrieval.py) matched 469 replies and 216 filtered scenarios. The v0.9.0 executable also verified and updated the file produced by the [bundle example](branches.md#branch-delta-bundles), then this build verified that write.
+- All three generated Studio pages matched at 1,953,126 bytes (SHA-256 `9ace4c6a9e8bff3c1b150d380b2b7927a31fb88e61a976a8bb873f3b0f394f35`). The WASM digest was `2eb4d28a888337f2a97166181b1a9db967a76ea2018b92963873689afb222d43`. Studio used Node control stand-ins. No browser, Linux, Windows, sanitizer or power-loss checks ran for this build.
+
+### Warm MCP round trips on Apple M4
+
+Run `python3 benchmarks/run_mcp.py` after `make build bindings`. The [benchmark](../benchmarks/run_mcp.py) uses 512 synthetic notes and eight edges in one memory-enabled file. Each tool and server gets a fresh process, ten warm-ups and 80 timed calls. Time starts before writing the request and ends after reading its reply. It excludes process startup, client JSON encoding and decoding. The Python server uses its native session backend. SHA-256 of the serialized structured answers matched for every pair.
+
+| Tool | Binary median (µs) | Python median (µs) | Binary p95 (µs) | Python p95 (µs) |
+| --- | ---: | ---: | ---: | ---: |
+| get | 21.96 | 50.10 | 22.79 | 71.08 |
+| search | 54.71 | 117.73 | 65.42 | 160.75 |
+| context, incoming edges | 84.54 | 243.13 | 97.38 | 266.08 |
+
+These are local warm reads from one run. They do not measure write latency, cold startup, sustained throughput or remote clients.
+
 ## v0.9.0 local candidate · 2026-12-30
 
 Apple M4, macOS 26.6.2 arm64, Blood 0.0.28 (store vintage `#b6a0044a`), Python 3.14.5, PyArrow 27.0.0, Node 22.22.3 and TypeScript 6.0.3. All three archives and their extracted compiler binaries were checked. Only the macOS compiler ran. The installer and manifest were pinned separately. Both dependencies resolved at Blood commit `c3b7430d145ebedb7248e0b92a86780d14c8c211`.

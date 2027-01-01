@@ -48,6 +48,23 @@ console.log(db.get("guide").doc, db.search("guide").hits, db.edges("guide"), db.
 
 See [API types](blooddb.d.ts), [backend parity tests](../../tests/node_sdk.test.mjs) and the [compile-time checks](../../tests/node_sdk.types.mts).
 
+## Change feed and branch bundles
+
+Both drivers return mutation rows followed by one cursor summary. Limit counts commits. Keep the same branch and prefix on resume, including when a page has zero matching events.
+
+```js
+const page = db.changes({branch: "main", since: 0, prefix: "note/", limit: 10});
+const summary = page.at(-1);
+if (summary && "cursor" in summary) console.log(summary.cursor, summary.more);
+
+const bytes = db.bundleCreate("draft", {base: "main"});
+const info = peer.bundleInspect(bytes);
+const options = {branch: "main", createBranch: "proposal", ifHead: info.base.commit};
+console.log(peer.bundleApply(bytes, {...options, dryRun: true}));
+```
+
+Here `peer` is a second database at the [matching base](../../docs/branches.md#branch-delta-bundles). Keep the bundle as a `Uint8Array`. After approval call `peer.bundleApply(bytes, options)` and review the proposal before merging. For continuous reads use `blooddb changes DB --follow`. For an agent use the [standalone MCP server](../../mcp/README.md), which accepts inline bundles.
+
 ## Merge gates
 
 The CLI and WASM drivers share [merge gates](../../docs/branches.md#merge-gates). Each repeatable option accepts a string or an array of 1–16 strings.

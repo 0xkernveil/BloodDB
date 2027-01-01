@@ -4,6 +4,30 @@ Both targets are built by [the binding script](../scripts/build-bindings.sh) fro
 
 For agents, use the [MCP setup guide](../mcp/README.md) to scope tool access to a private file. The [Node SDK](../bindings/node/README.md) offers the same high-level operations on an in-process WASM image or a native file via a CLI subprocess. Check the [platform matrix](platforms.md) before building.
 
+## Change feeds and bundle bytes
+
+Use `blooddb mcp DB` for a standalone [pinned stdio server](../mcp/README.md). For in-process use, the existing `blooddb_exec` and `blooddb_handle_exec` accept the following argument arrays. Native sessions still require their bound path in slot 1. WASM volume calls omit slot 1.
+
+| JSON argv | Input | Result |
+| --- | --- | --- |
+| `["changes","notes.bdb","--since","0","--limit","10"]` | Empty | Mutation lines and one cursor summary |
+| `["bundle-create","notes.bdb","draft","--base","main"]` | Empty | Raw binary delta |
+| `["bundle-inspect","notes.bdb"]` | Delta bytes | JSON summary, no database open |
+| `["bundle-apply","notes.bdb","--create-branch","proposal","--dry-run"]` | Delta bytes | JSON application summary |
+
+Python `Database` and `Session` share these methods.
+
+```python
+page = db.changes(branch="main", since=0, prefix="note/", limit=10)
+cursor = page[-1]["cursor"]
+delta = db.bundle_create("draft", base="main")
+summary = peer.bundle_inspect(delta)
+peer.bundle_apply(delta, branch="main", create_branch="proposal",
+                  if_head=summary["base"]["commit"], dry_run=True)
+```
+
+Use `volume.rows(["changes", "--since", "0"])`, `volume.execute(["bundle-create", "draft"])` and `volume.json(["bundle-inspect"], delta)` in WASM. Use `volume.json(["bundle-apply", "--dry-run"], delta)` before any authorized application. Follow is CLI-only. See [cursor and base semantics](branches.md#change-feed). Provision enough output capacity and never retry an uncertain write.
+
 ## Native calls
 
 ```sh
