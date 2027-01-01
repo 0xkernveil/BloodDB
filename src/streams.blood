@@ -116,15 +116,18 @@ priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool, memory: bool) 
     let relation: Option<str> = .None
     let target: Option<str> = .None
     let array = false
+    let seen: std.SecureMap<str, bool> = std.SecureMap.with_key(seed)
     while p.next_field_key()? is .Some(raw) {
         let k = std.json.key_str(raw)?
+        if seen.contains_str(k) { fail err("ERR_DUPLICATE_KEY") }
+        seen.insert(k.clone(), true)
         match k {
-            "op" if op.is_none() => op = .Some(p.read_str()?)
-            "id" if id.is_none() => {
+            "op" => op = .Some(p.read_str()?)
+            "id" => {
                 if !(p.peek_kind()? is .Str) { fail err("ERR_INVALID_ID") }
                 id = .Some(p.read_str()?)
             }
-            "rev" if rev.is_none() => {
+            "rev" => {
                 let n = p.read_u64() catch { std.json.Bad { .. } => fail err("ERR_INVALID_ARG") }
                 rev = .Some(n)
             }
@@ -141,9 +144,9 @@ priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool, memory: bool) 
                 kind = 4
                 array = true
             }
-            "from" if source.is_none() && typed => source = .Some(p.read_str()?)
-            "relation" if relation.is_none() && typed => relation = .Some(p.read_str()?)
-            "to" if target.is_none() && typed => target = .Some(p.read_str()?)
+            "from" if typed => source = .Some(p.read_str()?)
+            "relation" if typed => relation = .Some(p.read_str()?)
+            "to" if typed => target = .Some(p.read_str()?)
             "text" if kind == 0 && typed => {
                 body.push_str(p.read_str()?)
                 kind = 3
@@ -156,7 +159,6 @@ priv fn request(data: [u8], seed: std.crypto.SipKey, typed: bool, memory: bool) 
                 body = std.bytes.Bytes.from_vec(move decoded)
                 kind = 4
             }
-            "id" | "op" | "rev" | "doc" => fail err("ERR_DUPLICATE_KEY")
             _ => fail err("ERR_INVALID_ARG")
         }
     }
