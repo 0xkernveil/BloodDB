@@ -1,4 +1,5 @@
 """Run from the root with PYTHONPATH=bindings/python after make bindings."""
+from array import array
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -93,6 +94,15 @@ def smoke(path):
     assert db.search(struct.pack("<4f", 1., 0., 0., 0.), prefix="p")["scanned"] == 1
     assert db.edges("q", "--incoming")[0]["from"] == "p"
     assert db.result("verify")["latest_rev"] == 5
+    floats = array("f", [0., 1., 0., 0.])
+    packed = struct.pack("<4f", *floats)
+    padded = bytearray(byte for item in packed for byte in (item, 0))
+    for value in (packed, bytearray(packed), memoryview(packed), memoryview(padded)[::2],
+                  floats, memoryview(floats)):
+        db.put_vector("buffer", value)
+        assert db.execute("vector", "get", "buffer", "--raw") == packed
+        result = db.search(value, prefix="buffer")
+        assert (result["dimensions"], result["scanned"], result["skipped_dimensions"]) == (4, 1, 0)
 
 
 def compete(path):

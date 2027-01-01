@@ -82,7 +82,7 @@ with Session("notes.bdb") as db:
 
 `Database` and `Session` accept a single predicate string or a list or tuple of 1–16 predicates in `search`, `context`, `search_diff`, `bisect` and `eval`. `rev=` and `at=` select a revision ceiling for all search modes and context. Use one view at a time. See [predicates and explanations](query-engine.md#filtering-by-metadata) and [graph budgets](memory.md#graph-context-in-one-call). A call to `context` defaults to a 2 MiB response buffer. Python does not retry it.
 
-In the high-level Python API, pass string IDs, branch names and prefixes. An empty prefix selects every ID. Pass a boolean for `explain` and `fail_on_regression`. Numeric embeddings use an ordered iterable or packed little-endian bytes. Sets and mappings are rejected to prevent accidental component reordering.
+In the high-level Python API, pass string IDs, branch names and prefixes. An empty prefix selects every ID. Pass a boolean for `explain` and `fail_on_regression`. Numeric embeddings use an ordered iterable or packed little-endian bytes (`bytes`, `bytearray` or a byte `memoryview`). Sets and mappings are rejected to prevent accidental component reordering.
 
 Use `db.blame("guide", snapshot="base")` to inspect [field origins](branches.md#field-provenance). The same command works as `["blame","notes.bdb","guide","--snapshot","base"]` on the C ABI.
 
