@@ -9,3 +9,37 @@ test "feed cursor advances past filtered commits" {
         assert std.sys.Stdio.Capture.stdout_text()? == "{\"cursor\":1,\"branch\":\"main\",\"count\":0,\"more\":false}\n"
     }
 }
+
+priv fn test_feed_poll(mut source: FeedSource, mut f: Feed)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let fd = std.sys.Fs.open("/db", .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close(move fd)?
+    poll_feed("/db", fd, lock_file(fd, false)?, mut source, mut f)?
+}
+
+test "feed reuses pending pages and refreshes after an independent write" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed, Counting } {
+        command(["init", "/db"], true)?
+        for i in 0..32u64 { command(["put", "/db", "item/$i", "{}"], true)? }
+        let source = FeedSource {}
+        let f = Feed { limit: 1, follow: true }
+        test_feed_poll(mut source, mut f)?
+        assert f.since == 1 && f.pending.len() == 31
+        // One locked page takes a bounded number of I/Os. Walking the
+        // remaining ancestry would require at least 31 seal reads alone.
+        Cut.reset(0)
+        provide { FaultFs } { test_feed_poll(mut source, mut f)? }
+        assert Cut.count() < 16 && f.since == 2 && f.pending.len() == 30
+
+        // Interleave a separate writer while the reader has released its lock.
+        command(["put", "/db", "external", "{}"], true)?
+        for i in 3..34u64 {
+            std.sys.Stdio.Capture.clear_stdout()
+            test_feed_poll(mut source, mut f)?
+            assert f.since == i && f.events == i && f.pending.len() == 33 - i
+        }
+        let rows = std.sys.Stdio.Capture.stdout_text()?
+        assert rows.contains("\"key\":\"external\"") && rows.contains("\"more\":false")
+    }
+}

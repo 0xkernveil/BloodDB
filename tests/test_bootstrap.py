@@ -1,4 +1,4 @@
-"""Network-free checks of the pinned host selection and fail-closed installer."""
+"""Network-free checks of the test plan, pinned host selection and fail-closed installer."""
 import hashlib
 import os
 from pathlib import Path
@@ -8,6 +8,14 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/bootstrap.sh"
+
+
+class BuildPlan(unittest.TestCase):
+    def test_all_checks_catalog_and_standalone_mcp(self):
+        plan = subprocess.check_output(["make", "-n", "test-all"], cwd=SCRIPT.parents[1],
+                                       text=True, timeout=10)
+        self.assertIn("scripts/mcp_catalog.py --check", plan)
+        self.assertRegex(plan, r"BLOODDB_MCP_SERVER=binary .+ -m unittest tests/test_mcp\.py")
 
 
 class Bootstrap(unittest.TestCase):

@@ -43,7 +43,8 @@ def obj(properties, *required):
 STRING = {"type": "string"}
 BOOL = {"type": "boolean"}
 DOC = {"type": "object"}
-ID = {"type": "string", "minLength": 1, "maxLength": 256, "pattern": r"^[^\u0000\r\n]+$"}
+MAX_ID = 256  # UTF-8 bytes, shared with the engine
+ID = {"type": "string", "minLength": 1, "maxLength": MAX_ID, "pattern": r"^[^\u0000\r\n]+$"}
 NAME = {**ID, "maxLength": 96, "pattern": r"^[^\u0000\r\n:]+$"}
 HEAD = {"type": "integer", "minimum": 0, "maximum": 2**53 - 1}
 REV = {**HEAD, "minimum": 1}
@@ -53,7 +54,7 @@ WRITE = {"branch": NAME, "if_head": HEAD}
 VALUE = {"doc": DOC, "text": STRING, "base64": {"type": "string", "contentEncoding": "base64"}}
 EDGE = {"from": ID, "relation": ID, "to": ID}
 ENDPOINT = {**ID, "description": "Branch, branch:NAME, snapshot:NAME, commit:N or @ (active)."}
-PREFIX = {**STRING, "maxLength": 256, "pattern": r"^[^\u0000\r\n]*$"}
+PREFIX = {**STRING, "maxLength": MAX_ID, "pattern": r"^[^\u0000\r\n]*$"}
 POINT_LIST = {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": True}
 K = {**REV, "maximum": 1024}
 TEXT = {**STRING, "minLength": 1, "maxLength": 16384, "pattern": r"^[^\u0000]+$"}
@@ -235,6 +236,7 @@ def validate(value, schema, at="arguments"):
             raise InvalidInput(f"{at}: repeated item")
     elif kind == "string":
         if (len(value) < schema.get("minLength", 0) or len(value) > schema.get("maxLength", len(value))
+                or (schema == PREFIX and len(value.encode("utf-8")) > MAX_ID)
                 or ("pattern" in schema and not re.fullmatch(schema["pattern"], value))):
             raise InvalidInput(f"{at}: invalid string or length")
         if schema.get("contentEncoding") == "base64":

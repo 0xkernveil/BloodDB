@@ -8,7 +8,10 @@ priv struct McpCommand {
 
 priv fn rpc_arg(c: std.json.Cursor) -> str fails { Error, std.json.Bad } {
     if c.kind()? is .Str { return c.as_str()? }
-    checked_utf8(c.raw()?)?
+    // Option integers use unsigned CLI spelling. Payloads bypass argv.
+    let raw = c.raw()?
+    if raw.eq("-0") { return "0" }
+    checked_utf8(raw)?
 }
 
 priv fn rpc_list(c: std.json.Cursor) -> Vec<str> fails { Error, std.json.Bad } {

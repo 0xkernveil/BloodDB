@@ -9,7 +9,7 @@ priv struct Feed {
     poll: u64 = 250
     idle: u64 = 0
     maximum: u64 = std.u64.MAX
-    more: bool = false
+    pending: Vec<Link> = []
     events: u64 = 0
     cursor: Link = Link {}
 }
@@ -54,9 +54,8 @@ priv fn logical_kind(memory: bool, key: str, kind: u8) -> str {
 priv fn emit_feed(fd: std.os.Fd, db: Database, mut f: Feed, initial: bool)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if f.branch.is_empty() { f.branch = db.current.active.clone() }
-    let head = lookup_ref(fd, db, "b/${f.branch}")?
-    let path: Vec<Link> = []
-    let point = head
+    let point = lookup_ref(fd, db, "b/${f.branch}")?
+    f.pending = []
     loop {
         let s = commit_at(fd, point, db.slot.end)?
         if s.gen == f.since {
@@ -64,24 +63,29 @@ priv fn emit_feed(fd: std.os.Fd, db: Database, mut f: Feed, initial: bool)
             break
         }
         if s.gen < f.since || point.at == 0 { fail err("ERR_HEAD_CHANGED") }
-        path.push(point)
+        f.pending.push(point)
         point = s.parent
     }
     f.cursor = point
-    if !initial && path.is_empty() { return }
+    if !initial && f.pending.is_empty() { return }
+    emit_page(fd, db.slot.end, db.memory, mut f)?
+}
+
+priv fn emit_page(fd: std.os.Fd, end: u64, memory: bool, mut f: Feed)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let w = window()
     let count: u64 = 0
     let remaining = f.limit
-    while remaining > 0 && f.events < f.maximum && !path.is_empty() {
-        let next = path.pop() ?? Link {}
-        let s = commit_at(fd, next, db.slot.end)?
+    while remaining > 0 && f.events < f.maximum && !f.pending.is_empty() {
+        let next = f.pending.pop() ?? Link {}
+        let s = commit_at(fd, next, end)?
         let at = s.rows
         for i in 0..s.count {
             let r = read_value(fd, mut w, at, s.limit, true, true)?
             if s.op != RETAIN && r.h.rev != s.latest - s.count + i + 1 { fail err("ERR_CORRUPT") }
             at += r.h.size
             if !std.text.starts_with(r.id, f.starts) { continue }
-            let kind = logical_kind(db.memory, r.id, r.h.kind)
+            let kind = logical_kind(memory, r.id, r.h.kind)
             let op = if r.h.deleted { "delete" } else { "put" }
             out("{\"commit\":${s.gen},\"rev\":${r.h.rev},\"key\":${std.json.encode(r.id)},\"op\":\"$op\",\"kind\":\"$kind\",\"deleted\":${r.h.deleted}}")?
             count += 1
@@ -92,46 +96,65 @@ priv fn emit_feed(fd: std.os.Fd, db: Database, mut f: Feed, initial: bool)
         f.since = s.gen
         remaining -= 1
     }
-    f.more = !path.is_empty()
-    out("{\"cursor\":${f.since},\"branch\":${std.json.encode(f.branch)},\"count\":$count,\"more\":${!path.is_empty()}}")?
+    out("{\"cursor\":${f.since},\"branch\":${std.json.encode(f.branch)},\"count\":$count,\"more\":${!f.pending.is_empty()}}")?
+}
+
+priv struct FeedSource {
+    file: Option<std.sys.FileId> = .None
+    uuid: std.bytes.Bytes = std.bytes.Bytes.new()
+    last: Slot = Slot { file_tag: 0, tag: 0 }
+}
+
+// Only links survive the lock release. Revalidate the publication before
+// consuming another page, and rebuild from the delivered cursor on advance.
+priv fn poll_feed(path: str, fd: std.os.Fd, size: u64, mut source: FeedSource, mut f: Feed)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let held = std.sys.Fs.stat_fd(fd)?.file_id()
+    if held.is_none() || held != std.sys.Fs.stat(path)?.file_id() { fail err("ERR_IO") }
+    let b = std.bytes.Bytes.new()
+    exact(fd, 0, START, mut b)?
+    let slot = choose_slot(b, .Open)?
+    let last = source.last
+    let initial = source.file.is_none()
+    if !initial && (held != source.file || !same_uuid(b, source.uuid) || slot.file_tag != last.file_tag ||
+        slot.gen < last.gen || (slot.gen == last.gen && (slot.tag != last.tag || slot.end != last.end))) {
+        fail err("ERR_HEAD_CHANGED")
+    }
+    if initial || slot.gen != last.gen {
+        let db = open2(fd, size, std.crypto.SipKey.random()?, false, false)?
+        emit_feed(fd, db, mut f, initial)?
+        source.last = slot
+        source.file = held
+        source.uuid = header_uuid(b)
+    } else if !f.pending.is_empty() {
+        if slot.end > size { fail err("ERR_CORRUPT") }
+        if slot.end < size { fail err("ERR_TORN_TAIL") }
+        emit_page(fd, slot.end, memory_flag(b), mut f)?
+    }
 }
 
 priv fn follow_feed(path: str, move f: Feed, timeout: u64)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock }
     fails { Error, std.sys.IoError, std.os.Errno } {
-    let file: Option<std.sys.FileId> = .None
-    let uuid = std.bytes.Bytes.new()
-    let last = Slot { file_tag: 0, tag: 0 }
+    let source = FeedSource {}
     let start = std.sys.Clock.now()
     loop {
-        let before = f.events
+        let before = f.since
         let blocked = false
         try {
             let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
             defer std.sys.Fs.close(move fd)?
             let size = lock_file_ms(fd, false, timeout)?
-            let held = std.sys.Fs.stat_fd(fd)?.file_id()
-            if held.is_none() || held != std.sys.Fs.stat(path)?.file_id() { fail err("ERR_IO") }
-            let b = std.bytes.Bytes.new()
-            exact(fd, 0, START, mut b)?
-            let slot = choose_slot(b, .Open)?
-            if file.is_some() && (held != file || !same_uuid(b, uuid) || slot.gen < last.gen ||
-                (slot.gen == last.gen && (slot.tag != last.tag || slot.end != last.end))) { fail err("ERR_HEAD_CHANGED") }
-            if file.is_none() || slot.gen != last.gen || f.more {
-                let db = open2(fd, size, std.crypto.SipKey.random()?, false, false)?
-                emit_feed(fd, db, mut f, file.is_none())?
-            }
-            last = slot
-            file = held
-            uuid = header_uuid(b)
+            poll_feed(path, fd, size, mut source, mut f)?
         } catch {
             std.sys.IoError { kind: .WouldBlock, .. } => blocked = true
             _ => ?
         }
         if !blocked && f.events >= f.maximum { break }
-        if f.more && !blocked { continue }
         let now = std.sys.Clock.now()
-        if before != f.events { start = now }
+        if before != f.since { start = now }
+        if !blocked && !f.pending.is_empty() { continue }
         let sleep = f.poll * 1000000
         if f.idle > 0 {
             let budget = f.idle * 1000000

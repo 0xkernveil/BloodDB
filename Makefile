@@ -70,7 +70,7 @@ sanitize:
 	sh scripts/build-native.sh "$(BLOOD)" blooddb-ubsan --ubsan
 	BLOODDB_BIN=build/blooddb-ubsan $(PYTHON) -m unittest discover -s tests -p 'test_*.py'
 
-.PHONY: bindings wasm test-bindings test-wasm test-playground test-node test-node-types test-mcp test-all
+.PHONY: bindings wasm test-bindings test-wasm test-playground test-node test-node-types test-mcp test-mcp-binary test-all
 
 bindings:
 	sh scripts/build-bindings.sh "$(BLOOD)" native
@@ -96,9 +96,11 @@ test-node: build wasm
 test-node-types:
 	$(TSC) --noEmit --strict --module NodeNext --moduleResolution NodeNext --target ES2022 --lib ES2022 tests/node_sdk.types.mts
 
-test-mcp: build bindings
-	$(PYTHON) scripts/mcp_catalog.py --check
+test-mcp: test-mcp-binary
 	$(PYTHON) -m unittest tests/test_mcp.py
+
+test-mcp-binary: build bindings
+	$(PYTHON) scripts/mcp_catalog.py --check
 	BLOODDB_MCP_SERVER=binary $(PYTHON) -m unittest tests/test_mcp.py
 
 # Optional Linux client check. See mcp/README.md for prerequisites.
@@ -108,5 +110,5 @@ test-mcp-codex: bindings
 
 # Build the native and WASM adapters before Python discovery so a clean
 # checkout runs both the MCP ABI and cross-backend search tests.
-test-all: test-bindings test-wasm test test-node
+test-all: test-bindings test-wasm test test-node test-mcp-binary
 	$(PYTHON) tests/indexed_history.py

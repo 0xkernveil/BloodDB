@@ -75,7 +75,9 @@ priv fn rpc_decode(s: str) -> std.bytes.Bytes fails { Error } {
 
 priv fn rpc_string(s: str, spec: std.json.Cursor) fails { Error, std.json.Bad } {
     let pat = spec.str_or("pattern", "")?
-    if s.len() < spec.u64_or("minLength", 0)? || s.len() > spec.u64_or("maxLength", std.u64.MAX)? ||
+    // Catalog limits, including MAX_ID for prefixes, bound UTF-8 bytes.
+    let bytes = s.len()
+    if bytes < spec.u64_or("minLength", 0)? || bytes > spec.u64_or("maxLength", std.u64.MAX)? ||
         (!pat.is_empty() && s.contains("\x00")) || (pat.contains("\\r") && (s.contains("\r") || s.contains("\n"))) ||
         (pat.contains(":") && !pat.contains("branch") && s.contains(":")) ||
         (pat.contains(",") && !pat.contains("branch") && s.contains(",")) ||

@@ -366,6 +366,24 @@ class Workflows(StdioCase):
                    "params": {"name": "blooddb_" + tool, "arguments": args}}
         return self.read(line(request).replace(b'"TOKEN"', token))
 
+    def test_negative_zero_options_preserve_document_tokens(self):
+        args = {"id": "a", "if_head": "TOKEN", "doc": {"n": "TOKEN"}}
+        result = self.number_call("put", args, b"-0")["result"]
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["rev"], 1)
+        self.assertEqual(subprocess.check_output([CLI, "get", self.db, "a", "--raw"]), b'{"n":-0}')
+        result = self.number_call("changes", {"since": "TOKEN"}, b"-0")["result"]
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["rows"][0]["key"], "a")
+        result = self.number_call("changes", {"limit": "TOKEN"}, b"-0")["result"]
+        self.assertEqual(result["structuredContent"]["error"]["code"], "ERR_INVALID_ARG")
+
+    def test_prefix_utf8_byte_limit(self):
+        key = "é" * 128
+        self.call("put", id=key, text="boundary")
+        self.assertEqual(self.call("changes", prefix=key)["rows"][0]["key"], key)
+        self.call("changes", "ERR_INVALID_ARG", prefix=key + "é")
+
     def test_invalid_numbers_never_reach_a_write(self):
         before = self.db.read_bytes()
         doc = {"nested": [{"n": "TOKEN"}]}

@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -5,6 +6,7 @@ import select
 import sys
 import subprocess
 import tempfile
+import time
 import unittest
 
 from bindings.python.blooddb import Database, Session, BloodDBError
@@ -32,6 +34,28 @@ class Changes(unittest.TestCase):
             rows = list(map(json.loads, p.communicate(timeout=4)[0].splitlines()))
             self.assertEqual(p.returncode, 0)
             self.assertEqual((rows[0]["key"], rows[-1]["cursor"]), ("x", 1))
+
+    def test_idle_starts_after_filtered_backlog(self):
+        self.run_db("put", "match", "{}")
+        self.run_db("put", "other", "{}")
+        # Make the original idle deadline expire during the first lock wait.
+        # Neither the matching page with more=true nor the empty final page
+        # may leave that expired deadline in effect.
+        with self.path.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with subprocess.Popen([BIN, "--lock-timeout-ms", "2000", "changes", self.path,
+                                   "--follow", "--prefix", "match", "--limit", "1",
+                                   "--idle-ms", "150"], stdout=subprocess.PIPE) as p:
+                time.sleep(0.2)
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                self.assertTrue(select.select([p.stdout], [], [], 3)[0])
+                self.assertEqual(json.loads(p.stdout.readline())["key"], "match")
+                self.assertTrue(json.loads(p.stdout.readline())["more"])
+                self.assertEqual(json.loads(p.stdout.readline()),
+                                 dict(cursor=2, branch="main", count=0, more=False))
+                start = time.monotonic()
+                self.assertEqual(p.wait(timeout=3), 0)
+                self.assertGreaterEqual(time.monotonic() - start, 0.135)
 
     def test_replacement_stops_feed(self):
         with subprocess.Popen([BIN, "changes", self.path, "--follow", "--poll-ms", "5",
