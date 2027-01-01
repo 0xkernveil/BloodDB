@@ -16,7 +16,7 @@ LIB = ROOT / ("build/libblooddb.dylib" if sys.platform == "darwin" else "build/l
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
 TOOLS = ("init status snapshot_create branch_create branch_list branch_delete put get get_many history blame "
-         "delete batch_atomic diff review search_diff bisect eval merge restore vector_put vector_search search context edge_put edge_list verify")
+         "delete batch_atomic changes diff review search_diff bisect eval merge restore vector_put vector_search search context edge_put edge_list verify")
 
 
 def line(value):
@@ -292,6 +292,13 @@ class Workflows(StdioCase):
         super().setUp()
         self.start("--db", self.db, "--backend", "cli")
         self.call("init", memory=True)
+
+    def test_change_cursor(self):
+        self.call("put", id="a", text="one")
+        self.call("delete", id="a")
+        page = self.call("changes", limit=1)["rows"]
+        self.assertTrue(page[-1]["more"])
+        self.assertTrue(self.call("changes", since=page[-1]["cursor"])["rows"][0]["deleted"])
 
     def number_call(self, tool, args, token):
         # Construct the wire token directly: json.dumps(float("1e-400")) loses it.

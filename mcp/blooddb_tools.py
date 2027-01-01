@@ -136,6 +136,8 @@ def catalog(pinned):
     add("delete", "Append a tombstone. History remains.", {"id": ID, **WRITE}, "id")
     add("batch_atomic", "Publish all edits or none. Each put needs exactly one of doc, text, base64.",
         {"edits": BATCH, **WRITE}, "edits")
+    add("changes", "Read first-parent mutations and a resume cursor. Limit counts whole commits.",
+        {"branch": NAME, "since": HEAD, "prefix": PREFIX, "limit": K}, read=True)
     add("diff", "Compare two views. From defaults to the active branch. Values are opt-in.",
         {"from": ENDPOINT, "to": ENDPOINT, "prefix": PREFIX, "values": BOOL}, "to", read=True)
     add("merge", "Preview with dry_run=true. To apply, pass preview.ours as if_head and "
@@ -288,6 +290,8 @@ def command(name, args):
     elif op == "batch_atomic":
         argv, rows = ["batch", "--atomic"], "rows"
         data = "\n".join(map(encode, args["edits"])).encode()
+    elif op == "changes":
+        argv, rows = ["changes", "--since", str(args.get("since", 0))], "rows"
     elif op == "diff":
         argv = ["diff", args.get("from", "@"), args["to"]]
         if any(s.startswith("--") for s in argv[1:]):

@@ -120,6 +120,11 @@ priv fn dispatch2(fd: std.os.Fd, mut db: Database, a: [str], mut pc: PageCache)
         "search" | "context" => search_command(fd, mut db, a, mut pc)?
         "vector" | "edge" => memory_command(fd, mut db, a, mut pc)?
         "merge" => merge_command(fd, mut db, a, mut pc)?
+        "changes" => {
+            let f = feed_options(a)?
+            if f.follow { fail err("ERR_INVALID_ARG") }
+            emit_feed(fd, db, mut f, true)?
+        }
         "log" => log_history(fd, db, a)?
         "diff" => diff_views(fd, db, a, mut pc)?
         "put" => put_command(fd, mut db, a)?

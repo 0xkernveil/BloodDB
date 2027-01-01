@@ -128,6 +128,14 @@ class Database:
         except ResponseTooLarge as exc:
             return self.execute("get", key, "--raw", *options, capacity=exc.size)
 
+    def changes(self, *, branch=None, since=0, prefix="", limit=None, capacity=2097152):
+        args = ["--since", since, "--prefix", prefix]
+        if branch is not None:
+            args.extend(["--branch", branch])
+        if limit is not None:
+            args.extend(["--limit", limit])
+        return [json.loads(row) for row in self.execute("changes", *args, capacity=capacity).splitlines()]
+
     def blame(self, key, *, branch=None, snapshot=None, commit=None, rev=None, capacity=2097152):
         """Return first-parent provenance of the current top-level JSON fields."""
         if not isinstance(key, str):

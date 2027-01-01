@@ -1,0 +1,143 @@
+namespace blooddb
+
+priv struct Feed {
+    branch: str = ""
+    starts: str = ""
+    since: u64 = 0
+    limit: u64 = std.u64.MAX
+    follow: bool = false
+    poll: u64 = 250
+    idle: u64 = 0
+    maximum: u64 = std.u64.MAX
+    more: bool = false
+    events: u64 = 0
+    cursor: Link = Link {}
+}
+
+priv fn feed_options(a: [str]) -> Feed fails { Error } {
+    let f = Feed {}
+    let i: u64 = 2
+    let tail = false
+    let seen: Vec<str> = []
+    while i < a.len {
+        let flag = a[i]
+        for old in seen { if old == flag { fail err("ERR_INVALID_ARG") } }
+        seen.push(flag.clone())
+        i += 1
+        if flag == "--follow" { f.follow = true; continue }
+        if i >= a.len { fail err("ERR_INVALID_ARG") }
+        let v = a[i]
+        match flag {
+            "--branch" => { if !valid_name(v) { fail err("ERR_INVALID_ARG") }; f.branch = v.clone() }
+            "--prefix" => f.starts = v.clone()
+            "--since" => f.since = commit_number(v)?
+            "--limit" => f.limit = parse_rev(v)?
+            "--poll-ms" => { f.poll = parse_rev(v)?; tail = true }
+            "--idle-ms" => { f.idle = parse_rev(v)?; tail = true }
+            "--max-events" => { f.maximum = parse_rev(v)?; tail = true }
+            _ => fail err("ERR_INVALID_ARG")
+        }
+        i += 1
+    }
+    if (!f.follow && tail) || f.poll > 60000 || f.idle > 86400000 { fail err("ERR_INVALID_ARG") }
+    f
+}
+
+priv fn logical_kind(memory: bool, key: str, kind: u8) -> str {
+    if memory && std.text.starts_with(key, VECTOR_PREFIX) { return "vector" }
+    if memory && std.text.starts_with(key, EDGE_PREFIX) { return "edge" }
+    kind_name(kind)
+}
+
+// First-parent only. A merge already contains the accepted source edits.
+// Never stop partway through a transaction, even for the event budget.
+priv fn emit_feed(fd: std.os.Fd, db: Database, mut f: Feed, initial: bool)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if f.branch.is_empty() { f.branch = db.current.active.clone() }
+    let head = lookup_ref(fd, db, "b/${f.branch}")?
+    let path: Vec<Link> = []
+    let point = head
+    loop {
+        let s = commit_at(fd, point, db.slot.end)?
+        if s.gen == f.since {
+            if !initial && !same_link(f.cursor, point) { fail err("ERR_HEAD_CHANGED") }
+            break
+        }
+        if s.gen < f.since || point.at == 0 { fail err("ERR_HEAD_CHANGED") }
+        path.push(point)
+        point = s.parent
+    }
+    f.cursor = point
+    if !initial && path.is_empty() { return }
+    let w = window()
+    let count: u64 = 0
+    let remaining = f.limit
+    while remaining > 0 && f.events < f.maximum && !path.is_empty() {
+        let next = path.pop() ?? Link {}
+        let s = commit_at(fd, next, db.slot.end)?
+        let at = s.rows
+        for i in 0..s.count {
+            let r = read_value(fd, mut w, at, s.limit, true, true)?
+            if s.op != RETAIN && r.h.rev != s.latest - s.count + i + 1 { fail err("ERR_CORRUPT") }
+            at += r.h.size
+            if !std.text.starts_with(r.id, f.starts) { continue }
+            let kind = logical_kind(db.memory, r.id, r.h.kind)
+            let op = if r.h.deleted { "delete" } else { "put" }
+            out("{\"commit\":${s.gen},\"rev\":${r.h.rev},\"key\":${std.json.encode(r.id)},\"op\":\"$op\",\"kind\":\"$kind\",\"deleted\":${r.h.deleted}}")?
+            count += 1
+            f.events += 1
+        }
+        if at != s.limit { fail err("ERR_CORRUPT") }
+        f.cursor = next
+        f.since = s.gen
+        remaining -= 1
+    }
+    f.more = !path.is_empty()
+    out("{\"cursor\":${f.since},\"branch\":${std.json.encode(f.branch)},\"count\":$count,\"more\":${!path.is_empty()}}")?
+}
+
+priv fn follow_feed(path: str, move f: Feed, timeout: u64)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.sys.Clock }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let file: Option<std.sys.FileId> = .None
+    let uuid = std.bytes.Bytes.new()
+    let last = Slot { file_tag: 0, tag: 0 }
+    let start = std.sys.Clock.now()
+    loop {
+        let before = f.events
+        let blocked = false
+        try {
+            let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close(move fd)?
+            let size = lock_file_ms(fd, false, timeout)?
+            let held = std.sys.Fs.stat_fd(fd)?.file_id()
+            if held.is_none() || held != std.sys.Fs.stat(path)?.file_id() { fail err("ERR_IO") }
+            let b = std.bytes.Bytes.new()
+            exact(fd, 0, START, mut b)?
+            let slot = choose_slot(b, .Open)?
+            if file.is_some() && (held != file || !same_uuid(b, uuid) || slot.gen < last.gen ||
+                (slot.gen == last.gen && (slot.tag != last.tag || slot.end != last.end))) { fail err("ERR_HEAD_CHANGED") }
+            if file.is_none() || slot.gen != last.gen || f.more {
+                let db = open2(fd, size, std.crypto.SipKey.random()?, false, false)?
+                emit_feed(fd, db, mut f, file.is_none())?
+            }
+            last = slot
+            file = held
+            uuid = header_uuid(b)
+        } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => blocked = true
+            _ => ?
+        }
+        if !blocked && f.events >= f.maximum { break }
+        if f.more && !blocked { continue }
+        let now = std.sys.Clock.now()
+        if before != f.events { start = now }
+        let sleep = f.poll * 1000000
+        if f.idle > 0 {
+            let budget = f.idle * 1000000
+            if now - start >= budget { break }
+            sleep = std.num.min(sleep, budget - (now - start))
+        }
+        std.sys.Clock.sleep(std.time.nanos(sleep))
+    }
+}

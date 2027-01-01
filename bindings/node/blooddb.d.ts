@@ -228,6 +228,9 @@ export interface Database {
   delete(id: string, options?: Write): WriteResult;
   restore(id: string, rev: number, options?: Write): WriteResult & { restored_from_rev: number };
   batchAtomic(edits: readonly Edit[], options?: Write): WriteResult[];
+  changes(options?: { branch?: string; since?: number; prefix?: string; limit?: number }): Array<
+    {commit: number; rev: number; key: string; op: "put" | "delete"; kind: string; deleted: boolean} |
+    {cursor: number; branch: string; count: number; more: boolean}>;
   diff(from: string, to: string, options?: { prefix?: string; values?: boolean }): Diff;
   review(source: string, options?: ReviewOptions): Review;
   searchDiff(from: string, to: string, query: TextQuery, options?: { limit?: number; prefix?: string; where?: Where }): SearchDiff;

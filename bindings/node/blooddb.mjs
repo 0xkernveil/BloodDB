@@ -115,7 +115,7 @@ function flags(options, allowed) {
     } else if (switches.includes(key)) {
       if (typeof value !== "boolean") throw new TypeError("Expected a boolean for " + key);
       if (value) result.push(flag);
-    } else if (["ifHead", "ifSource", "commit", "base", "limit", "rev", "at"].includes(key)) {
+    } else if (["since", "ifHead", "ifSource", "commit", "base", "limit", "rev", "at"].includes(key)) {
       result.push(flag, integer(value, key === "limit" || key === "rev" || key === "at" ? 1 : 0));
     } else {
       result.push(flag, string(value));
@@ -223,6 +223,9 @@ function database(backend, invoke) {
       if (!Array.isArray(edits) || edits.length === 0) throw new TypeError("Expected a non-empty edit array");
       const data = Array.from(edits, edit => encode(record(edit))).join("\n");
       return rows(["batch", "--atomic", ...flags(options, write)], data);
+    },
+    changes(options = {}) {
+      return rows(["changes", ...flags(options, ["branch", "since", "prefix", "limit"])]);
     },
     diff(from, to, options = {}) {
       if (string(from).startsWith("--") || string(to).startsWith("--")) {

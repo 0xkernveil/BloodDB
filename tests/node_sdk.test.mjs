@@ -28,6 +28,18 @@ for (const backend of ["cli", "wasm"]) {
     return db;
   }
 
+  test(backend + " / changes resume on a branch", async t => {
+    const db = await fresh(t, true);
+    db.branch("dev");
+    db.put("hidden", "main");
+    db.batchAtomic([{op:"put", id:"a", text:"one"}, {op:"vector", id:"a", vector:[1]}], {branch:"dev"});
+    db.delete("a", {branch:"dev"});
+    const page = db.changes({branch:"dev", limit:1});
+    assert.equal(page.length, 3);
+    assert.equal(page[1].kind, "vector");
+    assert.equal(db.changes({branch:"dev", since:page[2].cursor, prefix:"a"})[0].deleted, true);
+  });
+
   test(backend + " / reject malformed string input before encoding stdin", async t => {
     const db = await fresh(t);
     const before = db.status();

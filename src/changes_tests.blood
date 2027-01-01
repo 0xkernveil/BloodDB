@@ -1,0 +1,11 @@
+namespace blooddb
+
+test "feed cursor advances past filtered commits" {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Stdio.Capture, std.sys.Random.Fixed } {
+        command(["init", "/db"], true)?
+        command(["put", "/db", "other", "{}"], true)?
+        std.sys.Stdio.Capture.clear_stdout()
+        command(["changes", "/db", "--prefix", "note/"], true)?
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"cursor\":1,\"branch\":\"main\",\"count\":0,\"more\":false}\n"
+    }
+}
