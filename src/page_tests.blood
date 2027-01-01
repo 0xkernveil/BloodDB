@@ -111,6 +111,36 @@ test "named views and diff endpoints share one checked catalog page" {
     }
 }
 
+test "diff_views validates target count and emits valid comma-separated JSON for multiple changes" {
+    provide { std.sys.MemFs, Counting, std.sys.Stdio.Capture } {
+        initialize2("/diff-json", [0u8; 16], false, false)?
+        let fd = std.sys.Fs.open("/diff-json", .ReadWriteNoFollow)?
+        defer std.sys.Fs.close(move fd)?
+        let db = open2(fd, lock_file(fd, true)?, test_seed(), false, false)?
+        action(fd, mut db, SNAP, "base")?
+        test_change(fd, mut db, "alpha", 1, "{}")?
+        test_change(fd, mut db, "beta", 1, "{}")?
+        let pc = PageCache { file_tag: db.slot.file_tag, capacity: SESSION_PAGES }
+
+        // Missing target view argument must fail with ERR_INVALID_ARG.
+        let missing_code = {
+            diff_views(fd, db, ["diff", "/diff-json"], mut pc)?
+            "ok"
+        } catch {
+            Error { code, .. } => code
+            _ => ?
+        }
+        assert missing_code == "ERR_INVALID_ARG"
+
+        // Two added rows must produce valid JSON with a comma between entries.
+        diff_views(fd, db, ["diff", "/diff-json", "snapshot:base"], mut pc)?
+        let text = std.sys.Stdio.Capture.stdout_text()?
+        let parsed = try std.json.decode<std.json.Value>(text)
+        assert parsed is .Ok(_)
+        assert text.contains("\"count\":2") && text.contains("},{\"id\":\"beta\"")
+    }
+}
+
 test "one additional full view can be swapped back without replay or stale selection" {
     provide { std.sys.MemFs, Counting } {
         initialize2("/read-view", [0u8; 16], false, false)?
