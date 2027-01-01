@@ -24,7 +24,7 @@ from blooddb import BloodDBError, Database, ResponseTooLarge, Session  # noqa: E
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2024-11-05")
 NS = "io.modelcontextprotocol/"
-INFO = {"name": "blooddb", "version": "0.9.0"}
+INFO = {"name": "blooddb", "version": "0.10.0-dev"}
 CAPABILITIES = {"tools": {}}
 CACHE = {"cacheScope": "private", "ttlMs": 0}
 MAX_FRAME = 4 * 1024 * 1024
@@ -185,9 +185,11 @@ def failure(code, message, **details):
 
 
 class Server:
-    def __init__(self, engine, root, pinned):
+    def __init__(self, engine, root, pinned, read_only=False):
         self.engine, self.root, self.pinned = engine, root, pinned
-        self.tools = catalog(pinned)
+        self.tools = {name: tool for name, tool in catalog(pinned).items()
+                      if (not read_only or tool["annotations"]["readOnlyHint"])
+                      and (pinned or not name.startswith("blooddb_bundle_"))}
         self.legacy = None
         self.recent = deque()
 
@@ -317,6 +319,7 @@ def main():
     parser.add_argument("--library", type=Path, help="Trusted local libblooddb path.")
     parser.add_argument("--lock-timeout-ms", type=int, default=0,
                         help="Wait up to N milliseconds for a contended advisory lock (0-60000, default 0).")
+    parser.add_argument("--read-only", action="store_true", help="Expose only read-only tools.")
     opts = parser.parse_args()
     pinned = opts.db.name if opts.db else None
     root = (opts.db.parent if opts.db else opts.root or Path.cwd()).resolve()
@@ -330,7 +333,7 @@ def main():
     except (InvalidInput, OSError) as exc:
         parser.error(str(exc))
     try:
-        Server(engine, root, pinned).serve(sys.stdin.buffer, sys.stdout.buffer)
+        Server(engine, root, pinned, opts.read_only).serve(sys.stdin.buffer, sys.stdout.buffer)
     except BrokenPipeError:
         pass
 

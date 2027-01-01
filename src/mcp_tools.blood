@@ -1,0 +1,190 @@
+namespace blooddb
+
+priv struct McpCommand {
+    argv: Vec<str>
+    data: std.bytes.Bytes
+    rows: str = ""
+}
+
+priv fn rpc_arg(c: std.json.Cursor) -> str fails { Error, std.json.Bad } {
+    if c.kind()? is .Str { return c.as_str()? }
+    checked_utf8(c.raw()?)?
+}
+
+priv fn rpc_list(c: std.json.Cursor) -> Vec<str> fails { Error, std.json.Bad } {
+    let list: Vec<str> = []
+    if c.kind()? is .Array {
+        let it = c
+        while it.next_elem()? is .Some(item) { list.push(rpc_arg(item)?) }
+    } else { list.push(rpc_arg(c)?) }
+    list
+}
+
+priv fn rpc_flags(mut args: Vec<str>, c: std.json.Cursor, keys: [str]) fails { Error, std.json.Bad } {
+    for key in keys {
+        if c.get_field(key)? is .Some(item) {
+            let flag = std.text.replace(key, "_", "-")
+            if item.kind()? is .Bool {
+                if item.as_bool()? { args.push("--$flag") }
+            } else {
+                args.push("--$flag")
+                args.push(rpc_arg(item)?)
+            }
+        }
+    }
+}
+
+priv fn rpc_edits(mut data: std.bytes.Bytes, c: std.json.Cursor) fails { std.json.Bad } {
+    let it = c
+    while it.next_elem()? is .Some(item) {
+        data.push_bytes(item.raw()?)
+        data.push_byte('\n')
+    }
+}
+
+priv fn rpc_gates(mut args: Vec<str>, mut data: std.bytes.Bytes, c: std.json.Cursor) fails { Error, std.json.Bad } {
+    if rpc_count(c, ["only", "exclude"])? == 2 { fail err("ERR_INVALID_ARG") }
+    for key in ["protect", "only", "exclude", "assertions", "atomic_prefixes", "unique_relations", "disjoint_relations"] {
+        let .Some(values) = c.get_field(key)? else { continue }
+        let flag = match key {
+            "assertions" => "assert"
+            "atomic_prefixes" => "atomic-prefix"
+            "unique_relations" => "unique-relation"
+            "disjoint_relations" => "disjoint-relations"
+            _ => key.clone()
+        }
+        for item in rpc_list(values)? {
+            if key == "protect" { args.push("--protect"); args.push(item.clone()) }
+            else { args.push("--$flag=$item") }
+        }
+    }
+    if c.get_field("eval_suite")? is .Some(suite) {
+        args.push("--eval-suite")
+        args.push("-")
+        rpc_edits(mut data, suite)?
+    }
+}
+
+// Closed mapping. Only the startup path occupies argv[1]. Data, bundles
+// and evaluation suites always use the per-command input channel.
+priv fn mcp_command(op: str, path: str, c: std.json.Cursor) -> McpCommand fails { Error, std.json.Bad } {
+    let views = rpc_count(c, ["branch", "snapshot", "commit", "at"])?
+    if views > 1 || (views > 0 && rpc_has(c, "rev")? && (op == "search" || op == "vector_search" || op == "context")) {
+        fail err("ERR_INVALID_ARG")
+    }
+    let args: Vec<str> = [std.text.replace(op, "_", "-"), path.clone()]
+    let data = std.bytes.Bytes.new()
+    let rows = ""
+    match op {
+        "init" | "status" | "verify" | "search" | "context" | "search_diff" | "bisect" => ()
+        "changes" => rows = "rows"
+        "get" | "history" | "delete" | "restore" | "blame" => args.push(c.field("id")?.as_str()?)
+        "put" => {
+            args.push(c.field("id")?.as_str()?)
+            args.push("--type")
+            if c.get_field("doc")? is .Some(doc) { args.push("json"); data.push_bytes(doc.raw()?) }
+            else if c.get_field("text")? is .Some(s) { args.push("text"); data.push_str(s.as_str()?) }
+            else { args.push("bytes"); data = rpc_decode(c.field("base64")?.as_str()?)? }
+            args.push("--stdin")
+        }
+        "get_many" => {
+            if c.get_field("branches")? is .Some(list) {
+                args.push("--branches")
+                args.push(std.text.join(rpc_list(list)?, ","))
+            } else { rpc_flags(mut args, c, ["branches_prefix"])? }
+            args.push("--keys")
+            args.push(std.text.join(rpc_list(c.field("keys")?)?, ","))
+            rows = "rows"
+        }
+        "snapshot_create" | "branch_create" | "branch_delete" | "branch_list" => {
+            args[0] = if op == "snapshot_create" { "snapshot" } else { "branch" }
+            args.push(if op == "branch_delete" { "drop" } else if op == "branch_list" { "list" } else { "create" })
+            if op != "branch_list" { args.push(c.field("name")?.as_str()?) }
+            if rpc_count(c, ["from", "snapshot"])? > 1 { fail err("ERR_INVALID_ARG") }
+            rpc_flags(mut args, c, ["from"])?
+        }
+        "batch_atomic" => {
+            args[0] = "batch"
+            args.push("--atomic")
+            rpc_edits(mut data, c.field("edits")?)?
+            rows = "rows"
+        }
+        "bundle_create" => {
+            args.push(c.field("source")?.as_str()?)
+            args.push("--base")
+            args.push(c.str_or("base", "@")?)
+            args.push("--encoded")
+        }
+        "bundle_inspect" | "bundle_apply" => {
+            data = rpc_decode(c.field("bundle")?.as_str()?)?
+            rpc_flags(mut args, c, ["create_branch"])?
+        }
+        "diff" => {
+            args.push(c.str_or("from", "@")?)
+            args.push(c.field("to")?.as_str()?)
+            if std.text.starts_with(args[2], "--") || std.text.starts_with(args[3], "--") { fail err("ERR_INVALID_ARG") }
+        }
+        "review" | "merge" => {
+            if op == "merge" && !c.bool_or("dry_run", false)? && rpc_count(c, ["if_head", "if_source"])? != 2 {
+                fail err("ERR_INVALID_ARG")
+            }
+            args.push(c.field("source")?.as_str()?)
+            rpc_flags(mut args, c, ["into", "overlap_threshold"])?
+            rpc_gates(mut args, mut data, c)?
+        }
+        "eval" => {
+            args.push("--suite-stdin")
+            args.push("--compare")
+            for view in rpc_list(c.field("compare")?)? { args.push(view.clone()) }
+            rpc_flags(mut args, c, ["k", "fail_on_regression"])?
+            rpc_edits(mut data, c.field("queries")?)?
+        }
+        "vector_put" | "vector_search" => {
+            args[0] = "vector"
+            if op == "vector_put" {
+                args.push("put")
+                args.push(c.field("id")?.as_str()?)
+                args.push("--stdin")
+                data.push_bytes(c.field("vector")?.raw()?)
+            } else {
+                args.push("search")
+                let query = c.field("query")?
+                if query.kind()? is .Str { args.push("--id"); args.push(query.as_str()?) }
+                else { args.push("--stdin"); data.push_bytes(query.raw()?) }
+            }
+        }
+        "edge_put" | "edge_list" => {
+            args[0] = "edge"
+            if op == "edge_put" {
+                args.push("add")
+                for key in ["from", "relation", "to"] { args.push(c.field(key)?.as_str()?) }
+                if c.get_field("doc")? is .Some(doc) {
+                    if doc.raw()?.len > 65536 { fail err("ERR_INVALID_ARG") }
+                    args.push(checked_utf8(doc.raw()?)?)
+                }
+            } else {
+                args.push("list")
+                args.push(c.field("id")?.as_str()?)
+                rpc_flags(mut args, c, ["relation"])?
+                rows = "edges"
+            }
+        }
+        _ => fail err("ERR_INVALID_ARG")
+    }
+    if op == "search" || op == "context" || op == "search_diff" || op == "bisect" {
+        rpc_flags(mut args, c, ["text", "from", "to", "expect", "top", "max_steps", "hops", "direction", "relation", "max_nodes", "max_edges"])?
+        if c.get_field("vector_id")? is .Some(id) { args.push("--id"); args.push(id.as_str()?) }
+        if c.get_field("vector")? is .Some(v) {
+            args.push("--vector")
+            args.push("--stdin")
+            data.push_bytes(v.raw()?)
+        }
+    }
+    rpc_flags(mut args, c, ["since", "rev", "at", "branch", "snapshot", "commit", "if_head", "if_source", "prefix", "limit"])?
+    if c.get_field("where")? is .Some(filters) {
+        for item in rpc_list(filters)? { args.push("--where"); args.push(item.clone()) }
+    }
+    rpc_flags(mut args, c, ["memory", "dry_run", "json_fields", "no_dangling_edges", "values", "incoming", "explain"])?
+    for arg in args { if arg.contains("\x00") { fail err("ERR_INVALID_ARG") } }
+    McpCommand { argv: args, data, rows }
+}

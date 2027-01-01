@@ -1,0 +1,281 @@
+namespace blooddb
+
+priv const RPC_FRAME: u64 = 4194304
+priv const RPC_OUTPUT: u64 = 2097152
+priv const MCP_INFO: str = "{\"name\":\"blooddb\",\"version\":\"0.10.0-dev\"}"
+priv const MCP_CAP: str = "{\"tools\":{}}"
+priv const MCP_CACHE: str = "\"cacheScope\":\"private\",\"ttlMs\":0"
+
+priv struct McpServer {
+    path: str
+    name: str
+    cache: SessionCache
+    seed: std.crypto.SipKey
+    durable: bool
+    timeout: u64
+    tools: Map<str, str>
+    listing: str
+    legacy: str = ""
+    recent: Vec<u64> = []
+    index: u64 = 0
+}
+
+priv fn rpc_error(id: str, code: i64, msg: str, extra: str = "") -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(msg)}$extra}}"
+}
+
+priv fn rpc_result(id: str, body: str, modern: bool) -> str {
+    let extra = if modern { "\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":$MCP_INFO}," } else { "" }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{$extra$body}}"
+}
+
+priv fn tool_result(raw: str, failed: bool, structured: bool) -> str {
+    let extra = if structured { ",\"structuredContent\":$raw" } else { "" }
+    "\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(raw)}}],\"isError\":$failed$extra"
+}
+
+priv fn tool_failure(code: str, message: str, structured: bool, details: str = "") -> str {
+    tool_result("{\"error\":{\"code\":\"$code\",\"message\":${std.json.encode(message)}$details}}", true, structured)
+}
+
+priv fn rpc_allowed(path: str) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return true
+        std.sys.IoError { .. } => return false
+    }
+    info.kind is .File && info.nlink == 1
+}
+
+priv struct RpcBuffers {
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    pos: u64 = 0
+    output: std.bytes.Bytes = std.bytes.Bytes.new()
+    size: u64 = 0
+}
+
+priv shareable service RpcChannel {
+    fn begin(data: [u8])
+    fn read(mut b: std.bytes.Bytes, cap: u64) -> u64
+    fn write(data: [u8])
+    fn finish() -> (u64, std.bytes.Bytes)
+}
+
+// A fresh input and bounded output for each command. Excess bytes are
+// counted but discarded, so oversized successful writes are never retried.
+priv layer RpcCapture: RpcChannel {
+    let state: std.sync.Shared<std.sync.Mutex<RpcBuffers>> = std.sync.Shared.new_mutex<RpcBuffers>(RpcBuffers {})
+    fn begin(data: [u8]) {
+        state.with_mutex(|mut x: RpcBuffers| { x = RpcBuffers {}; x.input.push_bytes(data) })
+    }
+    fn read(mut b: std.bytes.Bytes, cap: u64) -> u64 {
+        state.with_mutex(|mut x: RpcBuffers| -> u64 {
+            let n = std.num.min(x.input.len() - x.pos, cap)
+            b.push_bytes(x.input.view_range(x.pos, x.pos + n))
+            x.pos += n
+            n
+        })
+    }
+    fn write(data: [u8]) {
+        state.with_mutex(|mut x: RpcBuffers| {
+            x.size += data.len
+            if x.size <= RPC_OUTPUT { x.output.push_bytes(data) }
+        })
+    }
+    fn finish() -> (u64, std.bytes.Bytes) {
+        state.with_mutex(|mut x: RpcBuffers| -> (u64, std.bytes.Bytes) {
+            let result = std.bytes.Bytes.new()
+            std.mem.swap(mut result, mut x.output)
+            (x.size, result)
+        })
+    }
+}
+
+priv layer RpcOutput: std.sys.Stdio needs { RpcChannel } {
+    fn write_out(data: [u8]) { RpcChannel.write(data) }
+    fn read_in(mut b: std.bytes.Bytes) -> u64 { RpcChannel.read(mut b, 65536) }
+    fn read_in_max(mut b: std.bytes.Bytes, cap: u64) -> u64 { RpcChannel.read(mut b, cap) }
+    fn write_err_bytes(_b: [u8]) {}
+    fn eprintln(_s: str) {}
+    fn is_tty(_fd: i32) -> bool { false }
+}
+
+priv fn mcp_execute(mut server: McpServer, cmd: McpCommand, structured: bool) -> str
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, RpcChannel } {
+    RpcChannel.begin(cmd.data)
+    provide { RpcOutput } {
+        try {
+            command_cached_ms(cmd.argv, server.durable, mut server.cache, server.timeout)?
+            let (size, output) = RpcChannel.finish()
+            if size > RPC_OUTPUT {
+                return tool_failure("ERR_RESPONSE_TOO_LARGE", "Command ran. Do not retry writes. Use the CLI for large responses.",
+                    structured, ",\"status\":0,\"size\":$size")
+            }
+            let s = std.text.trim(std.text.from_utf8_slice(output)?)
+            if cmd.rows.is_empty() {
+                let clean = std.text.replace(std.text.replace(s, "\n", " "), "\r", " ")
+                return tool_result(clean, false, structured)
+            }
+            let rows = std.text.replace(s, "\n", ",")
+            tool_result("{\"${cmd.rows}\":[$rows]}", false, structured)
+        } catch {
+            Error { code, line, imported, details } => {
+                drop_cache(mut server.cache, server.durable)
+                let msg = diagnostic(Error { code: code.clone(), line, imported, details })
+                if msg.len() > RPC_OUTPUT {
+                    return tool_failure("ERR_RESPONSE_TOO_LARGE", "Command ran. Do not retry writes. Use the CLI for large responses.",
+                        structured, ",\"status\":${exit_code(code)},\"size\":${msg.len()}")
+                }
+                let raw = std.text.strip_suffix(msg, "}") ?? ""
+                tool_result("$raw,\"status\":${exit_code(code)}}", true, structured)
+            }
+            std.sys.IoError { .. } | std.os.Errno { .. } | std.Malformed { .. } => {
+                drop_cache(mut server.cache, server.durable)
+                tool_result("{\"error\":{\"code\":\"ERR_IO\",\"message\":\"File, lock, sync or stream operation failed\"},\"status\":1}", true, structured)
+            }
+        }
+    }
+}
+
+priv fn mcp_call(mut server: McpServer, name: str, tool: str, args: std.json.Cursor, structured: bool) -> str
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, RpcChannel } {
+    let now = std.sys.Clock.now()
+    if server.recent.len() < 100 { server.recent.push(now) }
+    else {
+        if now - server.recent[server.index] < 1000000000 {
+            return tool_failure("ERR_RATE_LIMIT", "Limit of 100 tool calls per second. Try later.", structured)
+        }
+        server.recent[server.index] = now
+        server.index = (server.index + 1) % 100
+    }
+    let cmd = try {
+        rpc_validate(args, std.json.Cursor.new(tool).field("inputSchema")?)?
+        if args.str_or("db", server.name)? != server.name || !rpc_allowed(server.path) { fail err("ERR_INVALID_ARG") }
+        mcp_command(std.text.strip_prefix(name, "blooddb_") ?? "", server.path, args)?
+    } catch {
+        Error { details, .. } if !details.is_empty() => return tool_failure("ERR_INVALID_ARG", details, structured)
+        Error { .. } | std.json.Bad { .. } => return tool_failure("ERR_INVALID_ARG", "Invalid tool arguments", structured)
+    }
+    mcp_execute(mut server, cmd, structured)
+}
+
+priv fn rpc_dispatch(mut server: McpServer, id: str, method: str, p: std.json.Cursor) -> str
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, RpcChannel } fails { Error, std.json.Bad } {
+    if !(p.kind()? is .Object) { return rpc_error(id, -32602, "Expected an object for params") }
+    let meta = p.get_field("_meta")? ?? std.json.Cursor.new("{}")
+    if !(meta.kind()? is .Object) { return rpc_error(id, -32602, "Invalid _meta") }
+    let modern = rpc_has(meta, "io.modelcontextprotocol/protocolVersion")?
+    if modern {
+        let v = meta.field("io.modelcontextprotocol/protocolVersion")?
+        if !(v.kind()? is .Str) || v.as_str()? != "2026-07-28" {
+            return rpc_error(id, -32022, "Unsupported protocol version",
+                ",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":${checked_utf8(v.raw()?)?}}")
+        }
+        let caps = meta.get_field("io.modelcontextprotocol/clientCapabilities")? ?? std.json.Cursor.new("null")
+        if !(caps.kind()? is .Object) { return rpc_error(id, -32602, "Missing client capabilities") }
+    } else if method == "initialize" {
+        let v = p.field("protocolVersion")?.as_str()?
+        server.legacy = if v == "2024-11-05" || v == "2025-06-18" { v } else { "2025-11-25" }
+        return rpc_result(id, "\"protocolVersion\":\"${server.legacy}\",\"serverInfo\":$MCP_INFO,\"capabilities\":$MCP_CAP", false)
+    } else if server.legacy.is_empty() && method != "ping" {
+        return rpc_error(id, -32600, "Initialize first or provide MCP request metadata")
+    }
+    let body = match method {
+        "ping" if !modern => ""
+        "server/discover" if modern => "\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":$MCP_CAP,$MCP_CACHE"
+        "tools/list" => {
+            if p.opt_field("cursor")?.is_some() { return rpc_error(id, -32602, "Unknown cursor") }
+            let extra = if modern { ",$MCP_CACHE" } else { "" }
+            "\"tools\":[${server.listing}]$extra"
+        }
+        "tools/call" => {
+            let name = p.field("name")?.as_str()?
+            let .Some(tool) = server.tools.get_cloned(name) else { return rpc_error(id, -32602, "Unknown tool") }
+            let args = p.get_field("arguments")? ?? std.json.Cursor.new("{}")
+            if !(args.kind()? is .Object) { return rpc_error(id, -32602, "Expected an arguments object") }
+            let structured = modern || server.legacy != "2024-11-05"
+            mcp_call(mut server, name, tool, args, structured)
+        }
+        _ => return rpc_error(id, -32601, "Method not found")
+    }
+    rpc_result(id, body, modern)
+}
+
+priv fn rpc_respond(mut server: McpServer, raw: [u8]) -> str
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, RpcChannel } fails { Error, std.json.Bad } {
+    if raw.len > RPC_FRAME { return rpc_error("null", -32600, "Request exceeds 4 MiB") }
+    let b = rpc_json(raw, server.seed)?
+    let req = std.json.Cursor.new(b)
+    if !(req.kind()? is .Object) || (req.str_or("jsonrpc", "") ?? "") != "2.0" ||
+        !rpc_has(req, "method")? || !(req.field("method")?.kind()? is .Str) ||
+        rpc_has(req, "result")? || rpc_has(req, "error")? { return rpc_error("null", -32600, "Invalid request") }
+    let .Some(key) = req.get_field("id")? else { return "" }
+    if !(key.kind()? is .Str) && !rpc_integer(key)? { return rpc_error("null", -32600, "Invalid request id") }
+    let id = checked_utf8(key.raw()?)?
+    let params = req.get_field("params")? ?? std.json.Cursor.new("{}")
+    rpc_dispatch(mut server, id, req.field("method")?.as_str()?, params) catch {
+        std.json.Bad { .. } | Error { .. } => rpc_error(id, -32602, "Invalid params")
+    }
+}
+
+priv fn mcp_frame(mut server: McpServer, raw: [u8])
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, RpcChannel } fails { std.sys.IoError } {
+    let response = rpc_respond(mut server, raw) catch {
+        Error { .. } | std.json.Bad { .. } => rpc_error("null", -32700, "Parse error")
+    }
+    if !response.is_empty() { out(response)? }
+}
+
+priv fn serve_mcp(a: [str], globals: Globals)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio, RpcChannel }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    let durable = globals.durable
+    let timeout = globals.lock_timeout_ms
+    let read_only = false
+    let path = ""
+    let i: u64 = 1
+    while i < a.len {
+        match a[i] {
+            "--buffered" => durable = false
+            "--read-only" => read_only = true
+            "--lock-timeout-ms" if i + 1 < a.len => { i += 1; timeout = parse_lock_timeout_ms(a[i])? }
+            "--db" if i + 1 < a.len && path.is_empty() => { i += 1; path = a[i].clone() }
+            _ if path.is_empty() && !std.text.starts_with(a[i], "--") => path = a[i].clone()
+            _ => fail err("ERR_INVALID_ARG")
+        }
+        i += 1
+    }
+    let name = std.path.file_name(path) ?? ""
+    if !std.text.ends_with(name, ".bdb") || name.len() > 255 || name.contains("\\") ||
+        name.byte(0) == '.' || name.byte(0) == '-' || name.byte(0) == '~' || !rpc_allowed(path) {
+        fail err("ERR_INVALID_ARG")
+    }
+    for j in 0..name.len() { if name.byte(j) < 32 || name.byte(j) == 127 { fail err("ERR_INVALID_ARG") } }
+    let catalog = mcp_catalog(read_only)
+    let tools: Map<str, str> = Map.new()
+    for tool in catalog {
+        let key = std.json.Cursor.new(tool).str_or("name", "") ?? ""
+        if key.is_empty() { fail err("ERR_INTERNAL") }
+        tools.insert(key, tool.clone())
+    }
+    let server = McpServer { path, name, cache: session_cache(durable), seed: std.crypto.SipKey.random()?,
+        durable, timeout, tools, listing: std.text.join(catalog, ",") }
+    let chunk = std.bytes.Bytes.new()
+    let frame = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        if std.sys.Stdio.read_in_max(mut chunk, 65536)? == 0 { break }
+        let start: u64 = 0
+        while start < chunk.len() {
+            let end = std.bytes.find_byte(chunk, start, chunk.len(), '\n')
+            let next = if end < chunk.len() { end + 1 } else { end }
+            let n = std.num.min(next - start, RPC_FRAME + 1 - frame.len())
+            frame.push_bytes(chunk.view_range(start, start + n))
+            if next != end {
+                mcp_frame(mut server, frame)?
+                frame.clear()
+            }
+            start = next
+        }
+    }
+    if !frame.is_empty() { mcp_frame(mut server, frame)? }
+}

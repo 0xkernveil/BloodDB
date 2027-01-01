@@ -1,0 +1,164 @@
+namespace blooddb
+
+// Compact JSON once at ingress. Preserve number tokens, including negative
+// zero and transport integers wider than the database's signed i64.
+priv fn rpc_value(mut p: std.json.Pull, kind: std.json.Kind, depth: u64,
+    seed: std.crypto.SipKey, mut b: std.bytes.Bytes) fails { Error, std.json.Bad } {
+    if depth > 80 { fail err("ERR_LIMIT_EXCEEDED") }
+    match kind {
+        .Object => {
+            let seen: std.SecureMap<str, bool> = std.SecureMap.with_key(seed)
+            p.enter_object()?
+            b.push_byte('{')
+            while p.next_field_key()? is .Some(k) {
+                let key = std.json.key_str(k)?
+                if seen.contains_str(key) { fail err("ERR_DUPLICATE_KEY") }
+                if seen.len() != 0 { b.push_byte(',') }
+                b.push_str(std.json.encode(key))
+                seen.insert(move key, true)
+                b.push_byte(':')
+                let next = p.peek_kind()?
+                rpc_value(mut p, next, depth + 1, seed, mut b)?
+            }
+            b.push_byte('}')
+        }
+        .Array => {
+            p.enter_array()?
+            b.push_byte('[')
+            let first = true
+            while p.next_elem_kind()? is .Some(k) {
+                if !first { b.push_byte(',') }
+                first = false
+                rpc_value(mut p, k, depth + 1, seed, mut b)?
+            }
+            b.push_byte(']')
+        }
+        .Number => {
+            let raw = p.read_raw()?
+            number(raw, true)?
+            b.push_bytes(raw)
+        }
+        .Str => b.push_str(std.json.encode(p.read_str()?))
+        .Null | .Bool => b.push_bytes(p.read_raw()?)
+    }
+}
+
+priv fn rpc_json(raw: [u8], seed: std.crypto.SipKey) -> std.bytes.Bytes fails { Error, std.json.Bad } {
+    let p = std.json.Pull.with_surrogates(raw, .Reject)
+    let b = std.bytes.Bytes.new()
+    let kind = p.peek_kind()?
+    rpc_value(mut p, kind, 0, seed, mut b)?
+    if !p.at_end() { fail err("ERR_INVALID_JSON") }
+    b
+}
+
+priv fn rpc_integer(c: std.json.Cursor) -> bool fails { std.json.Bad } {
+    if !(c.kind()? is .Number) { return false }
+    for ch in c.raw()? { if ch == '.' || ch == 'E' || ch == 'e' { return false } }
+    true
+}
+
+priv fn rpc_has(c: std.json.Cursor, key: str) -> bool fails { std.json.Bad } {
+    c.get_field(key)?.is_some()
+}
+
+priv fn rpc_count(c: std.json.Cursor, keys: [str]) -> u64 fails { std.json.Bad } {
+    let n: u64 = 0
+    for key in keys { if rpc_has(c, key)? { n += 1 } }
+    n
+}
+
+priv fn rpc_decode(s: str) -> std.bytes.Bytes fails { Error } {
+    let bytes = std.enc.base64_decode_vec(s, .Standard) catch { std.Malformed { .. } => fail err("ERR_INVALID_ARG") }
+    std.bytes.Bytes.from_vec(move bytes)
+}
+
+priv fn rpc_string(s: str, spec: std.json.Cursor) fails { Error, std.json.Bad } {
+    let pat = spec.str_or("pattern", "")?
+    if s.len() < spec.u64_or("minLength", 0)? || s.len() > spec.u64_or("maxLength", std.u64.MAX)? ||
+        (!pat.is_empty() && s.contains("\x00")) || (pat.contains("\\r") && (s.contains("\r") || s.contains("\n"))) ||
+        (pat.contains(":") && !pat.contains("branch") && s.contains(":")) ||
+        (pat.contains(",") && !pat.contains("branch") && s.contains(",")) ||
+        (pat.contains("out|") && s != "out" && s != "in" && s != "both") ||
+        (spec.str_or("const", s)? != s) { fail err("ERR_INVALID_ARG") }
+    if pat.contains("branch") {
+        let v = std.text.split(s, ":")
+        if v.len() != 2 || !valid_name(v[1]) { fail err("ERR_INVALID_ARG") }
+        if v[0] == "rev" { let _ = parse_rev(v[1])? }
+        else if v[0] != "branch" && v[0] != "snapshot" { fail err("ERR_INVALID_ARG") }
+    }
+    if rpc_has(spec, "contentEncoding")? { let _ = rpc_decode(s)? }
+}
+
+// Validate the closed schema subset used by the frozen tool catalog.
+priv fn rpc_validate(c: std.json.Cursor, spec: std.json.Cursor, at: str = "arguments") fails { Error, std.json.Bad } {
+    let t = spec.str_or("type", "")?
+    let kind = c.kind()?
+    if t.is_empty() {
+        let choices = spec.field("oneOf")?
+        if kind is .Object {
+            let op = c.field("op")?.as_str()?
+            while choices.next_elem()? is .Some(option) {
+                if option.field("properties")?.field("op")?.field("const")?.as_str()? == op {
+                    rpc_validate(c, option, at)?
+                    return
+                }
+            }
+            fail err("ERR_INVALID_ARG")
+        }
+        rpc_validate(c, choices.index(if kind is .Str { 0 } else { 1 })?, at)?
+    } else if t == "object" && kind is .Object {
+        let .Some(props) = spec.get_field("properties")? else { return }
+        let required = spec.field("required")?
+        while required.next_elem()? is .Some(item) {
+            if !rpc_has(c, item.as_str()?)? { fail err("ERR_INVALID_ARG") }
+        }
+        if spec.get_field("oneOf")? is .Some(options) {
+            let choices = options
+            let count: u64 = 0
+            while choices.next_elem()? is .Some(choice) {
+                if rpc_has(c, choice.field("required")?.index(0)?.as_str()?)? { count += 1 }
+            }
+            if count != 1 { fail err("ERR_INVALID_ARG") }
+        }
+        if rpc_has(props, "doc")? && rpc_has(props, "base64")? && rpc_count(c, ["doc", "text", "base64"])? != 1 {
+            fail err("ERR_INVALID_ARG")
+        }
+        if rpc_has(spec, "anyOf")? && (rpc_count(c, ["text", "vector", "vector_id"])? == 0 ||
+            rpc_count(c, ["vector", "vector_id"])? == 2) { fail err("ERR_INVALID_ARG") }
+        let fields = c
+        while fields.next_field()? is .Some(f) {
+            let key = f.key_str()?
+            let .Some(child) = props.get_field(key)? else { fail err("ERR_INVALID_ARG") }
+            rpc_validate(f.value, child, "$at.$key")?
+        }
+    } else if t == "array" && kind is .Array {
+        let items = spec.field("items")?
+        let max = spec.field("maxItems")?.as_u64()?
+        let unique = spec.bool_or("uniqueItems", false)?
+        let seen: Map<str, bool> = Map.new()
+        let n: u64 = 0
+        let array = c
+        while array.next_elem()? is .Some(item) {
+            n += 1
+            if n > max { fail err("ERR_INVALID_ARG") }
+            rpc_validate(item, items, "$at.[${n - 1}]")?
+            if unique {
+                let key = item.as_str()?
+                if seen.contains(key) { fail err("ERR_INVALID_ARG") }
+                seen.insert(key, true)
+            }
+        }
+        if n < spec.field("minItems")?.as_u64()? { fail err("ERR_INVALID_ARG") }
+    } else if t == "integer" && rpc_integer(c)? {
+        let n = if c.raw()?.eq("-0") { 0u64 } else { c.as_u64()? }
+        if n < spec.field("minimum")?.as_u64()? || n > spec.field("maximum")?.as_u64()? { fail err("ERR_INVALID_ARG") }
+    } else if t == "string" && kind is .Str {
+        rpc_string(c.as_str()?, spec) catch {
+            Error { .. } => fail Error { code: "ERR_INVALID_ARG", details: "$at: invalid string or length" }
+            _ => ?
+        }
+    } else if t == "number" && kind is .Number {
+        if rpc_has(spec, "exclusiveMinimum")? && (c.as_f64()? <= 0.0 || c.as_f64()? > 1.0) { fail err("ERR_INVALID_ARG") }
+    } else if t != "boolean" || !(kind is .Bool) { fail err("ERR_INVALID_ARG") }
+}

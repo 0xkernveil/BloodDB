@@ -1,6 +1,6 @@
 namespace blooddb
 
-priv const HELP: str = "BloodDB 0.9.0 experimental • local versioned storage
+priv const HELP: str = "BloodDB 0.10.0-dev experimental • local versioned storage
 Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB [arguments]
 
   init [--format v2|v0] [--memory]
@@ -17,6 +17,7 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
   snapshot create NAME | snapshot list | snapshot drop NAME
   branch create NAME [--from BRANCH | --snapshot NAME] | branch list | branch drop NAME
   use BRANCH | status | log [--branch NAME | --snapshot NAME] [--limit N]
+  mcp DB [--buffered] [--lock-timeout-ms N] [--read-only]
   bundle create DB SOURCE [--base REF] [--output PATH]
   bundle inspect [PATH]
   bundle apply DB [PATH] [--branch NAME] [--create-branch NAME] [--if-head N] [--dry-run]
@@ -55,7 +56,7 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
 Use init DB --memory for vectors and edges. --f32le reads binary stdin.
 Reads also accept --commit N. Write to a named branch with --branch NAME.
 Add --if-head N to require a specific commit before a write.
-All commands take DB immediately after the verb. Default durable uses Stable
+Use COMMAND DB, except for bundle subcommands. Default durable uses Stable
 sync. A power cut after a --durability buffered write can make the entire
 file unreadable. Use a snapshot copy or a separate file for buffered work.
 recover --fallback-slot may discard published commits to salvage an older root.
@@ -169,7 +170,7 @@ pub fn command_ms(a: [str], durable: bool, lock_timeout_ms: u64)
     command_cached_ms(a, durable, mut cache, lock_timeout_ms)?
 }
 
-priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock }
+priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, std.sys.Clock, RpcChannel }
     fails { Error, std.sys.IoError, std.os.Errno } {
     let args: Vec<str> = []
     for arg in std.os.args_bytes() {
@@ -177,9 +178,10 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, st
         args.push(move text)
     }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") { out(HELP)?; return }
-    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.9.0")?; return }
+    if args.len() == 1 && args[0] == "--version" { out("blooddb 0.10.0-dev")?; return }
     let globals = parse_cli_globals(args)?
     let rest = args.view_of()[globals.rest..args.len()]
+    if rest.len > 0 && rest[0] == "mcp" { serve_mcp(rest, globals)?; return }
     if rest.len >= 2 && rest[0] == "bundle" {
         if rest[1] == "inspect" { inspect_bundle(rest)?; return }
         if rest[1] != "apply" && rest[1] != "create" { fail err("ERR_INVALID_ARG") }
@@ -197,7 +199,7 @@ priv fn run() needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Random, st
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, RpcCapture } {
         try { run()?; 0 } catch {
             Error { code, line, imported, details } => {
                 let rc = exit_code(code)

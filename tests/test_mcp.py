@@ -24,6 +24,8 @@ def line(value):
 
 
 class StdioCase(unittest.TestCase):
+    binary = os.environ.get("BLOODDB_MCP_SERVER") == "binary"
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -32,7 +34,16 @@ class StdioCase(unittest.TestCase):
         self.serial = 0
 
     def start(self, *args, initialize=True, env=None, cli=CLI):
-        self.proc = subprocess.Popen([sys.executable, "-B", SERVER, "--cli", cli, *args], env=env,
+        # Directory routing, shared-library loading and wrapper fault injection
+        # belong to the Python adapter. The binary always pins a single file.
+        if self.binary and "--db" in args and env is None:
+            argv = [CLI, "mcp", "--db", args[args.index("--db") + 1]]
+            env = {**os.environ, "PATH": ""}
+            if "--read-only" in args:
+                argv.append("--read-only")
+        else:
+            argv = [sys.executable, "-B", SERVER, "--cli", cli, *args]
+        self.proc = subprocess.Popen(argv, env=env,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, cwd=self.root)
         self.addCleanup(self.finish, self.proc)
@@ -99,12 +110,15 @@ class StdioCase(unittest.TestCase):
 @unittest.skipUnless(CLI.is_file(), "make build first")
 class Protocol(StdioCase):
     def test_get_many_read_only_schema_and_rejection_before_dispatch(self):
-        self.start("--root", self.root)
+        if self.binary:
+            self.start("--db", self.db)
+        else:
+            self.start("--root", self.root)
         tools = self.rpc("tools/list")["tools"]
         tool, = [item for item in tools if item["name"] == "blooddb_get_many"]
         self.assertEqual(tool["annotations"], dict(readOnlyHint=True, openWorldHint=False, destructiveHint=False))
         schema = tool["inputSchema"]
-        self.assertEqual(set(schema["required"]), {"keys", "db"})
+        self.assertEqual(set(schema["required"]), {"keys"} if self.binary else {"keys", "db"})
         self.assertEqual([s["required"] for s in schema["oneOf"]], [["branches"], ["branches_prefix"]])
         for choice in schema["oneOf"]:
             self.assertIn(choice["required"][0], choice["properties"])
@@ -112,7 +126,8 @@ class Protocol(StdioCase):
             self.assertTrue(schema["properties"][field]["uniqueItems"])
             self.assertEqual(schema["properties"][field]["maxItems"], 256)
         valid = dict(branches=["main"], keys=["meta"])
-        self.call("get_many", error="ERR_INVALID_ARG", **valid)
+        if not self.binary:
+            self.call("get_many", error="ERR_INVALID_ARG", **valid)
         cases = [{}, {"keys": ["meta"]}, {"branches": ["main"]}, {**valid, "branches_prefix": ""},
                  {**valid, "snapshot": "base"}, {**valid, "branch": "main"}, {**valid, "path": "a.bdb"}]
         for field in ("keys", "branches"):
@@ -127,6 +142,28 @@ class Protocol(StdioCase):
             with self.subTest(args=args):
                 self.call("get_many", error="ERR_INVALID_ARG", db=self.db.name, **args)
         self.assertFalse(self.db.exists())
+
+    def test_pinned_catalog_matches_source(self):
+        from mcp.blooddb_tools import catalog
+        self.start("--db", self.db)
+        self.assertEqual(self.rpc("tools/list")["tools"], list(catalog(True).values()))
+        self.call("init")
+        os.link(self.db, self.root / "other.bdb")
+        self.call("status", "ERR_INVALID_ARG")
+        (self.root / "other.bdb").unlink()
+        self.call("status")
+        self.db.rename(self.root / "target.bdb")
+        self.db.symlink_to(self.root / "target.bdb")
+        self.call("status", "ERR_INVALID_ARG")
+
+    def test_read_only(self):
+        subprocess.check_call([CLI, "init", self.db], stdout=subprocess.DEVNULL)
+        self.start("--db", self.db, "--read-only")
+        listing = self.rpc("tools/list")["tools"]
+        self.assertTrue(all(tool["annotations"]["readOnlyHint"] for tool in listing))
+        self.assertIn("blooddb_changes", [t["name"] for t in listing])
+        self.rpc("tools/call", {"name": "blooddb_put", "arguments": {"id": "a", "text": "no"}}, -32602)
+        self.assertEqual(self.call("status")["commit"], 0)
 
     def test_modern_per_request_version_and_discovery(self):
         self.start("--db", self.db, initialize=False)
@@ -293,12 +330,25 @@ class Workflows(StdioCase):
         self.start("--db", self.db, "--backend", "cli")
         self.call("init", memory=True)
 
+    def test_failed_input_then_external_writer(self):
+        self.call("put", id="a", text="before")
+        self.call("put", "ERR_HEAD_CHANGED", id="a", text="stale", if_head=0)
+        self.call("put", id="a", text="next")
+        self.assertEqual(subprocess.check_output([CLI, "get", self.db, "a", "--raw"]), b"next")
+        subprocess.check_output([CLI, "put", self.db, "a", "--type", "text", "external"])
+        self.assertEqual(self.call("get", id="a")["text"], "external")
+
     def test_inline_bundle(self):
         self.call("branch_create", name="dev")
         self.call("put", branch="dev", id="a", text="one")
         bundle = self.call("bundle_create", source="dev")["bundle"]
         self.assertEqual(self.call("bundle_inspect", bundle=bundle)["count"], 1)
         self.call("bundle_inspect", "ERR_INVALID_ARG", path="test")
+        self.call("bundle_create", "ERR_INVALID_ARG", source="dev", output="escape")
+        self.call("bundle_apply", "ERR_INVALID_ARG", bundle=bundle, path="escape")
+        self.assertFalse((self.root / "escape").exists())
+        self.call("bundle_apply", "ERR_CORRUPT", bundle="AA==", create_branch="never")
+        self.assertNotIn("never", {b["name"] for b in self.call("branch_list")["branches"]})
         self.call("bundle_apply", bundle=bundle, create_branch="proposal")
         self.assertEqual(self.call("get", id="a", branch="proposal")["text"], "one")
 

@@ -97,7 +97,9 @@ test-node-types:
 	$(TSC) --noEmit --strict --module NodeNext --moduleResolution NodeNext --target ES2022 --lib ES2022 tests/node_sdk.types.mts
 
 test-mcp: build bindings
+	$(PYTHON) scripts/mcp_catalog.py --check
 	$(PYTHON) -m unittest tests/test_mcp.py
+	BLOODDB_MCP_SERVER=binary $(PYTHON) -m unittest tests/test_mcp.py
 
 # Optional Linux client check. See mcp/README.md for prerequisites.
 .PHONY: test-mcp-codex
