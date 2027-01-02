@@ -52,6 +52,69 @@ priv fn assertion(rule: str, raw: [u8]) -> Assertion fails { Error } {
     Assertion { prefix: move prefix, rule: rule.clone(), predicates: move predicates }
 }
 
+// Exact decimal check for `(0, 1]` on bounded scientific decimal text so values
+// like `1.00000000000000000001` that round to `1.0` in f64 are rejected.
+priv fn decimal_in_open_unit(value: str) -> bool {
+    let n = value.len()
+    if n == 0 || n > 128 { return false }
+    let i: u64 = 0
+    if value.byte(0) == '+' { i = 1 }
+    if i >= n { return false }
+    let saw_dot = false
+    let saw_digit = false
+    let saw_nz = false
+    let first_d: u8 = 0
+    let any_rest_nz = false
+    let sig_len: i64 = 0
+    let frac: i64 = 0
+    while i < n {
+        let b = value.byte(i)
+        if b == 'e' || b == 'E' { i += 1; break }
+        if b == '.' {
+            if saw_dot { return false }
+            saw_dot = true
+            i += 1
+            continue
+        }
+        if b < '0' || b > '9' { return false }
+        saw_digit = true
+        if saw_dot { frac += 1 }
+        if !saw_nz {
+            if b != '0' {
+                saw_nz = true
+                first_d = b
+                sig_len = 1
+            }
+        } else {
+            sig_len += 1
+            if b != '0' { any_rest_nz = true }
+        }
+        i += 1
+    }
+    if !saw_digit || !saw_nz { return false }
+    let exp: i64 = 0
+    if i <= n && i > 0 && (value.byte(i - 1) == 'e' || value.byte(i - 1) == 'E') {
+        let neg = false
+        if i < n && (value.byte(i) == '+' || value.byte(i) == '-') {
+            neg = value.byte(i) == '-'
+            i += 1
+        }
+        if i >= n { return false }
+        let mag: i64 = 0
+        while i < n {
+            let b = value.byte(i)
+            if b < '0' || b > '9' { return false }
+            if mag < 1000 { mag = mag * 10 + (b - '0').to_i64() }
+            i += 1
+        }
+        exp = if neg { -mag } else { mag }
+    }
+    let top_pos = (sig_len - 1) - frac + exp
+    if top_pos < 0 { true }
+    else if top_pos > 0 { false }
+    else { first_d == '1' && !any_rest_nz }
+}
+
 priv fn gate_option(mut g: Gates, flag: str, value: str, review: bool) fails { Error } {
     if value.is_empty() || value.contains("\x00") { fail err("ERR_INVALID_ARG") }
     if flag == "--eval-suite" {
@@ -62,7 +125,7 @@ priv fn gate_option(mut g: Gates, flag: str, value: str, review: bool) fails { E
     if flag == "--overlap-threshold" {
         if !review || g.threshold != 0.0 || value.len() > 128 { fail err("ERR_INVALID_ARG") }
         let score = std.num.parse_f64_bytes(value) catch { std.Malformed { .. } => fail err("ERR_INVALID_ARG") }
-        if !score.is_finite() || score <= 0.0 || score > 1.0 { fail err("ERR_INVALID_ARG") }
+        if !score.is_finite() || score <= 0.0 || score > 1.0 || !decimal_in_open_unit(value) { fail err("ERR_INVALID_ARG") }
         g.threshold = score
         return
     }

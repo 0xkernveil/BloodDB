@@ -487,6 +487,15 @@ class Workflows(StdioCase):
                     dict(unique_relations=[False]), dict(disjoint_relations="a,a"), dict(no_dangling_edges="yes"),
                     dict(atomic_prefixes=[]), dict(only=["a"], exclude=["b"])]:
             self.call("review", source="agent", error="ERR_INVALID_ARG", **bad)
+        # Raw JSON avoids Python float rounding so the wire token stays > 1.
+        self.serial += 1
+        raw_req = (
+            f'{{"jsonrpc":"2.0","id":{self.serial},"method":"tools/call",'
+            f'"params":{{"name":"blooddb_review","arguments":{{"source":"agent","overlap_threshold":1.00000000000000000001}}}}}}\n'
+        ).encode()
+        raw_reply = self.read(raw_req)
+        self.assertTrue(raw_reply["result"]["isError"], raw_reply)
+        self.assertEqual(raw_reply["result"]["structuredContent"]["error"]["code"], "ERR_INVALID_ARG", raw_reply)
         self.call("merge", source="agent", atomic_prefixes="--dry-run", error="ERR_INVALID_ARG")
         self.assertEqual(before, self.db.read_bytes())
 

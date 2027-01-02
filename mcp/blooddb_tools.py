@@ -1,6 +1,7 @@
 """MCP tool definitions and their closed mapping to BloodDB commands."""
 import base64
 import binascii
+from decimal import Decimal, InvalidOperation
 import json
 import re
 
@@ -191,6 +192,33 @@ class InvalidInput(ValueError):
     pass
 
 
+def _parse_decimal(value):
+    raw = encode(value)
+    if len(raw) > 128:
+        raise InvalidInput("number exceeds 128 characters")
+    try:
+        dec = Decimal(raw)
+    except InvalidOperation as exc:
+        raise InvalidInput("invalid number") from exc
+    if not dec.is_finite():
+        raise InvalidInput("non-finite number")
+    return dec
+
+
+def _check_number_bounds(value, schema, at):
+    if not any(k in schema for k in ("minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum")):
+        return
+    dec = _parse_decimal(value)
+    if "minimum" in schema and dec < Decimal(str(schema["minimum"])):
+        raise InvalidInput(f"{at}: number out of range")
+    if "exclusiveMinimum" in schema and dec <= Decimal(str(schema["exclusiveMinimum"])):
+        raise InvalidInput(f"{at}: number out of range")
+    if "maximum" in schema and dec > Decimal(str(schema["maximum"])):
+        raise InvalidInput(f"{at}: number out of range")
+    if "exclusiveMaximum" in schema and dec >= Decimal(str(schema["exclusiveMaximum"])):
+        raise InvalidInput(f"{at}: number out of range")
+
+
 def validate(value, schema, at="arguments"):
     """Check the small JSON Schema subset used by the catalog, including nested edits."""
     if "oneOf" in schema and "properties" not in schema:
@@ -246,6 +274,8 @@ def validate(value, schema, at="arguments"):
                 raise InvalidInput(f"{at}: invalid base64") from exc
     elif kind == "integer" and not schema["minimum"] <= value <= schema["maximum"]:
         raise InvalidInput(f"{at}: integer out of range")
+    elif kind == "number":
+        _check_number_bounds(value, schema, at)
 
 
 def command(name, args):
@@ -388,7 +418,8 @@ def command(name, args):
                 argv.append(f"--{flag}={item}")
         if "overlap_threshold" in args:
             score = encode(args["overlap_threshold"])
-            if not 0 < float(score) <= 1:
+            dec = _parse_decimal(args["overlap_threshold"])
+            if not Decimal(0) < dec <= Decimal(1):
                 raise InvalidInput("Expected overlap_threshold in (0, 1]")
             argv += ["--overlap-threshold", score]
     where = args.get("where", [])

@@ -161,6 +161,10 @@ priv fn rpc_validate(c: std.json.Cursor, spec: std.json.Cursor, at: str = "argum
             _ => ?
         }
     } else if t == "number" && kind is .Number {
-        if rpc_has(spec, "exclusiveMinimum")? && (c.as_f64()? <= 0.0 || c.as_f64()? > 1.0) { fail err("ERR_INVALID_ARG") }
+        if rpc_has(spec, "exclusiveMinimum")? {
+            if !decimal_in_open_unit(checked_utf8(c.raw()?)?) { fail err("ERR_INVALID_ARG") }
+            let score = c.as_f64()?
+            if !score.is_finite() || score <= 0.0 || score > 1.0 { fail err("ERR_INVALID_ARG") }
+        }
     } else if t != "boolean" || !(kind is .Bool) { fail err("ERR_INVALID_ARG") }
 }

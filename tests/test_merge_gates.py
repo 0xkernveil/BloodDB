@@ -232,6 +232,6 @@ class MergeGates(StoreCase):
         self.fail_with("ERR_LIMIT_EXCEEDED", "review", "draft", "--assert", "é" * 2048 + "?")
         for value in ("a", "a,a", "a,", ",b", "a,b,c"):
             self.fail_with("ERR_INVALID_ARG", "merge", "draft", "--disjoint-relations", value)
-        for value in ("0", "-1", "1.1", "nan", "inf", "1x"):
+        for value in ("0", "-1", "1.1", "1.00000000000000000001", "100000000000000000001e-20", "nan", "inf", "1x"):
             self.fail_with("ERR_INVALID_ARG", "review", "draft", "--overlap-threshold", value)
         self.fail_with("ERR_INVALID_ARG", "merge", "draft", "--overlap-threshold", "1")
