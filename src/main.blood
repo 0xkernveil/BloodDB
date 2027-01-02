@@ -10,9 +10,9 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
   delete ID | history ID | restore ID --rev N
   blame ID [--rev N] [--branch NAME | --snapshot NAME | --commit N]
   import JSONL --id-field FIELD
-  export --format jsonl [--all-revisions] [--prefix KEY]
-  export --format parquet [--branch NAME | --snapshot NAME | --commit N] [--at REV] [--prefix KEY]
-  scan [--keys] [--prefix KEY] [--snapshot NAME | --branch NAME]
+  export --format jsonl [--all-revisions | --where PREDICATE] [--prefix KEY]
+  export --format parquet [--branch NAME | --snapshot NAME | --commit N] [--at REV] [--prefix KEY] [--where PREDICATE]
+  scan [--keys] [--prefix KEY] [--where PREDICATE] [--snapshot NAME | --branch NAME]
   batch [--atomic]             JSONL operations on stdin
   snapshot create NAME | snapshot list | snapshot drop NAME
   branch create NAME [--from BRANCH | --snapshot NAME] | branch list | branch drop NAME
@@ -37,7 +37,7 @@ Usage: blooddb [--durability durable|buffered] [--lock-timeout-ms N] COMMAND DB 
   bisect --text QUERY --expect ID --top K [--vector ARRAY | --vector-f32le-stdin] [--branch NAME] [--from REV] [--to REV] [--prefix P] [--max-steps N]
   eval (--suite PATH | --suite-stdin) --compare VIEW VIEW [--k K] [--prefix P] [--fail-on-regression]
   VIEW is branch:NAME, snapshot:NAME or rev:N
-  search, vector search, context, search-diff, bisect and eval accept repeated --where PREDICATE
+  scan, export, search, vector search, context, search-diff, bisect and eval accept repeated --where PREDICATE
   Combine predicates with AND. Examples include meta.rank>=3, status=open, tags~=blue and meta.author?
   search --text QUERY [--vector ARRAY | --vector --stdin | --vector --f32le] [--explain] [--limit N] [--prefix KEY]
   context [--text QUERY] [--vector ARRAY | --id ID] [--limit N] [--prefix KEY] [--explain]

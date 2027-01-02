@@ -70,6 +70,14 @@ class Parquet(StoreCase):
         self.assertEqual([row["rev"] for row in prior.read().to_pylist()], list(range(1, 13)))
 
     @unittest.skipUnless(pq, "optional independent PyArrow reader")
+    def test_metadata_predicates(self):
+        self.atomic(*(dict(op="put", id=f"d/{i}", doc={"n": i}) for i in range(6)), dict(op="put", id="t", text="n"))
+        self.assertNotIn(b"blooddb.where", self.export())
+        f = pq.ParquetFile(BytesIO(self.export("--where", "n>=2", "--where", "n!=4", "--at", "5")))
+        self.assertEqual(json.loads(f.metadata.metadata[b"blooddb.where"]), ["n>=2", "n!=4"])
+        self.assertEqual(f.read()["id"].to_pylist(), ["d/2", "d/3"])
+
+    @unittest.skipUnless(pq, "optional independent PyArrow reader")
     def test_payload_budget(self):
         for key in "abc":
             self.raw("put", key, "--type", "bytes", "--stdin", data=key.encode() * 2100000)

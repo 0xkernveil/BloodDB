@@ -19,6 +19,7 @@ priv struct ExportCursor {
     pending: Vec<Entry>
     next: u64 = 0
     target: u64
+    filters: Vec<Predicate>
     group: ExportGroup = ExportGroup {}
     buffer: Vec<u8> = []
     values: Window
@@ -46,6 +47,7 @@ priv fn parquet_entry(fd: std.os.Fd, db: Database, e: Entry, mut cursor: ExportC
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if db.memory && (std.text.starts_with(e.key, VECTOR_PREFIX) || std.text.starts_with(e.key, EDGE_PREFIX)) { return }
     let .Some(row) = visible_row(fd, db, mut cursor.values, e.link, e.key, cursor.target, true)? else { return }
+    if !cursor.filters.is_empty() && !matches_row(db, e.key, row, cursor.values, cursor.filters)? { return }
     let size = payload(cursor.values, row).len
     if cursor.group.ids.len() >= 512 || cursor.group.bytes + size > 2097152 {
         flush_group(mut cursor, mut writer)?
@@ -95,7 +97,7 @@ priv fn parquet_pages(fd: std.os.Fd, db: Database, node: Link, upper: u64, level
     }
 }
 
-priv fn parquet_writer(db: Database, selector: str, argument: str, prefix: str, target: u64)
+priv fn parquet_writer(db: Database, selector: str, argument: str, prefix: str, target: u64, rules: Vec<str>)
     -> parquet.Writer fails { parquet.Writer.Error } {
     let schema: Vec<parquet.Field> = [
         parquet.Field { name: "id", column_type: .String },
@@ -109,16 +111,18 @@ priv fn parquet_writer(db: Database, selector: str, argument: str, prefix: str, 
     writer.push_metadata("blooddb.commit", .Some("${db.view.state.gen}"))?
     writer.push_metadata("blooddb.rev", .Some("$target"))?
     writer.push_metadata("blooddb.prefix", .Some(prefix.clone()))?
+    if !rules.is_empty() { writer.push_metadata("blooddb.where", .Some(std.json.encode(rules)))? }
     if selector == "--snapshot" { writer.push_metadata("blooddb.snapshot", .Some(argument.clone()))? }
     else if selector == "--branch" { writer.push_metadata("blooddb.branch", .Some(argument.clone()))? }
     else if selector.is_empty() { writer.push_metadata("blooddb.branch", .Some(db.current.active.clone()))? }
     writer
 }
 
-priv fn export_parquet(fd: std.os.Fd, db: Database, selector: str, argument: str, prefix: str, target: u64, mut pc: PageCache)
+priv fn export_parquet(fd: std.os.Fd, db: Database, selector: str, argument: str, prefix: str, target: u64,
+    filters: Vec<Predicate>, rules: Vec<str>, mut pc: PageCache)
     needs { std.sys.Fs, std.sys.Stdio } fails { Error, std.sys.IoError } {
-    let writer = parquet_writer(db, selector, argument, prefix, target) catch { _ => fail err("ERR_LIMIT_EXCEEDED") }
-    let cursor = ExportCursor { pending: sorted_delta(db.view.delta, prefix), target, values: window() }
+    let writer = parquet_writer(db, selector, argument, prefix, target, rules) catch { _ => fail err("ERR_LIMIT_EXCEEDED") }
+    let cursor = ExportCursor { pending: sorted_delta(db.view.delta, prefix), target, filters: filters.clone(), values: window() }
     parquet_pages(fd, db, db.view.state.root, db.view.point.at, MAX_DEPTH, prefix, mut cursor, mut writer, mut pc)?
     for i in cursor.next..cursor.pending.len() {
         let item = cursor.pending[i].clone()

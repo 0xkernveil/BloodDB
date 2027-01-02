@@ -18,7 +18,7 @@ The stream contains one row per live document, ordered by UTF-8 ID. Tombstones, 
 | `text` | Nullable UTF-8 string |
 | `bytes` | Nullable binary without Base64 encoding |
 
-Exactly one payload is present, including for empty strings and empty blobs. Footer keys include `blooddb.commit`, `blooddb.rev` (ceiling) and `blooddb.prefix`. A named selector adds `blooddb.branch` or `blooddb.snapshot`. A commit-only selector has no implied branch.
+Exactly one payload is present, including for empty strings and empty blobs. Footer keys include `blooddb.commit`, `blooddb.rev` (ceiling) and `blooddb.prefix`. A named selector adds `blooddb.branch` or `blooddb.snapshot`. A commit-only selector has no implied branch. Repeated [`--where` predicates](query-engine.md#filtering-by-metadata) keep only matching JSON documents and add `blooddb.where`, a JSON array of the expressions.
 
 The [exporter](../src/parquet_export.blood) walks verified pages and merges the sorted pending tail (at most 512 entries). The pure-Blood writer streams uncompressed groups of at most 512 rows and 2 MiB of payload. A larger document occupies a separate group, subject to the 16 MiB document limit. The writer retains group metadata up to its footer limit. Embedded hosts capture stdout and need room for the entire result. Use the CLI for streaming large exports.
 

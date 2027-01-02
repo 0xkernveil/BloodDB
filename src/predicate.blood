@@ -216,6 +216,14 @@ priv fn matches_json(raw: [u8], rules: [Predicate]) -> bool fails { Error } {
     matched == wanted
 }
 
+// Only live JSON documents are eligible. Edge properties are also JSON
+// rows, so reserved memory keys are excluded by name.
+priv fn matches_row(db: Database, key: str, row: Row, w: Window, rules: [Predicate]) -> bool fails { Error } {
+    if row.h.deleted || row.h.kind != 1 { return false }
+    if db.memory && (std.text.starts_with(key, VECTOR_PREFIX) || std.text.starts_with(key, EDGE_PREFIX)) { return false }
+    matches_json(payload(w, row), rules)?
+}
+
 priv fn path_end(raw: [u8]) -> u64 {
     let i: u64 = 0
     let first = true
